@@ -5,7 +5,9 @@ on:
     branches: [main]
     paths-ignore: ['ios/**', '.github/workflows/ios.yml']
   pull_request:
-concurrency: { group: web-${{ github.ref }}, cancel-in-progress: true }
+concurrency:
+  group: web-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   test:
     runs-on: ubuntu-latest
