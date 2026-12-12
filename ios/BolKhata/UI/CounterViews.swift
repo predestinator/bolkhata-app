@@ -193,10 +193,11 @@ struct HomeView: View {
 
 // MARK: - The live stage while speaking
 
-/// While the owner speaks: what kind of deal it is (and the language being confirmed), the suggestion rail, the live
-/// ticket (a picture of the sentence so far), then the words. Every region has its room from the start, so nothing jumps
-/// while the sentence comes in. A chip pins a hint and listening goes on; the ticket takes what it shows now; anywhere
-/// else ends the sentence.
+/// While the owner speaks: what kind of deal it is (and the language being confirmed), the suggestion rail, and the live
+/// ticket, a picture of what was understood so far. The words themselves are never shown: only what they were read as,
+/// and a calm waveform until there is something. Every region has its room from the start, so nothing jumps while the
+/// sentence comes in. A chip pins a hint and listening goes on; the ticket takes what it shows now; anywhere else ends
+/// the sentence.
 struct StageView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -219,7 +220,7 @@ struct StageView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(Text(verbatim: model.liveText.isEmpty ? model.t(.listening) : model.liveText))
+            .accessibilityLabel(Text(verbatim: KindChip.word(kind, lang)))
             .accessibilityHint(Text(verbatim: model.t(.tapWhenDone)))
 
             VStack(spacing: 12) {
@@ -236,6 +237,9 @@ struct StageView: View {
 
                 SuggestionRail()
 
+                Spacer(minLength: 0)
+                    .allowsHitTesting(false)
+
                 LiveTicket(sense: sense, order: order, amount: shownAmount, kind: kind, thinking: thinking, reduceMotion: reduceMotion)
                     .frame(height: 292)
                     .padding(.horizontal, 16)
@@ -249,17 +253,6 @@ struct StageView: View {
                 Spacer(minLength: 0)
                     .allowsHitTesting(false)
 
-                Text(verbatim: model.liveText.isEmpty ? (thinking ? model.t(.thinking) : model.t(.listening)) : model.liveText)
-                    .font(.title2.weight(.semibold))
-                    .foregroundStyle(Theme.ink)
-                    .multilineTextAlignment(.center)
-                    .lineSpacing(lang.extraLineSpacing)
-                    .lineLimit(3)
-                    .truncationMode(.head)
-                    .padding(.horizontal, 24)
-                    .frame(maxWidth: .infinity)
-                    .animation(nil, value: model.liveText)
-                    .allowsHitTesting(false)
                 HStack(spacing: 10) {
                     if thinking {
                         ProgressView()
@@ -270,7 +263,11 @@ struct StageView: View {
                 }
                 .font(.headline)
                 .foregroundStyle(Theme.accent)
-                .padding(.bottom, 28)
+                .multilineTextAlignment(.center)
+                .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+                .frame(height: 64)
+                .padding(.horizontal, 20)
+                .padding(.bottom, 20)
                 .allowsHitTesting(false)
             }
         }
@@ -324,7 +321,9 @@ private struct LiveTicket: View {
         Button { Task { await model.acceptEarly() } } label: {
             VStack(spacing: 8) {
                 Group {
-                    if let order { dishes(order, lang: lang) } else { scene(lang: lang) }
+                    if let order { dishes(order, lang: lang) }
+                    else if understood { scene(lang: lang) }
+                    else { calm }
                 }
                 .frame(height: 124)
                 Dashes().padding(.horizontal, 4)
@@ -349,6 +348,21 @@ private struct LiveTicket: View {
         .dynamicTypeSize(...DynamicTypeSize.xxLarge)
         .accessibilityLabel(Text(verbatim: [KindChip.word(kind, lang), amount.map(Money.inr)].compactMap { $0 }.joined(separator: ", ")))
         .accessibilityHint(Text(verbatim: model.t(.useNow)))
+    }
+
+    /// Something was understood: a kind, a customer or a name, or an amount.
+    private var understood: Bool {
+        sense?.kind != nil || sense?.customer != nil || !(sense?.guessName ?? "").isEmpty || (amount ?? 0) > 0
+    }
+
+    /// Nothing understood yet: a quiet waveform, never half-heard words.
+    private var calm: some View {
+        Image(systemName: "waveform")
+            .font(.system(size: 64, weight: .semibold))
+            .foregroundStyle(Theme.accent.opacity(0.75))
+            .symbolEffect(.variableColor.iterative, options: .repeating, isActive: !reduceMotion && !thinking)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .accessibilityHidden(true)
     }
 
     /// The amount in large digits and as notes and coins; empty room until one is heard.

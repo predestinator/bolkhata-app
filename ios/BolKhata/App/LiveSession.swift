@@ -28,10 +28,13 @@ struct LangNote: Hashable, Sendable {
 }
 
 /// Collects the evidence about the spoken language and decides, with the engine's langDecision, when to switch the app
-/// (src/live.js). Script evidence is near-certain for languages with a script of their own; the AI's language counts
-/// once it is sure enough after two seconds of speech; words need two agreeing sentences. Not confirmed by the end of
-/// the sentence while another language was in the air: the owner's default language.
+/// (src/live.js). Script evidence is near-certain for languages with a script of their own; one AI reading counts when it
+/// is sure enough (the app asks for 0.85 after a second of speech), and two AI readings that agree at 0.7 or more count
+/// too, so the app follows the owner within the first seconds; words need two agreeing sentences. Not confirmed by the
+/// end of the sentence while another language was in the air: the owner's default language.
 struct LanguageConfirmer: Equatable, Sendable {
+    /// Two AI readings (the language probe, partial AI listening) that agree at this or more confirm their language.
+    static let agreeProb = 0.7
     enum Outcome: Equatable, Sendable {
         case none
         /// Not settled; this language (not the app's) is being listened for.
@@ -88,8 +91,23 @@ struct LanguageConfirmer: Equatable, Sendable {
         return out
     }
 
+    /// The last two AI readings agree, both sure enough, and no script reading after them says otherwise.
+    private var agreeing: Lang? {
+        let ai = evidence.indices.filter { evidence[$0].source == .ai }
+        guard ai.count >= 2 else { return nil }
+        let a = evidence[ai[ai.count - 2]], b = evidence[ai[ai.count - 1]]
+        guard a.lang == b.lang, a.prob >= Self.agreeProb, b.prob >= Self.agreeProb else { return nil }
+        let contradicted = evidence[(ai[ai.count - 1] + 1)...].contains { $0.source == .script && $0.lang != b.lang }
+        return contradicted ? nil : b.lang
+    }
+
     @MainActor
     private mutating func settle(final: Bool, current: Lang, fallback: Lang, listening: Bool, decide: Decide) -> Outcome {
+        if let l = agreeing, l != current {
+            evidence = []
+            foreign = false
+            return .switchTo(l, midSentence: !final && listening)
+        }
         guard let d = decide(evidence, current, fallback, final) else { return .none }
         if d.switches && d.lang != current && (d.confirmed || (final && foreign)) {
             evidence = []
@@ -150,6 +168,7 @@ final class LiveSession {
         ai = nil
         aiFor = ""
         started = now
+        switchedThisSentence = false
         confirmer.begin()
         rebuild()
     }
@@ -263,9 +282,18 @@ final class LiveSession {
 
     // MARK: - Language confirmation
 
+    /// One AI reading counts at this or more, after this much speech (two agreeing readings need only 0.7).
+    static let sureProb = 0.85
+    static let sureAfterMs = 1000.0
+
     private func decide() -> LanguageConfirmer.Decide {
-        { [engine] ev, current, fallback, final in engine.langDecision(ev, current: current, fallback: fallback, final: final) }
+        { [engine] ev, current, fallback, final in
+            engine.langDecision(ev, current: current, fallback: fallback, final: final, minProb: Self.sureProb, minMs: Self.sureAfterMs)
+        }
     }
+
+    /// The language of the sentence has been settled (switched to) since it began; the probe can stop.
+    @ObservationIgnored private(set) var switchedThisSentence = false
 
     /// The language probe's answer (POST /api/lang on the first seconds of speech).
     func langHeard(_ lang: Lang, prob: Double, ms: Double) {
@@ -300,6 +328,7 @@ final class LiveSession {
             return false
         case .switchTo(let l, let mid):
             guard host?.confirmLanguage(l, midSentence: mid) == true else { return false }
+            switchedThisSentence = true
             log.info("language confirmed: \(l.rawValue, privacy: .public)\(mid ? " mid-sentence" : "", privacy: .public)")
             show(LangNote(lang: l, confirmed: true))
             rebuild()

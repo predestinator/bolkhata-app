@@ -483,8 +483,13 @@ extension Engine {
         (try? call("itemNames", [lang.rawValue], book: true)) ?? [:]
     }
 
-    func langDecision(_ evidence: [LangEvidence], current: Lang, fallback: Lang, final: Bool) -> LangDecision? {
-        try? call("langDecision", [evidence.map(\.json), ["current": current.rawValue, "fallback": fallback.rawValue, "final": final]])
+    /// `minProb` / `minMs`: how sure, after how much speech, one AI reading must be to count (the engine's defaults
+    /// are 0.75 after 2 s).
+    func langDecision(_ evidence: [LangEvidence], current: Lang, fallback: Lang, final: Bool, minProb: Double? = nil, minMs: Double? = nil) -> LangDecision? {
+        var opts: [String: Any] = ["current": current.rawValue, "fallback": fallback.rawValue, "final": final]
+        if let minProb { opts["minProb"] = minProb }
+        if let minMs { opts["minMs"] = minMs }
+        return try? call("langDecision", [evidence.map(\.json), opts])
     }
 
     func demoBook(_ kind: Business, now: Date = .now) -> DemoBook? {

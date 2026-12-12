@@ -159,6 +159,8 @@ final class Server {
     /// After a failure the early picks and the language probe rest for a while (understand.js, stt.js LANG_PROBE).
     @ObservationIgnored private var understandDownUntil = Date.distantPast
     @ObservationIgnored private var langDownUntil = Date.distantPast
+    /// After a 429 to a partial, partials rest (the final request of a sentence is still sent).
+    @ObservationIgnored private var partialDownUntil = Date.distantPast
     @ObservationIgnored private var refreshing: Task<Void, Never>?
     private let session: URLSession
     private let log = Logger(subsystem: "com.sahilbhalerao.bolkhata", category: "server")
@@ -183,6 +185,9 @@ final class Server {
 
     /// The language probe can be sent now.
     var langProbeReady: Bool { config?.gemini == true && Date.now >= langDownUntil }
+
+    /// Progressive AI listening (partials while the owner speaks) can be sent now.
+    var partialReady: Bool { aiAvailable == true && Date.now >= partialDownUntil }
 
     // MARK: - Config
 
@@ -257,18 +262,20 @@ final class Server {
     // MARK: - AI listening
 
     /// Sends one recorded sentence (WAV) and returns what was said. `lang` is "auto" or a code; `keyterms` are
-    /// words to favour, such as customer names.
-    func listen(wav: Data, lang: String = "auto", keyterms: [String], english: Bool = true) async throws -> Heard {
+    /// words to favour, such as customer names. `partial`: the sentence so far, while it is still being spoken (no
+    /// English copy is asked for; a 429 rests partials for as long as the server says).
+    func listen(wav: Data, lang: String = "auto", keyterms: [String], english: Bool = true, partial: Bool = false) async throws -> Heard {
         guard wav.count <= Self.maxUploadBytes else { throw Failure.tooLarge }
         let terms = Array(Self.uniqueTerms(keyterms).prefix(Self.maxKeyterms))
         let termsJSON = String(decoding: try JSONSerialization.data(withJSONObject: terms), as: UTF8.self)
         var form = MultipartForm()
         form.field("lang", lang)
         form.field("keyterms", termsJSON)
-        if english { form.field("english", "1") }
+        if english && !partial { form.field("english", "1") }
+        if partial { form.field("partial", "1") }
         form.file("audio", filename: "utterance.wav", type: "audio/wav", data: wav)
 
-        var request = URLRequest(url: Self.base.appending(path: "api/listen"), timeoutInterval: 12)
+        var request = URLRequest(url: Self.base.appending(path: "api/listen"), timeoutInterval: partial ? 8 : 12)
         request.httpMethod = "POST"
         request.setValue(form.contentType, forHTTPHeaderField: "Content-Type")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
@@ -277,6 +284,9 @@ final class Server {
         switch http.statusCode {
         case 200: break
         case 503: markNoAI(); throw Failure.notConfigured
+        case 429:
+            if partial { partialDownUntil = Date.now.addingTimeInterval(Self.rest(after: http, otherwise: 60)) }
+            throw Failure.http(429)
         default: throw Failure.http(http.statusCode)
         }
         do { return try JSONDecoder().decode(Heard.self, from: data) } catch { throw Failure.badResponse }

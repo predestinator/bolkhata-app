@@ -80,6 +80,9 @@ final class SpeechService {
     /// The start of the speech so far, for the language probe; nil when not recording or before any speech.
     func languageSample() -> Data? { recorder?.snapshot() }
 
+    /// The whole sentence so far as WAV, for progressive AI listening; nil when not recording or before any speech.
+    func recordingSoFar() -> Data? { recorder?.wav() }
+
     // MARK: - Permissions
 
     /// Asks for the microphone and speech recognition. Returns false if the microphone was refused.

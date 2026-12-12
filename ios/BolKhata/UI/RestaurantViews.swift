@@ -414,8 +414,8 @@ private struct OrderTicket: View {
     }
 }
 
-/// What a vague ask could mean ("kuch meetha"): the words as said, and dishes to add with a tap. Dashed, like a guess on
-/// the live stage: nothing here is on the order until it is tapped.
+/// What a vague ask could mean ("kuch meetha"): dishes to add with a tap. Dashed, like a guess on the live stage: nothing
+/// here is on the order until it is tapped. The words themselves are not shown, only what they were read as.
 private struct VagueCard: View {
     @Environment(AppModel.self) private var model
     let ask: VagueAsk
@@ -423,11 +423,6 @@ private struct VagueCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(verbatim: "“\(ask.want)”")
-                .font(.title3.weight(.semibold))
-                .foregroundStyle(Theme.ink)
-                .lineLimit(3)
-                .fixedSize(horizontal: false, vertical: true)
             ScrollView(.horizontal) {
                 HStack(alignment: .top, spacing: 10) {
                     ForEach(ask.suggestions, id: \.self) { id in

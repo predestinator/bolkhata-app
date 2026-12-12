@@ -187,6 +187,30 @@ struct LanguageDecisionTests {
         #expect(tooSoon == .confirming(.bn))
     }
 
+    /// The app's own policy: one AI reading at 0.85 after a second, or two agreeing at 0.7.
+    private var early: LanguageConfirmer.Decide {
+        { [engine] ev, current, fallback, final in
+            engine.langDecision(ev, current: current, fallback: fallback, final: final, minProb: LiveSession.sureProb, minMs: LiveSession.sureAfterMs)
+        }
+    }
+
+    @Test func twoAgreeingReadingsOrOneSureOneSwitchEarly() {
+        var c = LanguageConfirmer()
+        let first = c.add(LangEvidence(lang: .ta, prob: 0.72, ms: 1200, source: .ai), current: .hi, fallback: .hi, listening: true, decide: early)
+        #expect(first == .confirming(.ta))
+        let second = c.add(LangEvidence(lang: .ta, prob: 0.74, ms: 1500, source: .ai), current: .hi, fallback: .hi, listening: true, decide: early)
+        #expect(second == .switchTo(.ta, midSentence: true))
+        // Two readings that disagree confirm nothing.
+        var split = LanguageConfirmer()
+        _ = split.add(LangEvidence(lang: .ta, prob: 0.8, ms: 1200, source: .ai), current: .hi, fallback: .hi, listening: true, decide: early)
+        let other = split.add(LangEvidence(lang: .te, prob: 0.8, ms: 1500, source: .ai), current: .hi, fallback: .hi, listening: true, decide: early)
+        #expect(other == .confirming(.te))
+        // One sure reading after a second of speech is enough.
+        var sure = LanguageConfirmer()
+        let one = sure.add(LangEvidence(lang: .bn, prob: 0.86, ms: 1200, source: .ai), current: .hi, fallback: .hi, listening: true, decide: early)
+        #expect(one == .switchTo(.bn, midSentence: true))
+    }
+
     @Test func notConfirmedByTheEndGivesTheDefaultLanguage() {
         var c = LanguageConfirmer()
         _ = c.add(LangEvidence(lang: .bn, prob: 0.6, ms: 2500, source: .ai), current: .hi, fallback: .en, listening: true, decide: decide)

@@ -88,6 +88,12 @@ for l in $LANGS; do
   done
 done
 
+# Mid-sentence on the live stage: only what was understood so far (or a calm waveform), never the words themselves.
+for l in hi ta; do
+  # shellcheck disable=SC2046
+  shot "live-mid-$l" 3.6 $(args_for live "$l")
+done
+
 # The language probe unsure (Bengali at 0.6) while Hindi is spoken: the language being confirmed shows, quietly.
 for l in hi en; do
   # shellcheck disable=SC2046

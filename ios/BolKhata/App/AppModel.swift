@@ -151,6 +151,15 @@ final class AppModel {
     /// Bumped per sentence, so an answer that arrives late never counts for the next one.
     @ObservationIgnored private var probeSeq = 0
     @ObservationIgnored private var probeTask: Task<Void, Never>?
+    /// Progressive AI listening: the request in flight, when the last one started, and the words it heard so far. Once
+    /// there are AI words they drive the live reading, as they are better than the phone's own for Indian languages.
+    @ObservationIgnored private var partialTask: Task<Void, Never>?
+    @ObservationIgnored private var partialStarted: Date?
+    @ObservationIgnored private var aiWords: String?
+    /// The language probe goes at these seconds of speech while the language is not settled.
+    nonisolated static let probeAt: [Double] = [1.2, 2.5, 4.0]
+    /// Progressive AI listening sends the sentence so far this often.
+    nonisolated static let partialEvery: TimeInterval = 1.5
     /// Nothing is spoken aloud: set by the screenshot launch arguments (LaunchOptions), so CI stays silent and offline
     /// voices are never fetched.
     @ObservationIgnored var quiet = false
@@ -254,9 +263,10 @@ final class AppModel {
         self.owner = owner
         liveText = ""
         if owner == .counter && confirmation == nil { sense = nil; liveOrder = nil }
-        stopProbe()
+        stopEarlyWork()
         probeStage = 0
         probeDone = false
+        aiWords = nil
         listening = .listening
         if owner == .counter {
             syncBook()
@@ -294,7 +304,8 @@ final class AppModel {
     private func heard(_ text: String) {
         guard listening == .listening else { return }
         liveText = text
-        if owner == .counter && confirmation == nil {
+        // Once progressive AI listening has words for this sentence, they drive the reading instead.
+        if owner == .counter && confirmation == nil && aiWords == nil {
             live.interim(text)
             readLive(text)
         }
@@ -322,16 +333,18 @@ final class AppModel {
     /// The live ticket was tapped: take what it shows now, without waiting for AI listening (acceptEarly in src/app.js).
     func acceptEarly() async {
         guard listening == .listening, owner == .counter else { return }
-        let shown = liveText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let shown = (aiWords ?? liveText).trimmingCharacters(in: .whitespacesAndNewlines)
         guard shown.range(of: "^[.…\\s]*$", options: .regularExpression) == nil else { return await finishListening() }
         silenceTask?.cancel()
         watchTask?.cancel()
-        stopProbe()
+        let ai = aiWords
+        stopEarlyWork()
         listening = .thinking
         play(.tick)
         let utterance = await speech.stop()
         let said = utterance.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        let text = said.isEmpty ? shown : said
+        // What the ticket shows was read from the AI's words when there were some.
+        let text = ai ?? (said.isEmpty ? shown : said)
         liveText = text
         live.finish(text: text, wordLang: wordLang(text), aiLang: nil, aiProb: nil)
         let hints = live.hints
@@ -364,16 +377,19 @@ final class AppModel {
                     return
                 }
                 self.probeLanguageIfDue(activity)
+                self.partialIfDue(activity)
                 if !self.speech.hasLiveText, let since = activity.sinceSpeech, since < 0.3 { self.armSilence(waitingForFirstWord: false) }
             }
         }
     }
 
-    /// The language probe (stt.js LANG_PROBE): after 2.5 s of speech the start of the recording goes to /api/lang, and
-    /// once more at 5 s when the first answer was below 0.75. Each answer is evidence for the language decision.
+    /// The language probe: at 1.2, 2.5 and 4 s of speech the start of the recording goes to /api/lang, until one answer
+    /// is sure (0.85) or the language is settled. Each answer is evidence for the language decision, so the app follows
+    /// the owner within the first seconds.
     private func probeLanguageIfDue(_ activity: UtteranceRecorder.Activity) {
-        guard owner == .counter, !probeDone, !probeBusy, network.isOnline, server.langProbeReady, let since = activity.speechSeconds,
-              since >= (probeStage == 0 ? 2.5 : 5), let wav = speech.languageSample() else { return }
+        guard owner == .counter, !probeDone, !probeBusy, !live.switchedThisSentence, probeStage < Self.probeAt.count,
+              network.isOnline, server.langProbeReady, let since = activity.speechSeconds,
+              since >= Self.probeAt[probeStage], let wav = speech.languageSample() else { return }
         probeStage += 1
         probeBusy = true
         let current = lang, stage = probeStage, ms = since * 1000, seq = probeSeq
@@ -383,15 +399,49 @@ final class AppModel {
             guard let self, self.probeSeq == seq else { return }
             self.probeBusy = false
             guard let heard else { self.probeDone = true; return }
-            if heard.prob >= 0.75 || stage >= 2 { self.probeDone = true }
+            if heard.prob >= LiveSession.sureProb || stage >= Self.probeAt.count { self.probeDone = true }
             guard !Task.isCancelled, self.listening == .listening else { return }
             self.live.langHeard(heard.lang, prob: heard.prob, ms: ms)
         }
     }
 
-    private func stopProbe() {
+    /// Progressive AI listening: every 1.5 s while the owner speaks, the sentence so far goes to /api/listen as a partial.
+    /// Its words fill the ticket while the owner is still talking and its language is evidence. One request at a time;
+    /// an answer that arrives after its sentence ended is dropped.
+    private func partialIfDue(_ activity: UtteranceRecorder.Activity) {
+        guard owner == .counter, partialTask == nil, network.isOnline, server.partialReady, let since = activity.speechSeconds, since >= 1 else { return }
+        if let started = partialStarted, Date.now.timeIntervalSince(started) < Self.partialEvery { return }
+        guard let wav = speech.recordingSoFar(), wav.count <= Server.maxUploadBytes else { return }
+        partialStarted = .now
+        let seq = probeSeq, ms = since * 1000, terms = customerNames()
+        partialTask = Task { [weak self] in
+            guard let server = self?.server else { return }
+            let heard = try? await server.listen(wav: wav, lang: "auto", keyterms: terms, english: false, partial: true)
+            guard let self, self.probeSeq == seq else { return }
+            self.partialTask = nil
+            guard let heard, !Task.isCancelled, self.listening == .listening else { return }
+            self.partialHeard(heard, ms: ms)
+        }
+    }
+
+    private func partialHeard(_ heard: Server.Heard, ms: Double) {
+        if let l = Lang(tag: heard.lang) ?? Lang(tag: heard.aiLang), let p = heard.prob { live.langHeard(l, prob: p, ms: ms) }
+        let words = heard.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !words.isEmpty, listening == .listening else { return }
+        aiWords = words
+        if confirmation == nil {
+            live.interim(words)
+            readLive(words)
+        }
+    }
+
+    /// Stops the probe and progressive AI listening for this sentence; answers still on their way are dropped.
+    private func stopEarlyWork() {
         probeTask?.cancel()
         probeTask = nil
+        partialTask?.cancel()
+        partialTask = nil
+        partialStarted = nil
         probeSeq += 1
         probeBusy = false
     }
@@ -400,7 +450,8 @@ final class AppModel {
         guard listening == .listening else { return }
         silenceTask?.cancel()
         watchTask?.cancel()
-        stopProbe()
+        let partialWords = aiWords
+        stopEarlyWork()
         listening = .thinking
         play(.tick)
         let utterance = await speech.stop()
@@ -432,6 +483,8 @@ final class AppModel {
                 }
             }
         }
+        // AI listening did not answer at the end and the phone heard nothing: the AI's words so far.
+        if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, let partialWords { text = partialWords }
         liveText = heardAs ?? text
         if owner == .onboarding {
             listening = .idle
@@ -493,7 +546,7 @@ final class AppModel {
     func cancelListening() async {
         silenceTask?.cancel()
         watchTask?.cancel()
-        stopProbe()
+        stopEarlyWork()
         await speech.cancel()
         listening = .idle
         live.end()

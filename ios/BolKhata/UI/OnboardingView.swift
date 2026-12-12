@@ -180,11 +180,11 @@ struct OnboardingView: View {
     private enum Band { case grows, fixed, whole }
 
     /// Tap and say the answer. Under the language grid it is a band; on the other questions it is the whole lower
-    /// screen. While listening, the words appear in it as they are heard, in a space that does not change size.
+    /// screen. While listening it says so, with a moving waveform; the answer shows once it is understood.
     private func answerButton(_ lang: Lang, band: Band) -> some View {
         let compact = band != .whole
         let listening = model.listening == .listening
-        let words = listening ? (model.liveText.isEmpty ? L10n.t(.listening, lang) : model.liveText) : L10n.t(.obTapToAnswer, lang)
+        let words = listening ? L10n.t(.listening, lang) : L10n.t(.obTapToAnswer, lang)
         return Button { Task { await listen() } } label: {
             VStack(spacing: compact ? 8 : 14) {
                 Image(systemName: listening ? "waveform" : "mic.fill")
@@ -210,21 +210,38 @@ struct OnboardingView: View {
         .accessibilityLabel(Text(verbatim: L10n.t(.obTapToAnswer, lang)))
     }
 
-    /// Type the answer instead, or skip the question.
+    /// Type the answer instead (a big keyboard key, picture and word), or skip the question.
     private func bottomBar(_ lang: Lang) -> some View {
-        HStack(spacing: 0) {
+        HStack(spacing: 12) {
             Button { typing = true; typed = current; fieldFocused = true } label: {
-                Text(verbatim: L10n.t(.obType, lang)).multilineTextAlignment(.center).frame(maxWidth: .infinity, minHeight: 56).contentShape(Rectangle())
-            }
-            if step != .lang {
-                Rectangle().fill(Theme.line).frame(width: 1, height: 28)
-                Button { next() } label: {
-                    Text(verbatim: L10n.t(.obSkip, lang)).multilineTextAlignment(.center).frame(maxWidth: .infinity, minHeight: 56).contentShape(Rectangle())
+                HStack(spacing: 12) {
+                    Image(systemName: "keyboard").font(.system(size: 30, weight: .semibold))
+                    FitLabel(text: L10n.t(.obType, lang), font: .title3.weight(.bold), smaller: .headline.weight(.bold))
                 }
+                .foregroundStyle(Theme.ink)
+                .frame(maxWidth: .infinity, minHeight: 72)
+                .padding(.horizontal, 12)
+                .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Theme.paper))
+                .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Theme.line, lineWidth: 1.5))
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(PunchStyle())
+            .accessibilityLabel(Text(verbatim: L10n.t(.obType, lang)))
+            if step != .lang {
+                Button { next() } label: {
+                    FitLabel(text: L10n.t(.obSkip, lang), font: .title3.weight(.bold), smaller: .headline.weight(.bold))
+                        .foregroundStyle(Theme.inkSoft)
+                        .frame(minWidth: 96, minHeight: 72)
+                        .padding(.horizontal, 12)
+                        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Theme.line, lineWidth: 1.5))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(PunchStyle())
+                .fixedSize(horizontal: true, vertical: false)
             }
         }
-        .font(.headline)
-        .foregroundStyle(Theme.ink)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
         .background(Theme.surface.ignoresSafeArea(edges: .bottom))
     }
 
