@@ -131,7 +131,16 @@ APP="$BUILD/Build/Products/$CONFIG-iphoneos/BolKhata.app"
 [[ -d "$APP" ]] || fail "built app not found at $APP"
 
 say "Installing on $NAME"
-xcrun devicectl device install app --device "$UDID" "$APP" || fail "install failed. If the iPhone says the developer is not trusted: Settings > General > VPN & Device Management > trust your Apple ID, then run this again."
+ILOG="$IOS/build/last-install.log"
+rc=0
+xcrun devicectl device install app --device "$UDID" "$APP" 2>&1 | tee "$ILOG" || rc=$?
+if grep -q 'maximum number of installed apps' "$ILOG"; then
+  others="$(grep -o '[A-Z0-9]\{10\}\.[A-Za-z0-9.-]*' "$ILOG" | sort -u | sed 's/^/    /')"
+  fail "a free Apple ID can keep only 3 of its own apps on an iPhone, and this one is full:
+$others
+Delete one of them from the iPhone (press and hold its icon > Remove App), or sign with a paid Apple Developer team, then run this again."
+fi
+[[ $rc -eq 0 ]] || fail "install failed (full log: $ILOG). If the iPhone says the developer is not trusted: Settings > General > VPN & Device Management > trust your Apple ID, then run this again."
 
 say "Launching BolKhata"
 xcrun devicectl device process launch --device "$UDID" --terminate-existing "$BUNDLE_ID" >/dev/null \
