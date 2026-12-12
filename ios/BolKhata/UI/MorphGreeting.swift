@@ -31,6 +31,9 @@ struct MorphGreeting: View {
 
     /// Which sentence to start with (the shop's own language first).
     var startLang: String = "hi"
+    /// Stops the animation while something covers the greeting (the live stage, the check card, another page), so it
+    /// never takes frames from what is on screen.
+    var paused = false
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
@@ -52,16 +55,33 @@ struct MorphGreeting: View {
                 if reduceMotion {
                     calm
                 } else {
-                    TimelineView(.animation) { timeline in
+                    TimelineView(.animation(minimumInterval: 1.0 / 60, paused: paused)) { timeline in
                         canvas(at: timeline.date, width: geo.size.width, height: geo.size.height)
                     }
                 }
             }
             .frame(width: geo.size.width, height: geo.size.height)
+            .task(id: geo.size.width) { await warm(width: geo.size.width) }
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(verbatim: Self.phrases[firstIndex].text))
         .onAppear { start = Date() }
+    }
+
+    /// Draws and samples every sentence and letter ahead of time, one per frame, so the first pass through the
+    /// languages never stalls the animation while a new sentence is being rendered.
+    private func warm(width: CGFloat) async {
+        guard !reduceMotion, width > 0 else { return }
+        let style = MorphStyle(scheme: colorScheme, typeSize: typeSize, width: width, scale: displayScale)
+        let n = Self.phrases.count
+        for i in 0..<n {
+            let k = (firstIndex + i) % n
+            _ = cache.shape(phrase: k, style: style)
+            try? await Task.sleep(for: .milliseconds(20))
+            _ = cache.letter(k, style: style)
+            try? await Task.sleep(for: .milliseconds(20))
+            if Task.isCancelled { return }
+        }
     }
 
     // MARK: Reduce Motion

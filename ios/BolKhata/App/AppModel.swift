@@ -112,6 +112,8 @@ final class AppModel {
     @ObservationIgnored var quiet = false
     /// The set-up step to open on, from the screenshot launch arguments; nil opens on the first one.
     @ObservationIgnored var onboardingStart: OnboardingView.Step?
+    /// A row of Settings to scroll to, from the screenshot launch arguments.
+    @ObservationIgnored var scrollAnchor: String?
 
     @ObservationIgnored private var owner: Owner = .counter
     @ObservationIgnored private var undoStack: [(entryIds: [String], customerId: String?)] = []

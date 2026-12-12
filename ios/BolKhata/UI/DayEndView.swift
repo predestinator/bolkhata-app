@@ -29,7 +29,7 @@ struct DayEndView: View {
     }
 
     var body: some View {
-        ZStack(alignment: .bottomTrailing) {
+        VStack(spacing: 0) {
             ScrollView {
                 VStack(spacing: 18) {
                     if let p = printout {
@@ -41,9 +41,9 @@ struct DayEndView: View {
                     }
                 }
                 .padding(18)
-                .padding(.bottom, 100)
+                .padding(.bottom, 12)
             }
-            MicButton().padding(22)
+            MicBar()
         }
         .background(Theme.background.ignoresSafeArea())
         .navigationTitle(Text(verbatim: printout?.words.title ?? L10n.t(.kClose, lang)))

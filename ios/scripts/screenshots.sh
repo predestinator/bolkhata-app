@@ -64,6 +64,7 @@ args_for() { # screen lang
     onboarding) echo "-BKReset 1 -BKLang $2 -BKScreen onboarding" ;;
     onboarding-shop) echo "-BKReset 1 -BKLang $2 -BKScreen onboarding -BKStep shop" ;;
     reply) echo "-BKReset 1 -BKDemo kirana -BKLang $2 -BKScreen home -BKReply 1" ;;
+    settings-connect) echo "-BKReset 1 -BKDemo kirana -BKLang $2 -BKScreen settings -BKScroll connect" ;;
     *) echo "-BKReset 1 -BKDemo kirana -BKLang $2 -BKScreen $1" ;;
   esac
 }
@@ -74,9 +75,11 @@ shot warmup 8 $(args_for home en)
 rm -f "$OUT/warmup.png"
 
 for l in $LANGS; do
-  for s in $SCREENS onboarding-shop reply; do
+  for s in $SCREENS onboarding-shop reply settings-connect; do
+    # the live stage streams its sentence in a word at a time: give it the time to finish
+    wait=4; [ "$s" = live ] && wait=7
     # shellcheck disable=SC2046
-    shot "$s-$l" 4 $(args_for "$s" "$l")
+    shot "$s-$l" "$wait" $(args_for "$s" "$l")
   done
 done
 
@@ -109,7 +112,7 @@ burst onboarding-hi 4 $(args_for onboarding hi)
 # shellcheck disable=SC2046
 burst onboarding-ta 4 $(args_for onboarding ta)
 # shellcheck disable=SC2046
-burst live-ta 1.4 $(args_for live ta)
+burst live-ta 3 $(args_for live ta)
 # shellcheck disable=SC2046
 burst check-ml 4 $(args_for check ml)
 

@@ -2,7 +2,8 @@ import Foundation
 
 /// Launch arguments for screenshots on CI (docs/CONTRACTS-v6.md, iOS section):
 /// `-BKScreen onboarding|home|live|check|customer|settings|dayend`, `-BKLang <code>`, `-BKDemo kirana`, `-BKReset 1`,
-/// `-BKStep lang|shop|owner|upi|done` to open set-up on a later question, and `-BKReply 1` to show a reply as after a save.
+/// `-BKStep lang|shop|owner|upi|done` to open set-up on a later question, and `-BKReply 1` to show a reply as after a save,
+/// and `-BKScroll connect` to scroll Settings down to that section.
 /// `live` and `check` show a sample sentence as if it had just been spoken, without the microphone: `live` streams it
 /// in word by word as speech recognition does, `check` shows it on the card waiting for "yes".
 struct LaunchOptions: Equatable {
@@ -14,16 +15,19 @@ struct LaunchOptions: Equatable {
     var reset = false
     var step: OnboardingView.Step?
     var reply = false
+    var scroll: String?
 
-    var isEmpty: Bool { screen == nil && lang == nil && demo == nil && !reset && step == nil && !reply }
+    var isEmpty: Bool { screen == nil && lang == nil && demo == nil && !reset && step == nil && !reply && scroll == nil }
 
-    init(screen: Screen? = nil, lang: Lang? = nil, demo: String? = nil, reset: Bool = false, step: OnboardingView.Step? = nil, reply: Bool = false) {
+    init(screen: Screen? = nil, lang: Lang? = nil, demo: String? = nil, reset: Bool = false, step: OnboardingView.Step? = nil, reply: Bool = false,
+         scroll: String? = nil) {
         self.screen = screen
         self.lang = lang
         self.demo = demo
         self.reset = reset
         self.step = step
         self.reply = reply
+        self.scroll = scroll
     }
 
     /// Reads `-Key value` pairs from the process arguments; anything unknown is ignored.
@@ -38,7 +42,8 @@ struct LaunchOptions: Equatable {
                   demo: value("BKDemo"),
                   reset: flag("BKReset"),
                   step: value("BKStep").flatMap(OnboardingView.Step.init(name:)),
-                  reply: flag("BKReply"))
+                  reply: flag("BKReply"),
+                  scroll: value("BKScroll"))
     }
 }
 
@@ -89,6 +94,7 @@ extension AppModel {
         }
         if o.demo != nil { loadDemo(announce: false) }
         onboardingStart = o.step
+        scrollAnchor = o.scroll
         guard let screen = o.screen else {
             ledger.save()
             return

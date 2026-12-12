@@ -57,7 +57,6 @@ struct FaceView: View {
                         Text(verbatim: initial)
                             .font(.system(size: size * 0.44, weight: .bold, design: .rounded))
                             .foregroundStyle(ghost ? Theme.inkSoft : Color.white)
-                            .minimumScaleFactor(0.5)
                     }
                 }
                 .overlay {
@@ -235,6 +234,16 @@ struct PunchStyle: ButtonStyle {
     }
 }
 
+/// For buttons as big as the screen (the counter, the answer area, the save and cancel halves): they darken a little
+/// under the thumb but never change size, so nothing on the screen shifts when it is tapped.
+struct PressStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .brightness(configuration.isPressed ? -0.04 : 0)
+            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+    }
+}
+
 /// Picture and one word for the kind of deal being spoken.
 struct KindChip: View {
     var kind: DealKind?
@@ -284,9 +293,12 @@ struct KindChip: View {
     }
 }
 
-/// The last reply, in large type at the bottom of the screen. Tap to hear it again.
+/// The last reply, in large type: at the bottom of a page, or in the greeting's place on the counter. Tap to hear it
+/// again.
 struct ReplyBanner: View {
     @Environment(AppModel.self) private var model
+    /// Where it slides in from; nil fades it in where it stands.
+    var edge: Edge? = .bottom
 
     var body: some View {
         if let reply = model.reply {
@@ -301,6 +313,7 @@ struct ReplyBanner: View {
                             .font(.title3.weight(.semibold))
                             .foregroundStyle(Theme.ink)
                             .multilineTextAlignment(.leading)
+                            .lineSpacing(reply.lang.extraLineSpacing)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -310,11 +323,23 @@ struct ReplyBanner: View {
             }
             .buttonStyle(.plain)
             .padding(.horizontal, 14)
-            .transition(.move(edge: .bottom).combined(with: .opacity))
+            .transition(edge.map { AnyTransition.move(edge: $0).combined(with: .opacity) } ?? .opacity)
             .id(reply.id)
             .accessibilityLabel(Text(verbatim: [reply.note, reply.text].compactMap { $0 }.joined(separator: ". ")))
             .accessibilityHint(Text(verbatim: L10n.t(.play, model.lang)))
         }
+    }
+}
+
+/// The punch button on pages other than the counter, in a band of its own at the foot of the page, so it never sits
+/// on top of an entry, a name or an amount.
+struct MicBar: View {
+    var body: some View {
+        MicButton()
+            .padding(.vertical, 10)
+            .frame(maxWidth: .infinity)
+            .background(Theme.background.ignoresSafeArea(edges: .bottom))
+            .overlay(alignment: .top) { Rectangle().fill(Theme.line).frame(height: 1) }
     }
 }
 
