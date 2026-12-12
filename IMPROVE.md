@@ -8,7 +8,7 @@ that fits in about 45 minutes, ships it with tests, and moves it to Done with th
 | # | Item | Why | Blocked on |
 |---|---|---|---|
 | 3 | Keys: `SARVAM_API_KEY` (AI voice, AI listening) and `WISPR_API_KEY` as fly secrets; then hear every language's AI voice and check detection with real audio | The AI voice is off until the key is set | Grok Bot or the owner (brief in docs/GROK.md) |
-| 4 | Install the native app on the owner's iPhone (Wi-Fi works; signing works) | The owner tests on device | The iPhone holds 3 free-signed apps already: delete one, or a paid Apple Developer team (also gives TestFlight and no 7-day expiry) |
+| 4 | Reinstall the iPhone app before it expires on 19 Dec 2026 (free Apple ID: 7-day profile); or a paid Apple Developer team for TestFlight and no expiry | The app stops opening after 7 days | The Mac session re-runs `ios/install.sh` |
 | 5 | iPhone Safari pass on the PWA: audio unlock, switch haptic, mic permission prompt, safe areas, home-screen install | Real-device behaviour differs from headless Chrome | |
 | 8 | Native speaker check of the 8 new languages: UI strings, replies, reminders, parser words and number words (flagged lines are in the 12 Dec commit notes and docs/GROK.md lane 1), and the 16 greetings | Wrong wording in someone's own language breaks trust | A reviewer (Grok Bot does a first pass) |
 | 9 | Morph greeting performance on a low-end Android phone (target 45 fps or drop to crossfade) | Most shop phones are cheap | |
@@ -23,6 +23,7 @@ that fits in about 45 minutes, ships it with tests, and moves it to Done with th
 
 | Date | Item |
 |---|---|
+| 12 Dec 2026 | BolKhata 0.3.0 installed and launched on the owner's iPhone 15 (iOS 27.3) over Wi-Fi from 625fc58; FeedForward removed to free a slot |
 | 12 Dec 2026 | 11 languages (hi bn mr te ta gu kn or ml pa en) on web and iOS; the app follows the language you speak; AI voice / natural phone voice / text-only talk-back; AI listening with language detection and an English fallback (217 unit tests, 20-group e2e, iOS 48 Swift tests) |
 | 12 Dec 2026 | Xcode signing works with the owner's Apple ID; the iPhone is reachable over Wi-Fi; install.sh explains the free-account 3-app limit |
 | 12 Dec 2026 | iOS day-end receipt (voice: "aaj ka hisaab band karo"), customer photo saved through the model with cache refresh, shop phone in profile, Settings, onboarding and backups (iOS CI: BUILD SUCCEEDED, 22 Swift tests) |
