@@ -208,7 +208,13 @@ extension AppModel {
             }
             // A chip tapped while speaking: the first suggestion is pinned (listening goes on).
             try? await Task.sleep(for: .milliseconds(400))
-            if pin, self.listening == .listening, let first = self.live.top.first ?? self.live.bottom.first { self.live.toggle(first) }
+            if pin, self.listening == .listening, let first = self.live.top.first ?? self.live.bottom.first {
+                self.live.toggle(first)
+                // The pin reads the words again; where the engine reads only the command form, keep showing that.
+                if !own {
+                    self.sense = self.engine.sense(SampleSentence.command, uiLang: .hi, hints: self.live.hints, restaurant: false)
+                }
+            }
         }
     }
 

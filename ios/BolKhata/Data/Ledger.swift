@@ -138,12 +138,14 @@ final class Ledger {
         onCustomersChanged?()
     }
 
+    /// Every customer, entry, order and dish. Object by object: a batch delete left stored orders behind (seen on CI,
+    /// where each "Start fresh" kept the orders of the launch before), and the book is small enough for this to be quick.
     func eraseAll() {
         do {
-            try context.delete(model: LedgerEntry.self)
-            try context.delete(model: Customer.self)
-            try context.delete(model: OrderRecord.self)
-            try context.delete(model: MenuItemRecord.self)
+            for o in try context.fetch(FetchDescriptor<OrderRecord>()) { context.delete(o) }
+            for m in try context.fetch(FetchDescriptor<MenuItemRecord>()) { context.delete(m) }
+            for e in try context.fetch(FetchDescriptor<LedgerEntry>()) { context.delete(e) }
+            for c in try context.fetch(FetchDescriptor<Customer>()) { context.delete(c) }
         } catch {
             log.error("erase failed: \(error.localizedDescription, privacy: .public)")
         }

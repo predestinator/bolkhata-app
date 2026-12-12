@@ -181,8 +181,9 @@ struct DashedRule: View {
 
 // MARK: - One order
 
-/// The order ticket: dishes with − and + to change how many, the total, cards for what a vague ask could mean, then how
-/// it is settled: cash, UPI, on a customer's khata, or held for a table. The mic stays at the foot, so more can be said.
+/// The order ticket: dishes with − and + to change how many, the total, and cards for what a vague ask could mean. How it
+/// is settled (cash, UPI, on a customer's khata, or held for a table) stays in view at the foot, above the mic, so more
+/// can be said at any time.
 struct OrderView: View {
     @Environment(AppModel.self) private var model
     let orderId: String
@@ -205,7 +206,6 @@ struct OrderView: View {
                             if model.vagueOrderId == o.id {
                                 ForEach(model.vague) { VagueCard(ask: $0, orderId: o.id) }
                             }
-                            settleButtons(o, lang: lang)
                             HStack(spacing: 12) {
                                 quietButton(L10n.t(.addItem, lang), symbol: "plus") { sheet = .dishes }
                                 quietButton(L10n.t(.cancelOrder, lang), symbol: "xmark", danger: true) { confirmDrop = true }
@@ -215,7 +215,13 @@ struct OrderView: View {
                     .padding(16)
                 }
                 .scrollBounceBehavior(.basedOnSize)
-                MicBar()
+                VStack(spacing: 0) {
+                    if o.status == .open { settleBar(o, lang: lang) }
+                    MicButton().padding(.vertical, 10)
+                }
+                .frame(maxWidth: .infinity)
+                .background(Theme.background.ignoresSafeArea(edges: .bottom))
+                .overlay(alignment: .top) { Rectangle().fill(Theme.line).frame(height: 1) }
             } else {
                 ContentUnavailableView(L10n.t(.kOrder, lang), systemImage: "fork.knife")
             }
@@ -251,25 +257,29 @@ struct OrderView: View {
         }
     }
 
-    private func settleButtons(_ o: Order, lang: Lang) -> some View {
+    /// Cash, UPI, on khata, table: one row, always in view.
+    private func settleBar(_ o: Order, lang: Lang) -> some View {
         let empty = o.lines.isEmpty
-        return LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
-            bigButton(L10n.t(.payCash, lang), symbol: "banknote.fill", fill: Theme.payment, disabled: empty) { model.settle(orderId: o.id, by: "cash") }
-            bigButton(L10n.t(.payUpi, lang), symbol: "iphone", fill: Theme.payment, disabled: empty) { model.settle(orderId: o.id, by: "upi") }
-            bigButton(L10n.t(.onKhata, lang), symbol: "book.closed.fill", fill: Theme.credit, disabled: empty || o.total <= 0) { sheet = .khata }
-            bigButton(o.table.map { "\(L10n.t(.table, lang)) \($0)" } ?? L10n.t(.table, lang), symbol: "number", fill: nil, disabled: false) { sheet = .table }
+        return HStack(spacing: 8) {
+            settleButton(L10n.t(.payCash, lang), symbol: "banknote.fill", fill: Theme.payment, disabled: empty) { model.settle(orderId: o.id, by: "cash") }
+            settleButton(L10n.t(.payUpi, lang), symbol: "iphone", fill: Theme.payment, disabled: empty) { model.settle(orderId: o.id, by: "upi") }
+            settleButton(L10n.t(.onKhata, lang), symbol: "book.closed.fill", fill: Theme.credit, disabled: empty || o.total <= 0) { sheet = .khata }
+            settleButton(o.table.map { "\(L10n.t(.table, lang)) \($0)" } ?? L10n.t(.table, lang), symbol: "number", fill: nil, disabled: false) { sheet = .table }
         }
+        .padding(.horizontal, 12)
+        .padding(.top, 10)
+        .dynamicTypeSize(...DynamicTypeSize.xxLarge)
     }
 
-    private func bigButton(_ title: String, symbol: String, fill: Color?, disabled: Bool, action: @escaping () -> Void) -> some View {
+    private func settleButton(_ title: String, symbol: String, fill: Color?, disabled: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            HStack(spacing: 10) {
+            VStack(spacing: 4) {
                 Image(systemName: symbol).font(.title3.weight(.semibold))
-                FitLabel(text: title, font: .headline.weight(.bold), smaller: .subheadline.weight(.bold))
+                FitLabel(text: title, font: .subheadline.weight(.bold), smaller: .caption.weight(.bold))
             }
             .foregroundStyle(fill == nil ? Theme.ink : Theme.onAccent)
-            .frame(maxWidth: .infinity, minHeight: 64)
-            .padding(.horizontal, 10)
+            .frame(maxWidth: .infinity, minHeight: 66)
+            .padding(.horizontal, 4)
             .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(fill ?? Theme.paper))
             .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(fill == nil ? Theme.line : .clear, lineWidth: 1.5))
             .opacity(disabled ? 0.4 : 1)
@@ -462,7 +472,7 @@ private struct DishCard: View {
                     .foregroundStyle(Theme.inkSoft)
             }
             .padding(12)
-            .frame(width: 150, height: 120)
+            .frame(width: 150, height: 108)
             .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Theme.paper))
             .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Theme.line))
         }

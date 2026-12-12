@@ -424,6 +424,22 @@ struct BackupV3Tests {
         #expect(profile2.businessKind == .restaurant)
     }
 
+    @Test func eraseAllLeavesNothingBehind() throws {
+        let c = try ledger.addCustomer(name: "Arjun Mehta", nameDev: nil, lang: .hi)
+        ledger.addEntry(customer: c, kind: .credit, amount: 60, items: [], note: "", raw: "", cat: "meal")
+        ledger.replaceMenu(testMenu)
+        var o = OrderBook.new()
+        OrderBook.add([("idli", 1)], to: &o, menu: testMenu)
+        ledger.save(order: o)
+        // Fetched first, as the app does at launch.
+        #expect(!ledger.orders().isEmpty && !ledger.menu().isEmpty && !ledger.entries().isEmpty)
+        ledger.eraseAll()
+        #expect(ledger.orders().isEmpty)
+        #expect(ledger.menu().isEmpty)
+        #expect(ledger.entries().isEmpty)
+        #expect(ledger.customers().isEmpty)
+    }
+
     @Test func readsAVersion2Backup() throws {
         let json = #"{"v":2,"customers":[{"id":"c1","no":1,"name":"Ramesh"}],"entries":[],"settings":{"shop":"Ganesh"}}"#
         let p = try Backup.parse(Data(json.utf8))

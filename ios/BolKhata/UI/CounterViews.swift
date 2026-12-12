@@ -237,7 +237,7 @@ struct StageView: View {
                 SuggestionRail()
 
                 LiveTicket(sense: sense, order: order, amount: shownAmount, kind: kind, thinking: thinking, reduceMotion: reduceMotion)
-                    .frame(height: 248)
+                    .frame(height: 292)
                     .padding(.horizontal, 16)
                     .task(id: heardAmount) {
                         // The sentence is over, or an order's total (a sum of prices, never a misheard number): at once.
@@ -326,10 +326,10 @@ private struct LiveTicket: View {
                 Group {
                     if let order { dishes(order, lang: lang) } else { scene(lang: lang) }
                 }
-                .frame(height: 104)
+                .frame(height: 124)
                 Dashes().padding(.horizontal, 4)
                 money
-                    .frame(height: 80, alignment: .top)
+                    .frame(height: 92, alignment: .top)
                     .clipped()
                 Text(verbatim: model.t(.useNow))
                     .font(.footnote.weight(.semibold))
@@ -357,12 +357,12 @@ private struct LiveTicket: View {
         if let amount, amount > 0 {
             VStack(spacing: 6) {
                 Text(verbatim: Money.inr(amount))
-                    .font(.system(size: 40, weight: .heavy, design: .rounded))
+                    .font(.system(size: 48, weight: .heavy, design: .rounded))
                     .monospacedDigit()
                     .foregroundStyle(kind == .payment ? Theme.payment : kind == .order ? Theme.ink : Theme.credit)
                     .contentTransition(.numericText())
                     .lineLimit(1)
-                CashView(split: model.engine.split(amount), scale: 0.55)
+                CashView(split: model.engine.split(amount), scale: 0.62)
             }
             .frame(maxWidth: .infinity)
         } else {
@@ -374,12 +374,12 @@ private struct LiveTicket: View {
     private func scene(lang: Lang) -> some View {
         let kind = sense?.kind
         HStack(spacing: 0) {
-            node { Image(systemName: "storefront.fill").font(.system(size: 38)).foregroundStyle(Theme.ink) }
+            node { Image(systemName: "storefront.fill").font(.system(size: 44)).foregroundStyle(Theme.ink) }
             if kind == .credit || kind == .payment {
                 Track(kind: kind == .credit ? .credit : .payment, firm: sense?.firm ?? false, items: sense?.items ?? [], engine: model.engine, reduceMotion: reduceMotion)
             } else {
                 Image(systemName: Symbols.kind(kind))
-                    .font(.system(size: 46, weight: .bold))
+                    .font(.system(size: 50, weight: .bold))
                     .foregroundStyle(Theme.inkSoft)
                     .frame(maxWidth: .infinity)
             }
@@ -388,17 +388,17 @@ private struct LiveTicket: View {
     }
 
     private func node<C: View>(@ViewBuilder _ content: () -> C) -> some View {
-        content().frame(width: 84, height: 84)
+        content().frame(width: 96, height: 96)
     }
 
     @ViewBuilder
     private func who(lang: Lang) -> some View {
         if let id = sense?.customer?.id, let c = model.ledger.customer(id: id) {
-            FaceView(customer: c, lang: lang, size: 76)
+            FaceView(customer: c, lang: lang, size: 88)
         } else if let name = sense?.guessName, !name.isEmpty {
-            FaceView(name: name, no: model.ledger.nextNumber(), size: 76, ghost: true)
+            FaceView(name: name, no: model.ledger.nextNumber(), size: 88, ghost: true)
         } else {
-            FaceView(name: "?", no: nil, size: 76, ghost: true)
+            FaceView(name: "?", no: nil, size: 88, ghost: true)
         }
     }
 

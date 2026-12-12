@@ -98,8 +98,9 @@ done
 xcrun simctl ui "$UDID" content_size extra-extra-extra-large >/dev/null 2>&1 || true
 for l in hi ta; do
   for s in home check onboarding live-rail order; do
+    wait=4; [ "$s" = live-rail ] && wait=7
     # shellcheck disable=SC2046
-    shot "xxxl-$s-$l" 4 $(args_for "$s" "$l")
+    shot "xxxl-$s-$l" "$wait" $(args_for "$s" "$l")
   done
 done
 xcrun simctl ui "$UDID" content_size large >/dev/null 2>&1 || true

@@ -117,8 +117,8 @@ final class LiveSession {
     private(set) var note: LangNote?
 
     @ObservationIgnored weak var host: (any LiveHost)?
-    @ObservationIgnored private let engine: Engine
-    @ObservationIgnored private let server: Server
+    private let engine: Engine
+    private let server: Server
     @ObservationIgnored private var text = ""
     @ObservationIgnored private var rules: Suggestions?
     @ObservationIgnored private var ai: Understanding?
