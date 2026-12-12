@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// First launch: the app asks for the business details by talking. Language, shop name, owner's name, UPI ID.
+/// First launch: the app asks for the business details by talking. Language, shop name, owner's name, UPI ID or phone.
 /// Every step can be skipped, typed instead, or answered by voice; the whole lower screen is the answer button.
 struct OnboardingView: View {
     @Environment(AppModel.self) private var model
@@ -220,9 +220,10 @@ struct OnboardingView: View {
         case .shop: model.profile.shop = value
         case .owner: model.profile.owner = value
         case .upi:
-            let upi = Onboarding.upi(value)
-            guard let upi else { problem = L10n.t(.obUpiBad, model.lang); answer = ""; return }
-            model.profile.vpa = upi
+            // A UPI ID, or the shop's phone number (it signs reminders), as the web app's set-up takes either.
+            if let upi = Onboarding.upi(value) { model.profile.vpa = upi }
+            else if let phone = Onboarding.phone(value) { model.profile.phone = phone }
+            else { problem = L10n.t(.obUpiBad, model.lang); answer = ""; return }
         default: break
         }
         model.ledger.save()
@@ -267,6 +268,15 @@ enum Onboarding {
         }
         if step == .upi { return s }
         return s.split(separator: " ").map { w in w.prefix(1).uppercased() + w.dropFirst() }.joined(separator: " ")
+    }
+
+    /// "98765 43210", "+91 98765-43210", "मेरा नंबर ९८७६५४३२१०": an Indian mobile number as its 10 digits, or nil.
+    static func phone(_ text: String) -> String? {
+        let digits: [Int] = text.compactMap { $0.isNumber ? $0.wholeNumberValue : nil }
+        var d = digits.filter { (0...9).contains($0) }.map { String($0) }.joined()
+        if d.count == 12, d.hasPrefix("91") { d = String(d.dropFirst(2)) } else if d.count == 11, d.hasPrefix("0") { d = String(d.dropFirst()) }
+        guard d.count == 10, let first = d.first, "6789".contains(first) else { return nil }
+        return d
     }
 
     /// "ramesh at the rate okaxis" / "रमेश एट ओकेएक्सिस" are spoken; a UPI ID is typed. Returns nil if it isn't one.

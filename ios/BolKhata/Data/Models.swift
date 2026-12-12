@@ -70,6 +70,14 @@ final class LedgerEntry {
     var entryKind: EntryKind { EntryKind(rawValue: kind) ?? .credit }
     var signed: Double { entryKind == .credit ? amount : -amount }
     var items: [Item] { itemsJSON.flatMap { try? JSONDecoder().decode([Item].self, from: $0) } ?? [] }
+
+    /// The entry as the engine sees it, or nil when it belongs to no customer. Whole-book sums such as the day end
+    /// pass `withItems: false` to skip decoding every entry's items.
+    func engine(withItems: Bool = true) -> EngineEntry? {
+        guard let cid = customer?.id else { return nil }
+        return EngineEntry(id: id, customerId: cid, type: entryKind, amount: amount, items: withItems ? items : nil, note: note, raw: raw,
+                           at: at.formatted(EngineEntry.isoStyle), cat: cat)
+    }
 }
 
 /// The shop's details and the app's settings. One row.
@@ -77,6 +85,9 @@ final class LedgerEntry {
 final class ShopProfile {
     var shop: String
     var owner: String
+    /// The shop's phone, which signs reminders ("— Ganesh, 98765 43210"). Added after 0.3.0; the default lets
+    /// SwiftData add the column to an existing store by lightweight migration.
+    var phone: String = ""
     var vpa: String
     var lang: String
     var onboarded: Bool
@@ -88,10 +99,11 @@ final class ShopProfile {
     /// Settings from a web backup that this app doesn't use, kept so a backup round-trips unchanged.
     var extraSettings: Data?
 
-    init(shop: String = "", owner: String = "", vpa: String = "", lang: String = Lang.hi.rawValue, onboarded: Bool = false,
+    init(shop: String = "", owner: String = "", phone: String = "", vpa: String = "", lang: String = Lang.hi.rawValue, onboarded: Bool = false,
          speak: Bool = true, autoListen: Bool = true, ai: Bool = true, sound: Bool = true, haptics: Bool = true) {
         self.shop = shop
         self.owner = owner
+        self.phone = phone
         self.vpa = vpa
         self.lang = lang
         self.onboarded = onboarded

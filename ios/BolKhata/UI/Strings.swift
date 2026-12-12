@@ -7,7 +7,7 @@ enum S: String, CaseIterable {
     case tapToSpeak, tapWhenDone, listening, thinking, heardNothing, micDenied, speechUnavailable
     case today, todayLine, customers, calendar, settings, back
     // deal
-    case creditShort, paymentShort, creditLong, paymentLong, kRegister, kBalance, kRemind, kUndo, kPeriod, kDues, kOpen, kConfirm, kCancel
+    case creditShort, paymentShort, creditLong, paymentLong, kRegister, kBalance, kRemind, kUndo, kPeriod, kClose, kDues, kOpen, kConfirm, kCancel
     case save, cancel, isRight, sayYesOrTap, newCustomer, willGetNumber, number, amount, tapNotes, clearAmount, done, pickCustomer, whatGiven
     case changeKind, changeCustomer, changeAmount, name, phone, replyLanguage
     // ticket
@@ -17,8 +17,10 @@ enum S: String, CaseIterable {
     case deleteEntry, deleteEntryAsk, delete, reminderTitle, whatsapp, sms, copy, copied, play, share
     // calendar
     case month, prevMonth, nextMonth
+    // day end
+    case deNoPay, deNoCredit, deOneEntry, deEntries, deMore, dayEndFailed
     // settings
-    case shopSection, shopName, ownerName, upiId, language, voiceSection, speakReplies, autoListen, speechEngine, download, downloading
+    case shopSection, shopName, ownerName, shopPhone, upiId, language, voiceSection, speakReplies, autoListen, speechEngine, download, downloading
     case feelSection, sounds, haptics, aiSection, useAI, aiOn, aiOff, aiNotReady, aiUnsupported
     case dataSection, seedDemo, seedDone, exportBackup, importBackup, importAsk, importDone, importFailed, eraseAll, eraseAsk, setupAgain, about
     case speechOnDevice, speechDownloadable, speechLegacyOnDevice, speechServer, speechUnavailableShort
@@ -61,6 +63,7 @@ enum L10n {
         .kRemind: ("याद दिलाना", "आठवण", "Reminder"),
         .kUndo: ("हटाना", "काढणे", "Undo"),
         .kPeriod: ("हिसाब", "हिशोब", "Summary"),
+        .kClose: ("दिन का हिसाब", "दिवसाचा हिशोब", "Day end"),
         .kDues: ("सबका बाकी", "सर्वांचे बाकी", "All dues"),
         .kOpen: ("खाता", "खाते", "Ledger"),
         .kConfirm: ("हाँ", "हो", "Yes"),
@@ -118,9 +121,17 @@ enum L10n {
         .prevMonth: ("पिछला महीना", "मागचा महिना", "Previous month"),
         .nextMonth: ("अगला महीना", "पुढचा महिना", "Next month"),
 
+        .deNoPay: ("आज किसी ने जमा नहीं किया", "आज कोणी पैसे भरले नाहीत", "Nobody paid today"),
+        .deNoCredit: ("आज किसी ने उधार नहीं लिया", "आज कोणी उधार घेतले नाही", "No credit given today"),
+        .deOneEntry: ("1 एंट्री", "1 नोंद", "1 entry"),
+        .deEntries: ("%@ एंट्री", "%@ नोंदी", "%@ entries"),
+        .deMore: ("और %@", "आणखी %@", "%@ more"),
+        .dayEndFailed: ("आज का हिसाब नहीं बन पाया।", "आजचा हिशोब तयार झाला नाही.", "Today's summary could not be made."),
+
         .shopSection: ("दुकान", "दुकान", "Shop"),
         .shopName: ("दुकान का नाम", "दुकानाचे नाव", "Shop name"),
         .ownerName: ("मालिक का नाम", "मालकाचे नाव", "Owner's name"),
+        .shopPhone: ("दुकान का फ़ोन", "दुकानाचा फोन", "Shop phone"),
         .upiId: ("UPI आईडी", "UPI आयडी", "UPI ID"),
         .language: ("भाषा", "भाषा", "Language"),
         .voiceSection: ("आवाज़", "आवाज", "Voice"),
@@ -160,8 +171,8 @@ enum L10n {
         .obLang: ("आप किस भाषा में बोलेंगे?", "तुम्ही कोणत्या भाषेत बोलाल?", "Which language will you speak?"),
         .obShop: ("आपकी दुकान का नाम क्या है?", "तुमच्या दुकानाचे नाव काय आहे?", "What is your shop called?"),
         .obOwner: ("आपका नाम क्या है?", "तुमचे नाव काय आहे?", "What is your name?"),
-        .obUpi: ("आपकी UPI आईडी क्या है? नहीं है तो छोड़ दीजिए।", "तुमचा UPI आयडी काय आहे? नसेल तर सोडून द्या.", "What is your UPI ID? Skip if you don't have one."),
-        .obUpiBad: ("यह UPI आईडी जैसा नहीं लगा। जैसे: ramesh@okaxis", "हा UPI आयडी वाटत नाही. उदा: ramesh@okaxis", "That doesn't look like a UPI ID. Like: ramesh@okaxis"),
+        .obUpi: ("आपकी UPI आईडी या फ़ोन नंबर क्या है? नहीं है तो छोड़ दीजिए।", "तुमचा UPI आयडी किंवा फोन नंबर काय आहे? नसेल तर सोडून द्या.", "What is your UPI ID or phone number? Skip if you don't have one."),
+        .obUpiBad: ("यह UPI आईडी या फ़ोन नंबर जैसा नहीं लगा। जैसे: ramesh@okaxis या 98765 43210", "हा UPI आयडी किंवा फोन नंबर वाटत नाही. उदा: ramesh@okaxis किंवा 98765 43210", "That doesn't look like a UPI ID or phone number. Like: ramesh@okaxis or 98765 43210"),
         .obDone: ("सब तैयार है। अब कहीं भी दबाइए और हिसाब बोलिए।", "सर्व तयार आहे. आता कुठेही दाबा आणि हिशोब बोला.", "All set. Now tap anywhere and say the entry."),
         .obSkip: ("छोड़ें", "सोडा", "Skip"),
         .obSkipAll: ("बाद में", "नंतर", "Later"),
@@ -174,4 +185,15 @@ enum L10n {
 
 extension S {
     func callAsFunction(_ lang: Lang) -> String { L10n.t(self, lang) }
+}
+
+extension L10n {
+    /// "3 एंट्री", "1 नोंद" / "3 नोंदी", "1 entry" / "3 entries": the engine's dayEndWords(lang).n, which is a
+    /// function and does not cross as JSON.
+    static func entries(_ k: Int, _ lang: Lang) -> String {
+        k == 1 ? t(.deOneEntry, lang) : String(format: t(.deEntries, lang), String(k))
+    }
+
+    /// "और 2", "आणखी 2", "2 more": the engine's dayEndWords(lang).more.
+    static func more(_ k: Int, _ lang: Lang) -> String { String(format: t(.deMore, lang), String(k)) }
 }

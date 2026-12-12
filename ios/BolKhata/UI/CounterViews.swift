@@ -19,6 +19,7 @@ struct RootView: View {
                             case .customer(let id): CustomerView(customerId: id)
                             case .calendar: CalendarView()
                             case .settings: SettingsView()
+                            case .dayEnd(let lang): DayEndView(lang: lang)
                             }
                         }
                 }

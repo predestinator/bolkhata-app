@@ -71,8 +71,6 @@ struct CustomerView: View {
     let customerId: String
     @State private var photoItem: PhotosPickerItem?
     @State private var showCamera = false
-    @State private var showPhotoChoice = false
-    @State private var showLibrary = false
     @State private var toDelete: LedgerEntry?
 
     var body: some View {
@@ -84,16 +82,23 @@ struct CustomerView: View {
             ZStack(alignment: .bottomTrailing) {
                 ScrollView {
                     VStack(spacing: 18) {
-                        // who
+                        // who: tap the face for a photo (camera or gallery), as when the customer was added
                         HStack(spacing: 16) {
-                            Button { showPhotoChoice = true } label: {
+                            Menu {
+                                if CameraPicker.isAvailable { Button { showCamera = true } label: { Label(L10n.t(.camera, lang), systemImage: "camera") } }
+                                PhotosPicker(selection: $photoItem, matching: .images) { Label(L10n.t(.library, lang), systemImage: "photo") }
+                                if c.photo != nil {
+                                    Button(role: .destructive) { model.setPhoto(customerId: c.id, data: nil) } label: {
+                                        Label(L10n.t(.removePhoto, lang), systemImage: "trash")
+                                    }
+                                }
+                            } label: {
                                 ZStack(alignment: .bottomLeading) {
                                     FaceView(customer: c, lang: lang, size: 104)
                                     Image(systemName: "camera.fill").font(.subheadline).foregroundStyle(Theme.onAccent).padding(7).background(Circle().fill(Theme.accent))
                                 }
                             }
-                            .buttonStyle(PunchStyle())
-                            .accessibilityLabel(Text(verbatim: L10n.t(.photo, lang)))
+                            .accessibilityLabel(Text(verbatim: "\(L10n.t(.photo, lang)), \(c.displayName(lang))"))
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(verbatim: c.displayName(lang)).font(.title.weight(.bold)).foregroundStyle(Theme.ink)
                                 if !c.altName(lang).isEmpty { Text(verbatim: c.altName(lang)).font(.headline).foregroundStyle(Theme.inkSoft) }
@@ -153,26 +158,19 @@ struct CustomerView: View {
             .background(Theme.background.ignoresSafeArea())
             .navigationTitle(Text(verbatim: c.firstName(lang)))
             .navigationBarTitleDisplayMode(.inline)
-            .confirmationDialog(Text(verbatim: L10n.t(.photo, lang)), isPresented: $showPhotoChoice) {
-                if CameraPicker.isAvailable { Button(L10n.t(.camera, lang)) { showCamera = true } }
-                Button(L10n.t(.library, lang)) { showLibrary = true }
-                if c.photo != nil { Button(L10n.t(.removePhoto, lang), role: .destructive) { c.photo = nil; model.ledger.save(); model.revision += 1 } }
-            }
-            .photosPicker(isPresented: $showLibrary, selection: $photoItem, matching: .images)
             .onChange(of: photoItem) { _, item in
                 guard let item else { return }
+                let id = customerId
                 Task {
                     if let data = try? await item.loadTransferable(type: Data.self), let jpeg = Photo.faceJPEG(from: data) {
-                        c.photo = jpeg
-                        model.ledger.save()
-                        model.revision += 1
+                        model.setPhoto(customerId: id, data: jpeg)
                     }
                     photoItem = nil
                 }
             }
             .fullScreenCover(isPresented: $showCamera) {
                 CameraPicker(onImage: { image in
-                    if let jpeg = Photo.faceJPEG(from: image) { c.photo = jpeg; model.ledger.save(); model.revision += 1 }
+                    if let jpeg = Photo.faceJPEG(from: image) { model.setPhoto(customerId: customerId, data: jpeg) }
                 }, onDone: { showCamera = false })
                 .ignoresSafeArea()
             }

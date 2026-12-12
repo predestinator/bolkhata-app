@@ -6,13 +6,21 @@ import UIKit
 @MainActor
 enum PhotoCache {
     private static let cache = NSCache<NSString, UIImage>()
+    /// The keys stored for each customer, so a new photo can drop the old image (NSCache cannot list its keys).
+    private static var keys: [String: Set<NSString>] = [:]
 
     static func image(id: String, data: Data) -> UIImage? {
         let key = "\(id)-\(data.count)" as NSString
         if let img = cache.object(forKey: key) { return img }
         guard let img = UIImage(data: data) else { return nil }
         cache.setObject(img, forKey: key)
+        keys[id, default: []].insert(key)
         return img
+    }
+
+    /// Drops every cached image of one customer, after their photo changes or is removed.
+    static func forget(id: String) {
+        for key in keys.removeValue(forKey: id) ?? [] { cache.removeObject(forKey: key) }
     }
 }
 
@@ -266,6 +274,7 @@ struct KindChip: View {
         case .remind: L10n.t(.kRemind, lang)
         case .undo: L10n.t(.kUndo, lang)
         case .period: L10n.t(.kPeriod, lang)
+        case .close: L10n.t(.kClose, lang)
         case .dues: L10n.t(.kDues, lang)
         case .open: L10n.t(.kOpen, lang)
         case .confirm: L10n.t(.kConfirm, lang)

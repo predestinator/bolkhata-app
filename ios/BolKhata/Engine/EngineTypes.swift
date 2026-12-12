@@ -28,12 +28,12 @@ enum EntryKind: String, Codable, Sendable, CaseIterable {
 
 /// What a sentence is about while it is still being spoken (see src/deal.js KINDS).
 enum DealKind: String, Codable, Sendable {
-    case credit, payment, register, balance, remind, undo, period, dues, open, confirm, cancel
+    case credit, payment, register, balance, remind, undo, period, close, dues, open, confirm, cancel
 }
 
 /// Intents returned by `interpret` (src/commands.js).
 enum Intent: String, Codable, Sendable {
-    case confirm, cancel, register, entry, balance, open, remind, undo, period, calendar, dues, home, help, notfound, unknown
+    case confirm, cancel, register, entry, balance, open, remind, undo, period, close, calendar, dues, home, help, notfound, unknown
 
     init(from decoder: Decoder) throws {
         let raw = try decoder.singleValueContainer().decode(String.self)
@@ -270,7 +270,8 @@ struct CategoryDef: Decodable, Hashable, Sendable, Identifiable {
     func title(_ lang: Lang) -> String { label[lang.rawValue] ?? label["en"] ?? id }
 }
 
-/// A seed entry as the engine makes it (src/ledger.js seedEntries).
+/// An entry as the engine sees it: seed entries come out of src/ledger.js seedEntries in this shape, and the book's
+/// entries go into dayEnd in it.
 struct EngineEntry: Decodable, Sendable {
     var id: String
     var customerId: String
@@ -279,8 +280,93 @@ struct EngineEntry: Decodable, Sendable {
     var items: [Item]?
     var note: String?
     var raw: String?
+    /// ISO 8601 in UTC, as JavaScript's toISOString writes it.
     var at: String
     var cat: String?
+
+    /// "2026-12-12T10:00:00.000Z". A value type, so the whole book can be written without a formatter per entry.
+    static let isoStyle = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
+
+    var json: [String: Any] {
+        ["id": id, "customerId": customerId, "type": type.rawValue, "amount": amount, "items": (items ?? []).map(\.json),
+         "note": note ?? "", "raw": raw ?? "", "at": at, "cat": cat ?? "other"]
+    }
+}
+
+/// The close of one day (src/ledger.js dayEnd): credit given and money received, the change in dues, who paid,
+/// who took the most credit, and what is owed at the close. The same JSON object the web app's receipt reads.
+struct DayEnd: Decodable, Equatable, Sendable {
+    /// Total and number of entries on one side of the day.
+    struct Side: Decodable, Equatable, Sendable {
+        var total: Double
+        var count: Int
+
+        var json: [String: Any] { ["total": total, "count": count] }
+    }
+
+    /// One customer's part in the day: what they paid, or what they took on credit.
+    struct Person: Decodable, Equatable, Sendable, Identifiable {
+        var id: String
+        /// nil when the entry's customer is no longer in the book.
+        var no: Int?
+        var name: String
+        var nameDev: String?
+        var amount: Double
+        var count: Int
+
+        var json: [String: Any] {
+            ["id": id, "no": no as Any? ?? NSNull(), "name": name, "nameDev": nameDev as Any? ?? NSNull(), "amount": amount, "count": count]
+        }
+
+        /// The same rule as displayName in src/ledger.js.
+        func displayName(_ l: Lang) -> String { l == .en || (nameDev ?? "").isEmpty ? name : (nameDev ?? name) }
+    }
+
+    /// The local day, "2026-12-12".
+    var date: String
+    var credit: Side
+    var payment: Side
+    /// Entries made that day, both sides.
+    var count: Int
+    /// Credit minus payments: positive when dues went up.
+    var net: Double
+    /// Up to 8, biggest first.
+    var payers: [Person]
+    var payerCount: Int
+    /// Up to 3, biggest first.
+    var takers: [Person]
+    var takerCount: Int
+    /// Everything owed at the end of the day, and by how many customers.
+    var due: Double
+    var dueCount: Int
+
+    var json: [String: Any] {
+        ["date": date, "credit": credit.json, "payment": payment.json, "count": count, "net": net,
+         "payers": payers.map(\.json), "payerCount": payerCount, "takers": takers.map(\.json), "takerCount": takerCount,
+         "due": due, "dueCount": dueCount]
+    }
+
+    /// Noon on the day, for formatting; nil if the date is not "yyyy-mm-dd".
+    var day: Date? {
+        let parts = date.split(separator: "-").compactMap { Int($0) }
+        guard parts.count == 3 else { return nil }
+        return Calendar.current.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2], hour: 12))
+    }
+}
+
+/// The receipt's words in one language (src/ledger.js dayEndWords). The engine's `n` and `more` are functions,
+/// which do not cross as JSON; L10n.entries and L10n.more say the same thing on this side.
+struct DayEndWords: Decodable, Sendable {
+    var title: String
+    var credit: String
+    var paid: String
+    var up: String
+    var down: String
+    var same: String
+    var payers: String
+    var takers: String
+    var due: String
+    var cust: String
 }
 
 /// Indian rupee formatting, the same as `inr()` in src/ledger.js: ₹1,20,000.5

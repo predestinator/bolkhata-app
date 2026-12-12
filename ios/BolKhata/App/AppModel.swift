@@ -8,6 +8,8 @@ enum Route: Hashable {
     case customer(String)
     case calendar
     case settings
+    /// Today's receipt, printed in the language the close was said in.
+    case dayEnd(Lang)
 }
 
 /// A deal waiting for "yes": who, which way, how much, what.
@@ -115,6 +117,13 @@ final class AppModel {
 
     var lang: Lang { profile.language }
     func t(_ key: S) -> String { L10n.t(key, lang) }
+
+    /// The name on receipts and reminders: the shop, else the owner, else the app (shopLabel in src/app.js).
+    var shopLabel: String {
+        if !profile.shop.isEmpty { return profile.shop }
+        if !profile.owner.isEmpty { return profile.owner }
+        return "BolKhata"
+    }
 
     private func syncCustomers() {
         engine.setCustomers(ledger.customers().map(\.engine))
@@ -338,6 +347,8 @@ final class AppModel {
             let tot = ledger.totals(from: r.from, to: r.to)
             path = period == "today" ? [] : [.calendar]
             await say(engine.periodReply(period, credit: tot.credit, payment: tot.payment, count: tot.count, l), l)
+        case .close:
+            await closeDay(l)
         case .calendar:
             path = [.calendar]
         case .dues:
@@ -504,10 +515,40 @@ final class AppModel {
 
     func openReminder(_ c: Customer) {
         let bal = c.balance
-        let link = profile.vpa.isEmpty ? "" : engine.upiLink(vpa: profile.vpa, payee: profile.shop.isEmpty ? "BolKhata" : profile.shop, amount: bal)
-        let text = engine.reminderText(c.engine, bal, shop: profile.shop.isEmpty ? "BolKhata" : profile.shop, link: link)
+        let shop = shopLabel
+        let link = profile.vpa.isEmpty ? "" : engine.upiLink(vpa: profile.vpa, payee: shop, amount: max(bal, 0))
+        // Signed with the owner's name and the shop phone, so the customer knows who wrote.
+        let text = engine.reminderText(c.engine, bal, shop: shop, link: link, owner: profile.owner, phone: profile.phone)
         let wa = engine.whatsappLink(phone: c.phone, text: text)
         reminder = ReminderShare(customerId: c.id, text: text, phone: c.phone, whatsapp: URL(string: wa))
+    }
+
+    // MARK: - Day end
+
+    /// Today's close from the whole book (src/ledger.js dayEnd). nil only if the engine fails.
+    func dayEndSummary(now: Date = .now) -> DayEnd? {
+        engine.dayEnd(customers: ledger.customers().map(\.engine), entries: ledger.entries().compactMap { $0.engine(withItems: false) }, now: now)
+    }
+
+    /// "Aaj ka hisaab band karo": the receipt prints and its summary is read out, in the language it was said in.
+    /// The receipt page shows that sentence itself, so no reply banner covers it.
+    private func closeDay(_ l: Lang) async {
+        if listening == .thinking { listening = .idle }
+        replyTask?.cancel()
+        reply = nil
+        play(.punch)
+        path = [.dayEnd(l)]
+        guard profile.speak, let s = dayEndSummary() else { return }
+        await speaker.say(engine.dayEndReply(s, l), lang: l)
+    }
+
+    // MARK: - Photos
+
+    /// Saves a customer's face photo (or removes it, with nil) and redraws their face everywhere.
+    func setPhoto(customerId: String, data: Data?) {
+        guard ledger.setPhoto(customerId: customerId, data: data) else { return }
+        PhotoCache.forget(id: customerId)
+        revision += 1
     }
 
     func speakBalance(_ c: Customer) {

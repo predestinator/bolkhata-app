@@ -51,11 +51,27 @@ final class Ledger {
     }
 
     func profile() -> ShopProfile {
-        if let p = try? context.fetch(FetchDescriptor<ShopProfile>()).first { return p }
+        if let p = try? context.fetch(FetchDescriptor<ShopProfile>()).first {
+            adoptShopPhone(p)
+            return p
+        }
         let p = ShopProfile()
         context.insert(p)
         save()
         return p
+    }
+
+    /// A web backup restored before the shop phone had its own field left it in `extraSettings`; move it across once,
+    /// so the next export does not overwrite it with an empty field.
+    private func adoptShopPhone(_ p: ShopProfile) {
+        guard let extra = p.extraSettings,
+              var settings = (try? JSONSerialization.jsonObject(with: extra)) as? [String: Any],
+              settings["phone"] != nil
+        else { return }
+        let phone = settings.removeValue(forKey: "phone")
+        if p.phone.isEmpty, let s = phone as? String { p.phone = s }
+        p.extraSettings = settings.isEmpty ? nil : try? JSONSerialization.data(withJSONObject: settings)
+        save()
     }
 
     func totals(from: Date, to: Date) -> (credit: Double, payment: Double, count: Int) {
@@ -97,6 +113,16 @@ final class Ledger {
         e.customer = customer
         save()
         return e
+    }
+
+    /// Sets a customer's face photo (a small square JPEG from Photo.faceJPEG), or removes it with nil.
+    /// Returns false when there is no such customer.
+    @discardableResult
+    func setPhoto(customerId: String, data: Data?) -> Bool {
+        guard let c = customer(id: customerId) else { return false }
+        c.photo = data
+        save()
+        return true
     }
 
     func delete(entryIds: [String]) {

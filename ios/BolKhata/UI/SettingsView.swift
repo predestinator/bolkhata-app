@@ -23,6 +23,7 @@ struct SettingsView: View {
                 .pickerStyle(.segmented)
                 field(L10n.t(.shopName, lang), text: $profile.shop)
                 field(L10n.t(.ownerName, lang), text: $profile.owner)
+                field(L10n.t(.shopPhone, lang), text: $profile.phone, keyboard: .phonePad)
                 field(L10n.t(.upiId, lang), text: $profile.vpa, keyboard: .emailAddress)
             } header: { Text(verbatim: L10n.t(.shopSection, lang)) }
 

@@ -40,6 +40,7 @@ enum Backup {
         settings["shop"] = profile.shop
         settings["vpa"] = profile.vpa
         settings["owner"] = profile.owner
+        settings["phone"] = profile.phone
         settings["lang"] = profile.lang
         settings["speak"] = profile.speak
         settings["autoListen"] = profile.autoListen
@@ -148,13 +149,14 @@ enum Backup {
         if let v = s["shop"] as? String { profile.shop = v }
         if let v = s["vpa"] as? String { profile.vpa = v }
         if let v = s["owner"] as? String { profile.owner = v }
+        if let v = s["phone"] as? String { profile.phone = v }
         if let v = s["lang"] as? String, Lang(rawValue: v) != nil { profile.lang = v }
         if let v = s["speak"] as? Bool { profile.speak = v }
         if let v = s["autoListen"] as? Bool { profile.autoListen = v }
         if let v = s["ai"] as? Bool { profile.ai = v }
         if let v = s["sound"] as? Bool { profile.sound = v }
         if let v = s["haptics"] as? Bool { profile.haptics = v }
-        let known: Set<String> = ["shop", "vpa", "owner", "lang", "speak", "autoListen", "ai", "onboarded", "sound", "haptics"]
+        let known: Set<String> = ["shop", "vpa", "owner", "phone", "lang", "speak", "autoListen", "ai", "onboarded", "sound", "haptics"]
         let extra = s.filter { !known.contains($0.key) }
         profile.extraSettings = extra.isEmpty ? nil : try? JSONSerialization.data(withJSONObject: extra)
         profile.onboarded = true

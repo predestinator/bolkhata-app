@@ -88,6 +88,7 @@ enum Symbols {
         case .remind: "bell.fill"
         case .undo: "arrow.uturn.backward"
         case .period: "calendar"
+        case .close: "storefront.fill"
         case .open: "person.crop.circle"
         case .confirm: "checkmark"
         case .cancel: "xmark"

@@ -72,6 +72,53 @@ struct EngineTests {
         #expect(engine.interpret("नहीं", uiLang: .hi).intent == .cancel)
     }
 
+    @Test func closingTheDay() {
+        engine.setCustomers(seed)
+        #expect(engine.interpret("aaj ka hisaab band karo", uiLang: .hi).intent == .close)
+        #expect(engine.interpret("दुकान बंद", uiLang: .hi).intent == .close)
+        let mr = engine.interpret("आजचा हिशोब बंद करा", uiLang: .hi)
+        #expect(mr.intent == .close)
+        #expect(mr.lang == .mr)
+        #expect(engine.interpret("close the day", uiLang: .en).intent == .close)
+        // a customer's hisaab, or a week, is not the day end
+        #expect(engine.interpret("Ramesh ka hisaab band karo", uiLang: .hi).intent == .balance)
+        #expect(engine.interpret("is hafte ka hisaab band karo", uiLang: .hi).intent == .period)
+        #expect(engine.sense("aaj ka hisaab band karo", uiLang: .hi).kind == .close)
+    }
+
+    @Test func dayEndForTheSeedShop() throws {
+        let now = Date.now
+        let s = try #require(engine.dayEnd(customers: seed, entries: engine.seedEntries(now: now), now: now))
+        let today = Calendar(identifier: .gregorian).dateComponents([.year, .month, .day], from: now)
+        #expect(s.date == String(format: "%04d-%02d-%02d", today.year ?? 0, today.month ?? 0, today.day ?? 0))
+        // today's seed rows: Babulal (6) took ₹45 on credit, Lakshmi (7) paid ₹200
+        #expect(s.credit == DayEnd.Side(total: 45, count: 1))
+        #expect(s.payment == DayEnd.Side(total: 200, count: 1))
+        #expect(s.count == 2)
+        #expect(s.net == -155)
+        #expect(s.payers.map(\.id) == ["c7"])
+        #expect(s.payers.first?.no == 7)
+        #expect(s.payers.first?.nameDev == "लक्ष्मी नाईक")
+        #expect(s.takers.map(\.id) == ["c6"])
+        #expect(s.payerCount == 1 && s.takerCount == 1)
+        #expect(s.due == 3029)
+        #expect(s.dueCount == 7)
+        // the summary goes back into the engine for the spoken line and the shared text
+        #expect(engine.dayEndReply(s, .en) == "Today: ₹45 given on credit, ₹200 received. Dues down ₹155. Total due ₹3,029.")
+        #expect(engine.dayEndWords(.hi)?.title == "दिन का हिसाब")
+        #expect(engine.dayEndWords(.en)?.due == "Total due")
+        let text = engine.dayEndText(s, shop: "Shree Ganesh Kirana", .en)
+        #expect(text.hasPrefix("Shree Ganesh Kirana\nDay end, "))
+        #expect(text.contains("Paid today:\n7. Lakshmi Naik: ₹200"))
+        #expect(text.hasSuffix("Total due: ₹3,029 (7 customers)"))
+    }
+
+    @Test func dayEndOfAnEmptyBook() throws {
+        let s = try #require(engine.dayEnd(customers: [], entries: [], now: .now))
+        #expect(s.count == 0 && s.due == 0 && s.payers.isEmpty && s.takers.isEmpty)
+        #expect(engine.dayEndReply(s, .en) == "No entries today. Total due ₹0.")
+    }
+
     @Test func liveSensingWhileSpeaking() {
         engine.setCustomers(seed)
         let early = engine.sense("Ramesh ko do kilo", uiLang: .hi)
@@ -97,6 +144,15 @@ struct EngineTests {
         #expect(engine.balanceReply(ramesh, 0, .hi) == "रमेश पाटील का कुछ भी बाकी नहीं है।")
         #expect(engine.savedReply(type: .payment, amount: 500, ramesh, .mr) == "रमेश पाटील यांचे ₹500 जमा केले.")
         #expect(Money.inr(120000) == "₹1,20,000")
+    }
+
+    @Test func reminderIsSignedByTheOwner() {
+        // Needs the engine bundled after reminderText gained its `from` argument (src/ledger.js signOff).
+        let imran = seed[2]
+        let signed = engine.reminderText(imran, 395, shop: "Shree Ganesh Kirana", link: "", owner: "Ganesh", phone: "9876543210")
+        #expect(signed.hasSuffix("\n— Ganesh, 98765 43210"))
+        let plain = engine.reminderText(imran, 395, shop: "Shree Ganesh Kirana", link: "")
+        #expect(!plain.contains("\n— "))
     }
 
     @Test func upiLinkWithoutWebAPIs() {
@@ -141,6 +197,14 @@ struct OnboardingTests {
         #expect(Onboarding.upi("ramesh at the rate okaxis") == "ramesh@okaxis")
         #expect(Onboarding.upi("shree.ganesh@upi") == "shree.ganesh@upi")
         #expect(Onboarding.upi("no idea") == nil)
+    }
+
+    @Test func readsAShopPhone() {
+        #expect(Onboarding.phone("98765 43210") == "9876543210")
+        #expect(Onboarding.phone("+91 98765-43210") == "9876543210")
+        #expect(Onboarding.phone("मेरा नंबर ९८७६५४३२१०") == "9876543210")
+        #expect(Onboarding.phone("12345") == nil)
+        #expect(Onboarding.phone("ramesh at the rate okaxis") == nil)
     }
 
     @Test func readsLanguageNames() {

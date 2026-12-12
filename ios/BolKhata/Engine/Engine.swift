@@ -202,11 +202,40 @@ final class Engine {
     func notUnderstood(_ lang: Lang) -> String { text("notUnderstood", [lang.rawValue]) }
     func helpReply(_ lang: Lang) -> String { text("helpReply", [lang.rawValue]) }
 
+    // MARK: - Day end (src/ledger.js dayEnd, dayEndReply, dayEndWords, dayEndText)
+
+    /// The close of the local day containing `now`, from the whole book. Entries cross with their ISO dates and
+    /// `now` as milliseconds since 1970, as seedEntries takes it. nil only if the engine fails (logged).
+    func dayEnd(customers: [EngineCustomer], entries: [EngineEntry], now: Date = .now) -> DayEnd? {
+        do {
+            return try call("dayEnd", [customers.map(\.json), entries.map(\.json), now.timeIntervalSince1970 * 1000], as: DayEnd.self)
+        } catch {
+            log.error("\(error.localizedDescription, privacy: .public)")
+            return nil
+        }
+    }
+
+    /// The day end in one short spoken sentence.
+    func dayEndReply(_ s: DayEnd, _ lang: Lang) -> String { text("dayEndReply", [s.json, lang.rawValue]) }
+
+    /// The receipt's words in `lang`; nil only if the engine fails.
+    func dayEndWords(_ lang: Lang) -> DayEndWords? {
+        do { return try call("dayEndWords", [lang.rawValue], as: DayEndWords.self) } catch {
+            log.error("\(error.localizedDescription, privacy: .public)")
+            return nil
+        }
+    }
+
+    /// The day end as plain text for WhatsApp or the share sheet.
+    func dayEndText(_ s: DayEnd, shop: String, _ lang: Lang) -> String { text("dayEndText", [s.json, shop, lang.rawValue]) }
+
     func upiLink(vpa: String, payee: String, amount: Double) -> String {
         text("upiLink", [["vpa": vpa, "payee": payee, "amount": amount]])
     }
-    func reminderText(_ c: EngineCustomer, _ bal: Double, shop: String, link: String) -> String {
-        text("reminderText", [c.json, bal, shop, link])
+    /// The reminder in the customer's language, signed with the owner's name and the shop phone when they are known
+    /// (the engine's fifth argument, `from`).
+    func reminderText(_ c: EngineCustomer, _ bal: Double, shop: String, link: String, owner: String = "", phone: String = "") -> String {
+        text("reminderText", [c.json, bal, shop, link, ["owner": owner, "phone": phone]])
     }
     func whatsappLink(phone: String, text message: String) -> String { text("whatsappLink", [phone, message]) }
 }
