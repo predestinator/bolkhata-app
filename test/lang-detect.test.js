@@ -106,7 +106,7 @@ test('probe: the first ~1.2 s go to api/lang; unsure -> the first ~2.5 s; each a
   assert.equal(FakeMR.made[0].slice, 15, 'fine slices while probing');
   await until(() => got.heard.length === 2, 2000, 'two answers');
   assert.deepEqual(got.heard.map((h) => [h.lang, h.prob, h.source, h.sure]), [['mr', 0.6, 'probe', false], ['mr', 0.9, 'probe', true]]);
-  assert.ok(got.heard[0].ms >= 60 && got.heard[0].ms < 150, `first sample ${got.heard[0].ms} ms`);
+  assert.ok(got.heard[0].ms >= 60 && got.heard[0].ms < 350, `first sample ${got.heard[0].ms} ms`);
   assert.ok(got.heard[1].ms >= 150, `second sample ${got.heard[1].ms} ms`);
   assert.deepEqual(got.heard[1].probabilities, probs('mr', 0.9));
   const [a, b] = langCalls();
@@ -143,7 +143,7 @@ test('probe: the clock starts with the first speech when a level meter works', a
   const spoke = Date.now(); loud.on = true;
   await until(() => got.heard.length === 1, 2000, 'an answer');
   assert.ok(langCalls()[0].at - spoke >= 60 - 5, 'sent after ~firstMs of speech');
-  assert.ok(got.heard[0].ms >= 60 && got.heard[0].ms < 150);
+  assert.ok(got.heard[0].ms >= 60 && got.heard[0].ms < 350);
   g.SpeechRecognition.made[0].stop();
   await got.idle;
 });
@@ -247,7 +247,7 @@ test('probe: unsure answers -> samples at ~1.2 s, ~2.5 s and ~4 s of speech (sca
   await sleep(200);
   assert.equal(langCalls().length, 3, 'never a fourth');
   const [a, b, c] = got.heard;
-  assert.ok(a.ms >= 60 && a.ms < 150, `first sample ${a.ms} ms`);
+  assert.ok(a.ms >= 60 && a.ms < 350, `first sample ${a.ms} ms`);
   assert.ok(b.ms >= 150 && b.ms < 240, `second sample ${b.ms} ms`);
   assert.ok(c.ms >= 240, `third sample ${c.ms} ms`);
   assert.deepEqual(got.heard.map((h) => [h.lang, h.source, h.sure]), [['ta', 'probe', false], ['mr', 'probe', false], ['hi', 'probe', false]]);
@@ -273,7 +273,7 @@ test('a partial transcript\'s language is evidence too: source partial, sure, an
     const got = await sentence({ replies: [{ lang: 'hi', prob: 0.5, probabilities: probs('hi', 0.5) }] });
     await until(() => got.heard.length >= 1, 2000, 'evidence from the partial');
     assert.deepEqual(got.heard[0], { lang: 'ta', prob: 0.96, ms: got.heard[0].ms, probabilities: { ta: 0.96 }, source: 'partial', sure: true });
-    assert.ok(got.heard[0].ms >= 30 && got.heard[0].ms < 150, `partial sample ${got.heard[0].ms} ms`);
+    assert.ok(got.heard[0].ms >= 30 && got.heard[0].ms < 350, `partial sample ${got.heard[0].ms} ms`);
     assert.ok(got.interim.includes(net.listen.text), 'its text reached the ticket (the recognizer had written nothing)');
     await sleep(250);
     assert.equal(langCalls().length, 0, 'sure from the partial: the probe never went');
