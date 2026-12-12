@@ -25,7 +25,7 @@ Sahil's rule (12 Dec 2026): Grok Bot runs operations (access, logins, accounts, 
 | Secret | Turns on | Status (12 Dec 2026) |
 |---|---|---|
 | `GEMINI_API_KEY` | Gemini Decisions (pick people, menu items and the spoken language fast), Gemini transcription when Sarvam is absent | Set (shared key) |
-| `SARVAM_API_KEY` | AI voice in 11 languages, AI listening | Not set yet (account on dev@sahilbhalerao.com) |
+| `SARVAM_API_KEY` | AI voice in 11 languages, AI listening | Set (Sarvam free plan on dev@sahilbhalerao.com) |
 | `WISPR_API_KEY` | Wispr Flow speech-to-text | Not set |
 | `FLY_API_TOKEN` | CI deploys to `bolkhata-in` | Set |
 
