@@ -2,7 +2,7 @@
 import { st } from './store.js';
 import * as K from './ledger.js';
 import { CAT, catLabel, categorize } from './categories.js';
-import { icon } from './icons.js';
+import { icon as lucide } from './icons.js';
 import { cashHTML } from './cash.js';
 import { photoURL } from './photos.js';
 import { t } from './i18n.js';
@@ -113,4 +113,33 @@ const POINTER = '<svg class="tap-hand" viewBox="0 0 24 24" stroke="currentColor"
 /** "Touch and speak" as a picture: a microphone on a disc, a finger touching it, rings where it was touched. */
 export const tapArt = () => `<span class="tap-art" aria-hidden="true"><span class="tap-disc">${icon('mic', 'tap-mic')}</span>${POINTER}</span>`;
 
-export { cashHTML, icon };
+// Icons that src/icons.js does not bundle, drawn from Lucide (ISC licence, see LICENSE-lucide.txt).
+const MORE_ICONS = {
+  utensils: '<path d="M3 2v7c0 1.1.9 2 2 2h4a2 2 0 0 0 2-2V2" /><path d="M7 2v20" /><path d="M21 15V2a5 5 0 0 0-5 5v6c0 1.1.9 2 2 2h3Zm0 0v7" />',
+  'book-open': '<path d="M12 7v14" /><path d="M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z" />',
+  plug: '<path d="M12 22v-5" /><path d="M9 8V2" /><path d="M15 8V2" /><path d="M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z" />',
+  code: '<path d="m16 18 6-6-6-6" /><path d="m8 6-6 6 6 6" />',
+  workflow: '<rect width="8" height="8" x="3" y="3" rx="2" /><path d="M7 11v4a2 2 0 0 0 2 2h4" /><rect width="8" height="8" x="13" y="13" rx="2" />',
+  pin: '<path d="M12 17v5" /><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z" />',
+};
+export function icon(name, cls = '') {
+  if (!MORE_ICONS[name]) return lucide(name, cls);
+  return `<svg class="ic ${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${MORE_ICONS[name]}</svg>`;
+}
+
+// ---------- the menu (restaurant mode) ----------
+/** Courses in the order a menu card lists them. */
+export const COURSES = ['starter', 'snack', 'main', 'bread', 'rice', 'dessert', 'drink'];
+export const isRestaurant = () => st.settings.business === 'restaurant';
+export const menuItem = (id) => (st.menu || []).find((m) => m.id === id) || null;
+/** A dish's name in the app's language, else English, else whatever name it has. */
+export function itemName(m, lang = L()) {
+  if (!m) return '?';
+  if (typeof m.name === 'string') return m.name;
+  return m.name?.[lang] || m.name?.en || Object.values(m.name || {})[0] || m.id;
+}
+export const isVeg = (m) => !(m?.tags || []).includes('nonveg');
+/** The Indian food mark: a green square with a dot for veg, a brown square with a triangle for non-veg. */
+export const vegMark = (m) => { const v = isVeg(m); return `<span class="vm ${v ? 'veg' : 'nonveg'}" role="img" aria-label="${esc(tt(v ? 'veg' : 'nonveg'))}"></span>`; };
+
+export { cashHTML };

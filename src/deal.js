@@ -26,7 +26,9 @@ const BY = ks(['ne', 'ने', 'नी', 'ni', 'from', ...L.native('by')]);
 // Case endings count only on words before the first number: the name comes first in every one of these languages.
 const beforeNumber = (toks) => { const i = toks.findIndex((t) => /^\d/.test(t)); return i < 0 ? toks : toks.slice(0, i); };
 
-export const KINDS = ['credit', 'payment', 'register', 'balance', 'remind', 'undo', 'period', 'close', 'dues', 'open', 'confirm', 'cancel'];
+export const KINDS = ['credit', 'payment', 'register', 'balance', 'remind', 'undo', 'period', 'close', 'dues', 'open', 'confirm', 'cancel', 'order'];
+// Kinds the owner can tap while speaking (opts.hints.kind). A tapped kind wins unless a firm deal word says otherwise.
+const HINT_KINDS = new Set(['credit', 'payment', 'balance', 'remind', 'order', 'register', 'close']);
 export const FIRM = 0.75;
 
 const empty = (raw = '') => ({ raw, kind: null, sure: 0, firm: false, intent: 'unknown', lang: null, customer: null, guessName: null, amount: null, items: [], no: null, period: null, cmd: null });
@@ -46,9 +48,24 @@ export function cues(text) {
   };
 }
 
+/**
+ * opts: { uiLang, hints?, menu?, business? } as for interpret. With business 'restaurant' and a menu, menu items heard
+ * read as kind 'order' (out.order = { lines, vague, done, table, total, status }).
+ */
 export function senseDeal(text, customers = [], opts = {}) {
   const raw = String(text || '').trim();
   if (!raw) return empty();
+  const out = judge(raw, customers, opts);
+  // A tapped kind shows when the reading took it (interpret's rules: it fills or settles, explicit words win) or agrees.
+  // An order stays an order: "credit" / "payment" taps set its status (khata / paid) instead.
+  const hk = opts.hints && HINT_KINDS.has(opts.hints.kind) ? opts.hints.kind : null;
+  const took = !!out.cmd?.hinted?.includes('kind');
+  if (hk && (took || out.kind === hk) && !(out.kind === 'order' && hk !== 'order') && (out.kind !== hk || out.sure < 0.9))
+    Object.assign(out, { kind: hk, sure: 0.9, firm: true, hinted: true });
+  return out;
+}
+
+function judge(raw, customers, opts) {
   const cmd = interpret(raw, customers, opts);
   const c = cues(raw);
   // When the parser read the case ending on a known customer's name, that settles receiver vs giver
@@ -73,6 +90,10 @@ export function senseDeal(text, customers = [], opts = {}) {
     case 'period': return set('period', 0.85);
     case 'close': return set('close', 0.85);
     case 'calendar': return set('period', 0.7);
+    case 'order':
+      out.order = { lines: cmd.lines, vague: cmd.vague, done: cmd.done, table: cmd.table, total: cmd.total, status: cmd.status };
+      out.amount = cmd.lines.length ? cmd.total : null;
+      return set('order', cmd.lines.length ? (cmd.done ? 0.95 : 0.85) : cmd.done || cmd.vague.length ? 0.6 : 0.5);
     case 'entry': {
       const items = out.items.length > 0;
       if (c.payment && cmd.type === 'payment') return set('payment', 0.95);

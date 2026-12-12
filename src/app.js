@@ -1,14 +1,16 @@
 // BolKhata app: routing, screens, the one text pipeline, commits, sheets, onboarding, demo.
-// Every input ends in handleText(): the mic (on-device, Wispr or browser speech), the scripted demo, the search bar,
-// and the test hook. While a sentence is being spoken the live stage writes the ticket (deal.js senses the kind).
-// Home is one big button; a deal waiting for "haan" splits the screen into cancel and save halves.
+// Every input ends in handleText(): the mic (on-device, Wispr, AI or browser speech), the scripted demo, the search bar,
+// and the test hook. While a sentence is being spoken the live stage writes the ticket (deal.js senses the kind) and the
+// rail above it offers people, things to do, amounts and dishes (live.js); a tapped chip is a hint for the final reading.
+// Home is one big button; a deal waiting for "haan" splits the screen into cancel and save halves. A restaurant takes
+// spoken orders onto an order ticket (orders.js) that is paid in cash or UPI, put on a customer's khata, or held for a table.
 import { interpret } from './commands.js';
 import { parseUtterance, tokenize } from './parser.js';
 import * as K from './ledger.js';
 import { st, save, replace, freeze, parseBackup, backupBlob } from './store.js';
 import { categorize, catLabel } from './categories.js';
 import { t, LANGS, STT_TAG } from './i18n.js';
-import { LANG_LIST, LANG, isLang, scriptLang } from './langs.js';
+import { LANG_LIST, LANG, isLang } from './langs.js';
 import { translit, hasIndic } from './translit.js';
 import { senseDeal, settle } from './deal.js';
 import { cashHTML } from './cash.js';
@@ -17,14 +19,19 @@ import * as V from './voice.js';
 import * as OD from './ondevice.js';
 import * as SND from './sound.js';
 import { mountMorph, GREETINGS } from './morph.js';
-/** The greeting rotation, starting in the app's language. */
-const greetings = () => { const i = GREETINGS.findIndex((g) => g.lang === L()); return i > 0 ? [...GREETINGS.slice(i), ...GREETINGS.slice(0, i)] : GREETINGS; };
 import { needsOnboarding, question, answer } from './onboard.js';
 import { aiStatus, aiPrepare, aiRewrite } from './ai.js';
 import { loadPhotos, setPhoto, removePhoto, shrink, exportPhotos, importPhotos } from './photos.js';
+import { parseOrder, suggestFromMenu, DEMO_MENU } from './menu.js';
+import { demoState } from './demo.js';
+import * as LIVE from './live.js';
+import * as O from './orders.js';
 import { sceneHTML, kindHTML } from './stage.js';
-import { viewHome, viewCustomers, viewCustomer, viewCalendar, viewEntry, viewRegister, viewCheck, viewRegCheck, viewDayEnd, printedHTML, pickerHTML, examplesHTML } from './views.js';
-import { $, $$, esc, L, tt, cust, bal, nameOf, faceTile, catBadge, icon, tapArt } from './ui.js';
+import { viewHome, viewCustomers, viewCustomer, viewCalendar, viewEntry, viewRegister, viewCheck, viewRegCheck, viewDayEnd, printedHTML, pickerHTML,
+  viewMenu, viewOrder, menuPickHTML, dishSheetHTML, tableSheetHTML, confirmHTML, settingsHTML } from './views.js';
+import { $, $$, esc, L, tt, cust, bal, nameOf, faceTile, catBadge, icon, tapArt, isRestaurant, menuItem, itemName } from './ui.js';
+/** The greeting rotation, starting in the app's language. */
+const greetings = () => { const i = GREETINGS.findIndex((g) => g.lang === L()); return i > 0 ? [...GREETINGS.slice(i), ...GREETINGS.slice(0, i)] : GREETINGS; };
 
 let pending = null;          // { kind: 'entry' | 'register' } while a card waits for "haan"
 let draft = null;            // the card on screen; draft.editing shows the full card instead of the two halves
@@ -34,6 +41,10 @@ let demo = null;
 let ob = null;               // onboarding in progress: { profile, step }
 let lastInput = 'pointer';   // 'key' after keyboard use, so focus moves only for keyboard users
 let printDayEnd = false;     // the next day-end render feeds the receipt out of the machine
+let early = null;            // { text, final }: the live ticket was tapped; its words are read if no final text comes
+let vague = [];              // dish cards for the last vague ask on the order on screen ("kuch meetha")
+let capture = null;          // the order hands-free sentences add to, until "bas" / "that's all"
+let closedOrder = null;      // the order "bas" closed: the next spoken order starts a new ticket
 const SEED_IDS = new Set(K.SEED_CUSTOMERS.map((c) => c.id));
 
 // ---------- feedback ----------
@@ -47,27 +58,55 @@ function fx(kind) {
 
 function soundOn(on) { SND.setEnabled(on); SND.setHaptics?.(on); }
 
-const stage = { sense: null, row: '', hideT: 0 };
+// ---------- the live stage ----------
+const stage = { sense: null, row: '', hideT: 0, text: '' };
 function stageShow(on) { const s = $('#stage'); s.hidden = !on; if (on) document.body.dataset.stage = s.dataset.mode; else delete document.body.dataset.stage; }
 /** Paints the stage. mode 'live' writes the ticket while you speak; 'say' shows what was heard and the written reply. */
 function paintStage(d, heard, mode) {
   const s = $('#stage');
   s.dataset.mode = mode; s.dataset.kind = d?.kind || ''; s.dataset.firm = d?.firm ? '1' : '';
+  if (document.body.dataset.stage) document.body.dataset.stage = mode;
   $('#stKind').innerHTML = kindHTML(d);
   const row = sceneHTML(d);
   if (row !== stage.row) { $('#stScene').innerHTML = row; stage.row = row; }
-  if (heard != null) $('#heard').textContent = heard;
+  if (heard != null) { const h = $('#heard'); h.textContent = heard; if (mode === 'live') h.scrollTop = h.scrollHeight; } // the newest words stay in view
+  const paper = $('#stage .paper');
+  if (mode === 'live') { paper.setAttribute('role', 'button'); paper.tabIndex = 0; paper.setAttribute('aria-label', tt('useNow')); }
+  else { paper.removeAttribute('role'); paper.removeAttribute('tabindex'); paper.removeAttribute('aria-label'); }
   stageShow(true);
   clearTimeout(stage.hideT);
 }
-function onInterim(text) {
-  if (ob) { $('#obHeard').textContent = text; return; }
+/** What the reading engine needs besides the words: the hints the owner pinned, the menu, the kind of business. */
+const senseOpts = (hints = LIVE.hints()) => ({ uiLang: L(), hints, menu: st.menu || [], business: isRestaurant() ? 'restaurant' : 'kirana' });
+function orderOf(text, hints = LIVE.hints()) {
+  let po = { lines: [], vague: [], done: false, table: null };
+  try { if (text) po = parseOrder(text, st.menu || [], { lang: L() }) || po; } catch (e) { console.warn('order', e); }
+  const extra = (hints.items || []).filter((h) => !po.lines.some((l) => l.itemId === h.id)).map((h) => ({ itemId: h.id, qty: h.qty || 1 }));
+  return { ...po, lines: [...po.lines, ...extra] };
+}
+/** The live reading of the words so far: an order taking shape (restaurant), else the deal being spoken. */
+function liveSense(text) {
+  if (isRestaurant()) {
+    const po = orderOf(text);
+    const lines = po.lines.filter((l) => menuItem(l.itemId)).map((l) => ({ ...l, price: Number(menuItem(l.itemId).price) || 0 }));
+    if (lines.length) return { kind: 'order', sure: 0.9, firm: true, lines, total: O.linesTotal(lines) };
+  }
+  return text ? senseDeal(text, st.customers, senseOpts()) : null;
+}
+function paintLive(text) {
   const prev = stage.sense;
-  const d = text ? settle(prev, senseDeal(text, st.customers, { uiLang: L() })) : null;
+  const next = liveSense(text);
+  const d = next ? (next.kind === 'order' || prev?.kind === 'order' ? next : settle(prev, next)) : null;
   stage.sense = d;
   if (d?.firm && (!prev?.firm || prev.kind !== d.kind) && st.settings.sound !== false) SND.haptic('tick');
   $('#reply').textContent = '';
   paintStage(d, text || tt('listening'), 'live');
+}
+function onInterim(text) {
+  if (ob) { const h = $('#obHeard'); h.textContent = text; h.scrollTop = h.scrollHeight; return; }
+  stage.text = text || '';
+  LIVE.interim(stage.text);
+  paintLive(stage.text);
 }
 function bubble(heard, reply) {
   if (heard != null) $('#heard').textContent = heard;
@@ -77,6 +116,14 @@ function bubble(heard, reply) {
   stageShow(!!($('#heard').textContent || $('#reply').textContent));
   clearTimeout(stage.hideT);
   stage.hideT = setTimeout(() => { if (!V.isListening() && !demo) stageShow(false); }, onForm() ? 3000 : 6000);
+}
+/** The live ticket was tapped: take what is written on it now, without waiting for the end of the sentence. */
+function acceptEarly() {
+  if (!V.isListening()) return;
+  fx('tick');
+  const text = stage.text.trim();
+  early = text && !/^[.…\s]*$/.test(text) ? { text, final: false } : null;
+  V.stopListening();
 }
 const speak = (text, lang = L(), o) => V.speak(text, lang, o);
 async function ask(text, lang) { // a question that wants a spoken answer
@@ -106,12 +153,15 @@ function render() {
   const r = route();
   if (render.last !== location.hash) { window.scrollTo(0, 0); render.last = location.hash; }
   if (!onForm()) { pending = null; draft = null; }
+  if (r.name !== 'order') vague = [];
   const v = $('#view'), was = document.body.dataset.view;
   let view = r.name;
   if (r.name === 'customers') v.innerHTML = viewCustomers(r.a || 'no');
   else if (r.name === 'customer') v.innerHTML = viewCustomer(r.a);
   else if (r.name === 'calendar') v.innerHTML = viewCalendar(r.a || 'month', r.b, r.c);
   else if (r.name === 'dayend') { v.innerHTML = viewDayEnd({ lang: LANGS[r.a] ? r.a : L(), shop: shopLabel(), printing: printDayEnd }); printDayEnd = false; }
+  else if (r.name === 'menu') v.innerHTML = viewMenu();
+  else if (r.name === 'order') v.innerHTML = viewOrder(O.orderById(st, r.a), vague);
   else if (r.name === 'entry') {
     draft ||= blankDraft();
     if (pending?.kind === 'entry' && !draft.editing) { v.innerHTML = viewCheck(draft); view = 'check'; } else v.innerHTML = viewEntry(draft, pending?.kind === 'entry');
@@ -120,6 +170,7 @@ function render() {
     if (pending?.kind === 'register' && !draft.editing && (draft.name || draft.nameDev)) { v.innerHTML = viewRegCheck(draft); view = 'check'; } else v.innerHTML = viewRegister(draft, pending?.kind === 'register');
   } else { v.innerHTML = viewHome(); view = 'home'; }
   document.body.dataset.view = view;
+  document.body.dataset.biz = isRestaurant() ? 'restaurant' : 'kirana';
   $$('.dock .nav').forEach((b) => (b.dataset.go === r.name ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current')));
   mountGreeting(view === 'home' && !ob ? $('#greet') : null);
   paintMic(V.isListening());
@@ -141,6 +192,8 @@ function wire(r) {
   $$('[data-new-entry]', v).forEach((b) => (b.onclick = () => { draft = blankDraft({ type: b.dataset.newEntry, cat: b.dataset.newEntry === 'payment' ? 'payment' : 'other', customerId: b.dataset.c }); go('entry'); }));
   $$('[data-remind]', v).forEach((b) => (b.onclick = () => openReminder(cust(b.dataset.remind))));
   $$('[data-photo]', v).forEach((b) => (b.onclick = () => pickPhoto((blob) => setPhoto(b.dataset.photo, blob).then(render))));
+  $$('[data-order]', v).forEach((b) => (b.onclick = () => go('order', { id: b.dataset.order })));
+  $$('a[href="#orders"]', v).forEach((a) => (a.onclick = (e) => { e.preventDefault(); $('#orders')?.scrollIntoView({ behavior: OD.reducedMotion() ? 'auto' : 'smooth' }); }));
   const punch = $('#punch', v); if (punch) punch.onclick = tapMic;
   if ($('#check', v)) {
     $('#yesHalf').onclick = () => confirmPending(L());
@@ -149,6 +202,8 @@ function wire(r) {
   } else if (r.name === 'entry') wireEntry();
   else if (r.name === 'dayend') wireDayEnd(r);
   else if (r.name === 'register') wireRegister();
+  else if (r.name === 'menu') wireMenu();
+  else if (r.name === 'order') wireOrder(O.orderById(st, r.a));
 }
 
 // ---------- the full deal card ----------
@@ -195,11 +250,14 @@ function wireEntry() {
   wireTray();
   if (d.custText && !d.customerId && !d.newName) syncCust();
 }
-function openPicker() {
+/** Faces to pick from; done(customer id). Without done, the pick fills the card on screen. */
+function openPicker(done) {
   sheet(pickerHTML());
   $$('#pickList [data-pick]').forEach((b) => (b.onclick = () => {
+    $('#sheet').close();
+    if (typeof done === 'function') return done(b.dataset.pick);
     draft.customerId = b.dataset.pick; draft.newName = null; draft.custText = '';
-    $('#sheet').close(); render();
+    render();
   }));
 }
 function wireRegister() {
@@ -227,6 +285,113 @@ function resolveCustomerText(txt) {
   if (exact) return exact;
   const p = parseUtterance(txt, st.customers);
   return p.customer && !p.customer.isNew ? cust(p.customer.id) : null;
+}
+
+// ---------- restaurant: orders and the menu ----------
+/** The open order a spoken order goes onto: the one on screen, else (hands-free) the one being taken; null for a new one. */
+function targetOrder() {
+  const r = route();
+  const here = r.name === 'order' ? O.orderById(st, r.a) : null;
+  if (here?.status === 'open' && here.id !== closedOrder) return here;
+  const cap = capture && O.orderById(st, capture);
+  return cap?.status === 'open' ? cap : null;
+}
+const dishWords = (lines) => lines.map((l) => `${l.qty} ${itemName(menuItem(l.itemId))}`).join(', ');
+/**
+ * A spoken sentence in restaurant mode that is about an order: dishes, a vague ask ("kuch meetha"), a table, or "bas".
+ * po: parseOrder's reading with the pinned dishes added. Returns true when it was handled as an order, false to read
+ * it as a khata command instead.
+ */
+function takeOrder(text, po, heardAs) {
+  const lines = po.lines.filter((l) => menuItem(l.itemId));
+  let o = targetOrder();
+  if (!lines.length && !po.vague?.length && !(o && (po.done || po.table != null))) return false;
+  if (!o) { o = O.newOrder(st, { table: po.table }); closedOrder = null; }
+  if (po.table != null) O.setTable(o, po.table);
+  O.addLines(o, lines, st.menu);
+  if (po.vague?.length) {
+    // The card says what was asked, in the owner's words when there was one ask ("kuch meetha"), else the taste it read.
+    vague = po.vague.map((x) => ({ want: po.vague.length === 1 ? heardAs ?? text : x.want, suggestions: x.suggestions?.length ? x.suggestions : suggestFromMenu(x.want, st.menu || [], { lang: L(), limit: 4 }) }))
+      .filter((x) => x.suggestions.length);
+  }
+  if (po.done) { capture = null; closedOrder = o.id; } else capture = o.id;
+  persist(); fx('tick');
+  paintStage({ kind: 'order', firm: true, lines: o.lines, total: o.total }, heardAs ?? text, 'say');
+  go('order', { id: o.id });
+  const lang = L(), said = [];
+  if (lines.length) said.push(dishWords(lines));
+  if (vague.length && po.vague?.length) said.push(vague[0].suggestions.slice(0, 3).map((id) => itemName(menuItem(id))).join(', ') + '?');
+  else if (po.table != null) said.push(`${tt('table')} ${o.table}`);
+  if (o.total > 0 && (lines.length || po.done)) said.push(`${tt('total')} ${K.inr(o.total)}`);
+  if (said.length) speak(said.join('. '), lang, { quiet: true });
+  return true;
+}
+function wireOrder(o) {
+  if (!o) return;
+  const v = $('#view');
+  const redraw = () => { persist(); render(); };
+  $$('[data-inc]', v).forEach((b) => (b.onclick = () => { const l = o.lines.find((x) => x.itemId === b.dataset.inc); O.setQty(o, b.dataset.inc, (l?.qty || 0) + 1, st.menu); fx('tick'); redraw(); }));
+  $$('[data-dec]', v).forEach((b) => (b.onclick = () => { const l = o.lines.find((x) => x.itemId === b.dataset.dec); O.setQty(o, b.dataset.dec, (l?.qty || 0) - 1, st.menu); fx('tick'); redraw(); }));
+  $$('[data-add]', v).forEach((b) => (b.onclick = () => {
+    O.addLines(o, [{ itemId: b.dataset.add, qty: 1 }], st.menu); fx('tick');
+    vague = vague.filter((x) => !x.suggestions.includes(b.dataset.add)); // that ask is answered
+    redraw();
+  }));
+  if (o.status !== 'open') return;
+  $('#oCash').onclick = () => settleOrder(o, 'cash');
+  $('#oUpi').onclick = () => settleOrder(o, 'upi');
+  $('#oKhata').onclick = () => openPicker((id) => {
+    const e = O.khataOrder(st, o, id, { lang: L() });
+    if (!e) return;
+    const c = cust(id);
+    undoStack.push({ entryIds: [e.id], customerId: null, orderId: o.id });
+    persist(); fx('ok'); vague = []; capture = null;
+    printTicket({ entry: e, customer: c });
+    go('home');
+    speak(K.savedReply(e, c, L()) + ' ' + K.nowDueReply(bal(c.id), L()), L());
+  });
+  $('#oTable').onclick = () => {
+    sheet(tableSheetHTML(o));
+    $$('#tableGrid [data-table]').forEach((b) => (b.onclick = () => { O.setTable(o, Number(b.dataset.table)); $('#sheet').close(); fx('tick'); redraw(); }));
+  };
+  $('#oAdd').onclick = () => {
+    sheet(menuPickHTML());
+    $$('#sheet [data-pick-item]').forEach((b) => (b.onclick = () => { O.addLines(o, [{ itemId: b.dataset.pickItem, qty: 1 }], st.menu); fx('tick'); $('#sheet').close(); redraw(); }));
+  };
+  $('#oDrop').onclick = () => { O.dropOrder(st, o); capture = null; vague = []; persist(); fx('no'); go('home'); };
+}
+function settleOrder(o, how) {
+  if (!O.payOrder(o, how)) return;
+  persist(); fx('ok'); vague = []; capture = null; closedOrder = null;
+  toast(`${tt('payment')} · ${K.inr(o.total)}`);
+  go('home');
+  speak(`${tt('payment')} ${K.inr(o.total)}`, L(), { quiet: true });
+}
+function wireMenu() {
+  $('#mAdd').onclick = () => openDish(null);
+  $$('#view [data-item]').forEach((b) => (b.onclick = () => openDish(menuItem(b.dataset.item))));
+}
+/** Add a dish, or change one's name, price, course or veg mark. */
+function openDish(m) {
+  sheet(dishSheetHTML(m));
+  $('#dishForm').onsubmit = (e) => {
+    e.preventDefault();
+    const f = e.target;
+    if (!f.reportValidity()) return;
+    const name = $('#dName').value.trim(), price = Math.round(Number($('#dPrice').value) * 100) / 100;
+    if (!name || !(price >= 0)) return;
+    st.menu ||= [];
+    const lang = L(), veg = f.elements.dVeg.value !== 'nonveg';
+    if (!m) { m = { id: 'm' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), name: {}, aliases: [], price, course: 'main', tags: [] }; st.menu.push(m); }
+    if (itemName(m) !== name) {
+      m.name = { ...(m.name && typeof m.name === 'object' ? m.name : {}), [lang]: name };
+      if (!m.name.en) m.name.en = hasIndic(name) ? latinName(name) : name;
+      m.aliases = [...new Set([...(m.aliases || []), name])];
+    }
+    m.price = price; m.course = $('#dCourse').value;
+    m.tags = [...(m.tags || []).filter((x) => x !== 'veg' && x !== 'nonveg'), veg ? 'veg' : 'nonveg'];
+    persist(); fx('ok'); $('#sheet').close(); render();
+  };
 }
 
 // ---------- typing ----------
@@ -259,8 +424,11 @@ function toggleSearch(open = !$('#searchwrap').classList.contains('open')) {
 export async function handleText(text, via = 'type', searchHit = null, heardAs = null, meta = {}) {
   if (via !== 'ai') lastVia = via;
   if (ob) return obAnswer(text);
-  followSpeaker(text, via === 'type' ? null : senseDeal(text, st.customers, { uiLang: L() }).lang, meta); // first, so the ticket and reply below are painted in the new language
-  const d = senseDeal(text, st.customers, { uiLang: L() });
+  // The language first, so the ticket and the reply below are painted in it. Typed text says nothing about the voice.
+  if (via !== 'type' && via !== 'ai') LIVE.finalLang(text, { wordLang: senseDeal(text, st.customers, { uiLang: L() }).lang, aiLang: meta.lang, aiProb: meta.prob, ms: meta.ms });
+  const opts = senseOpts({ ...LIVE.hints() });
+  LIVE.end(); // the hints are spent on this sentence; the rail empties
+  const d = senseDeal(text, st.customers, opts);
   stage.sense = d;
   paintStage(d, heardAs ?? text, 'say');
   bubble(heardAs ?? text, '');
@@ -274,14 +442,21 @@ export async function handleText(text, via = 'type', searchHit = null, heardAs =
       if (c) { draft.customerId = c.id; return reviewEntry(p.lang); }
     }
   }
-  let cmd = interpret(text, st.customers, { uiLang: L() });
+  let cmd = interpret(text, st.customers, opts);
   if (cmd.intent === 'unknown' && meta.english) {
     // The AI listener also hears the sentence in English; the English grammar is the most complete, so a sentence
     // in a language the rules know less well still lands. Replies stay in the language that was spoken.
-    const en = interpret(meta.english, st.customers, { uiLang: 'en' });
+    const en = interpret(meta.english, st.customers, { ...opts, uiLang: 'en' });
     if (en.intent !== 'unknown') cmd = { ...en, lang: isLang(meta.lang) ? meta.lang : cmd.lang };
   }
   const lang = cmd.lang;
+  // A restaurant: dishes, a vague ask ("kuch meetha"), a table, or "bas" for an order being taken go onto the order
+  // ("bas" before yes/no, which could read it as "cancel"); khata commands read as usual.
+  if (isRestaurant() && !pending) {
+    const po = orderOf(text, opts.hints), here = targetOrder();
+    const orderish = cmd.intent === 'order' || po.lines.some((l) => menuItem(l.itemId)) || po.vague?.length > 0 || (here && (po.done || po.table != null));
+    if (orderish && takeOrder(text, po, heardAs)) return;
+  }
   if (cmd.intent === 'confirm') return pending ? confirmPending(lang) : speak(K.notUnderstood(lang), lang);
   if (cmd.intent === 'cancel') return pending ? cancelPending(lang) : null;
   const c = cmd.customer && (cust(cmd.customer.id) || cmd.customer);
@@ -414,12 +589,13 @@ function doUndo(lang) {
   if (!u) return speak(K.undoReply(false, lang), lang);
   st.entries = st.entries.filter((e) => !u.entryIds.includes(e.id));
   if (u.customerId) { st.customers = st.customers.filter((c) => c.id !== u.customerId); removePhoto(u.customerId); }
+  if (u.orderId) { const o = O.orderById(st, u.orderId); if (o) Object.assign(o, { status: 'open', customerId: null, entryId: undefined }); } // back to an open order
   persist(); render(); toast(tt('undo'));
   return speak(K.undoReply(true, lang), lang);
 }
 function lastEntryUndo() { // after a reload the stack is empty: undo the newest non-seed entry made today
   const e = [...st.entries].filter((x) => !x.id.startsWith('seed') && K.dayKey(x.at) === K.dayKey(new Date())).sort((a, b) => b.at.localeCompare(a.at))[0];
-  return e ? { entryIds: [e.id], customerId: null } : null;
+  return e ? { entryIds: [e.id], customerId: null, orderId: e.orderId } : null;
 }
 
 // ---------- sheets ----------
@@ -428,6 +604,11 @@ function sheet(html) {
   $('.sheet-h', d)?.setAttribute('tabindex', '-1'); $('.sheet-h', d)?.setAttribute('autofocus', '');
   $$('[data-close]', d).forEach((b) => (b.onclick = () => d.close()));
   if (!d.open) d.showModal();
+}
+/** A yes/no question in the sheet. yes() runs only on the dangerous button. */
+function confirmSheet(q, yesLabel, yes, ic) {
+  sheet(confirmHTML(q, yesLabel, ic));
+  $('#cfYes').onclick = () => { $('#sheet').close(); yes(); };
 }
 const shopLabel = () => st.settings.shop || st.settings.owner || 'BolKhata';
 function openReminder(c) {
@@ -457,39 +638,18 @@ function wireDayEnd(r) {
   $('#dePlay').onclick = () => speak(K.dayEndReply(s, lang), lang);
 }
 
-const untouchedDemo = () => st.customers.every((c) => SEED_IDS.has(c.id)) && st.entries.every((e) => e.id.startsWith('seed'));
+const untouchedDemo = () => st.customers.every((c) => SEED_IDS.has(c.id)) && st.entries.every((e) => e.id.startsWith('seed')) && !(st.orders || []).length;
+/** True when the book holds something the owner wrote (not only demo data). */
+const hasRealData = () => !untouchedDemo() && (st.entries.some((e) => !String(e.id).startsWith('seed')) || (st.orders || []).length > 0 || st.customers.some((c) => !SEED_IDS.has(c.id)));
 const STATUS = { available: 'sAvailable', downloadable: 'sNotYet', downloading: 'sDownloading', unavailable: 'sUnavailable', unsupported: 'sUnsupported' };
 function openSettings() {
   const s = st.settings, keyState = V.caps().cfg.wispr ? 'WISPR_API_KEY' : STT.browserKey() ? tt('sAvailable') : tt('keyNotSet');
-  const tog = (id, on, label) => `<label class="toggle"><input type="checkbox" id="${id}" ${on ? 'checked' : ''}><span>${label}</span></label>`;
-  const radio = (v, label) => `<label><input type="radio" name="stt" value="${v}" ${(s.stt || 'auto') === v ? 'checked' : ''}><span>${label}</span></label>`;
-  const field = (id, label, val, type = 'text') => `<div class="field"><label for="${id}">${label}</label><input id="${id}" type="${type}" value="${esc(val || '')}" autocomplete="off"></div>`;
-  sheet(`<div class="set"><h2 class="sheet-h">${icon('settings')}${tt('settings')}</h2>
-    <fieldset><legend>${tt('shopSec')}</legend>
-      ${field('sShop', tt('shop'), s.shop)}${field('sOwner', tt('owner'), s.owner)}${field('sVpa', tt('upi'), s.vpa)}${field('sPhone', tt('shopPhone'), s.phone, 'tel')}
-      <button class="btn quiet" id="sSetup">${icon('mic')}<span>${tt('setupAgain')}</span></button></fieldset>
-    <fieldset><legend>${tt('trySay')}</legend>${examplesHTML()}</fieldset>
-    <fieldset><legend>${tt('voiceSec')}</legend>
-      <div class="radio">${radio('auto', tt('engAuto'))}${V.caps().cfg.ai ? radio('ai', tt('aiListen')) : ''}${radio('local', tt('engLocal'))}${radio('browser', tt('fallback'))}${radio('wispr', 'Wispr Flow')}</div>
-      <div class="vmode"><p class="flabel">${tt('voiceMode')}</p><div class="radio">${['auto', 'ai', 'device', 'text'].map((m) => `<label><input type="radio" name="vm" value="${m}" ${V.voiceMode() === m ? 'checked' : ''}><span>${tt({ auto: 'vmAuto', ai: 'vmAI', device: 'vmDevice', text: 'vmText' }[m])}</span></label>`).join('')}</div>
-        <p class="note" id="sVoiceNow" aria-live="polite"></p></div>
-      <div class="statusrow"><span>${icon('cpu')}${tt('localSpeech')}</span><b id="sLocal">…</b><button class="chip" id="sLocalGet" hidden>${icon('download')}${tt('sDownloadable')}</button></div>
-      <div class="statusrow"><span>${icon('cpu')}${tt('localAI')}</span><b id="sAI">…</b><button class="chip" id="sAIGet" hidden>${icon('download')}${tt('sDownloadable')}</button></div>
-      ${tog('sSpeak', s.speak, tt('speakBack'))}${tog('sSound', s.sound !== false, tt('sound'))}${tog('sAuto', s.autoListen, tt('autoListen'))}${tog('sHands', s.handsFree, tt('handsFree'))}
-      ${tog('sTouch', s.touchSpeak, tt('touchSpeak'))}${tog('sAwake', s.awake, tt('awake'))}${tog('sAI2', s.ai, tt('useAI'))}
-      <details class="wispr"><summary>Wispr Flow · <span id="sKeyState">${esc(keyState)}</span></summary>
-        <input id="sKey" type="password" autocomplete="off" aria-label="Wispr Flow API key" placeholder="${STT.browserKey() ? '•••••••• (saved)' : 'fl-…'}">
-        <p class="note">Stored only in this browser and sent only to platform-api.wisprflow.ai. Or set WISPR_API_KEY on the server.</p>
-        <button class="chip" id="sKeyClear">${icon('trash-2')}Remove key</button></details></fieldset>
-    <fieldset><legend>${tt('dataSec')}</legend>
-      <div class="btns two"><button class="btn quiet" id="sExport">${icon('download')}<span>${tt('export')}</span></button>
-      <label class="btn quiet" for="sImport">${icon('upload')}<span>${tt('restore')}</span></label><input type="file" id="sImport" accept="application/json,.json" hidden>
-      <button class="btn quiet" id="sDemo">${icon('play')}<span>${tt('demo')}</span></button><button class="btn quiet" id="sReset">${icon('refresh-ccw')}<span>${tt('reset')}</span></button></div>
-      <button class="btn quiet danger" id="sWipe">${icon('trash-2')}<span>${tt('wipe')}</span></button></fieldset>
-    <button class="btn ink" id="sDone">${icon('check')}<span>${tt('close')}</span></button></div>`);
+  sheet(settingsHTML({ keyState, aiListen: !!V.caps().cfg.ai, voiceMode: V.voiceMode(), keySaved: !!STT.browserKey() }));
   paintStatuses(); paintVoiceNow();
   $$('input[name=vm]').forEach((x) => (x.onchange = () => { V.setVoiceMode(x.value); persist(); paintVoiceNow(); }));
   $$('#sheet [data-say]').forEach((b) => (b.onclick = () => { $('#sheet').close(); V.stream(b.dataset.say); }));
+  $$('input[name=biz]').forEach((x) => (x.onchange = () => setBusiness(x.value)));
+  $('#sDefLang').onchange = () => { s.defaultLang = $('#sDefLang').value; persist(); };
   $('#sLocalGet').onclick = async () => { $('#sLocal').textContent = tt('sDownloading'); const ok = await OD.installLocalSpeech(STT_TAG[L()]); await V.refreshCaps(); if (!ok) toast(tt('sUnavailable')); paintStatuses(); };
   $('#sAIGet').onclick = async () => {
     $('#sAI').textContent = tt('sDownloading');
@@ -501,6 +661,7 @@ function openSettings() {
     s.stt = $$('input[name=stt]').find((x) => x.checked)?.value || 'auto';
     s.speak = $('#sSpeak').checked; s.sound = $('#sSound').checked; s.autoListen = $('#sAuto').checked; s.handsFree = $('#sHands').checked;
     s.touchSpeak = $('#sTouch').checked; s.awake = $('#sAwake').checked; s.ai = $('#sAI2').checked;
+    s.defaultLang = $('#sDefLang').value;
     V.setVoiceMode($$('input[name=vm]').find((x) => x.checked)?.value || 'auto');
     const k = $('#sKey').value.trim(); if (k) STT.setBrowserKey(k);
     soundOn(s.sound !== false); persist(); OD.keepAwake(s.awake);
@@ -508,11 +669,10 @@ function openSettings() {
   $('#sDone').onclick = () => { keep(); $('#sheet').close(); paintChrome(); render(); };
   $('#sSetup').onclick = () => { keep(); $('#sheet').close(); startOnboarding(); };
   $('#sKeyClear').onclick = () => { STT.setBrowserKey(''); $('#sKeyState').textContent = tt('keyNotSet'); };
-  $('#sReset').onclick = () => {
-    if (!untouchedDemo() && st.entries.length && !confirm(tt('loadDemoQ'))) return;
-    const fresh = K.freshState(); fresh.settings = st.settings; replace(fresh); undoStack.length = 0; $('#sheet').close(); paintChrome(); go('home');
-  };
-  $('#sWipe').onclick = () => { if (!confirm(tt('wipe') + '?')) return; replace({ ...st, customers: [], entries: [] }); undoStack.length = 0; importPhotos({}); $('#sheet').close(); go('home'); };
+  const demoBtn = (kind) => () => { keep(); if (hasRealData()) confirmSheet(tt('loadDemoQ'), tt(kind === 'restaurant' ? 'demoRestaurant' : 'demoKirana'), () => loadDemo(kind), kind === 'restaurant' ? 'utensils' : 'store'); else { $('#sheet').close(); loadDemo(kind); } };
+  $('#sDemoK').onclick = demoBtn('kirana');
+  $('#sDemoR').onclick = demoBtn('restaurant');
+  $('#sFresh').onclick = () => { keep(); confirmSheet(tt('startFreshQ'), tt('eraseAll'), startFresh); };
   $('#sExport').onclick = async () => {
     const a = document.createElement('a'); a.href = URL.createObjectURL(backupBlob(await exportPhotos()));
     a.download = `bolkhata-backup-${K.dayKey(new Date())}.json`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
@@ -526,6 +686,38 @@ function openSettings() {
     } catch { toast(tt('badBackup'), 4000); }
   };
   $('#sDemo').onclick = () => { $('#sheet').close(); runDemo(); };
+}
+/** Kirana or restaurant. A restaurant with no menu yet starts from the demo menu, which the owner then edits. */
+function setBusiness(kind) {
+  st.settings.business = kind === 'restaurant' ? 'restaurant' : 'kirana';
+  if (st.settings.business === 'restaurant' && !(st.menu || []).length) st.menu = structuredClone(DEMO_MENU);
+  st.orders ||= [];
+  persist(); paintChrome();
+}
+/** Replaces the book with a demo shop or restaurant; the owner's voice and language settings stay. */
+async function loadDemo(kind) {
+  V.stopListening();
+  const d = demoState(kind === 'restaurant' ? 'restaurant' : 'kirana', Date.now());
+  const keepS = st.settings, ds = d.settings || {};
+  replace({ ...d, menu: d.menu || [], orders: d.orders || [],
+    settings: { ...keepS, business: ds.business || kind, shop: ds.shop ?? keepS.shop, owner: ds.owner ?? keepS.owner, vpa: ds.vpa ?? keepS.vpa, phone: ds.phone ?? keepS.phone,
+      defaultLang: isLang(keepS.defaultLang) ? keepS.defaultLang : L(), onboarded: true } });
+  undoStack.length = 0; capture = null; closedOrder = null; vague = [];
+  await importPhotos({});
+  if (ob) closeOnboarding();
+  if ($('#sheet').open) $('#sheet').close();
+  paintChrome(); go('home');
+}
+/** Erases everything (customers, entries, orders, menu, photos, the shop's details) and opens the setup again. */
+async function startFresh() {
+  V.stopListening();
+  const lang = L();
+  replace({ v: st.v || 2, customers: [], entries: [], menu: [], orders: [], settings: { ...K.DEFAULT_SETTINGS, shop: '', vpa: '', lang, defaultLang: lang, business: 'kirana', onboarded: false } });
+  undoStack.length = 0; capture = null; closedOrder = null; vague = [];
+  await importPhotos({});
+  if ($('#sheet').open) $('#sheet').close();
+  paintChrome(); go('home');
+  startOnboarding();
 }
 /** Under the talk-back choice: what the next reply will use, and a hint when no natural voice exists. */
 function paintVoiceNow() {
@@ -548,6 +740,9 @@ function paintOnboard() {
   $('#obIn').setAttribute('aria-label', tt('typeAnswer')); $('#obIn').placeholder = tt('typeAnswer');
   $('#obGo').innerHTML = icon('arrow-right'); $('#obGo').setAttribute('aria-label', tt('typeAnswer'));
   $('#obStopIc').innerHTML = icon('square'); $('#obStopT').textContent = tt('tapStop');
+  $('#obFresh').innerHTML = `${icon('mic')}<span>${tt('startFresh')}</span>`;
+  $('#obDemoK').innerHTML = `${icon('store')}<span>${tt('demoKirana')}</span>`;
+  $('#obDemoR').innerHTML = `${icon('utensils')}<span>${tt('demoRestaurant')}</span>`;
   $('#obPunch').setAttribute('aria-label', $('#obShow').textContent || tt('tapSpeak'));
 }
 let obMorph = null;
@@ -568,6 +763,16 @@ function obTap() {
   if (ob.step == null) { fx('punch'); return obAsk(); }
   if (V.isListening()) { fx('tick'); V.stopListening(); return; }
   fx('punch'); V.listen();
+}
+/** "Start fresh" on the first screen: an empty book (asking first when it holds real entries), then the setup. */
+function obFresh() {
+  if (!ob) return;
+  const go2 = () => {
+    for (const c of st.customers) removePhoto(c.id);
+    st.customers = []; st.entries = []; st.orders = []; undoStack.length = 0; persist();
+    fx('punch'); obAsk();
+  };
+  if (hasRealData()) confirmSheet(tt('startFreshQ'), tt('eraseAll'), go2); else go2();
 }
 async function obAsk() {
   if (!ob) return;
@@ -597,6 +802,12 @@ async function obAnswer(text) {
   if (r?.reply) await speak(r.reply, ob.profile.lang || lang, { quiet: true });
   if (ob) return obAsk();
 }
+function closeOnboarding() {
+  ob = null; V.stopListening();
+  try { obMorph?.stop(); } catch { /* already stopped */ }
+  obMorph = null;
+  const d = $('#onboard'); delete d.dataset.step; if (d.open) d.close();
+}
 /** Saves the profile into settings and lands on home. done: the last question() result, whose summary is spoken there. */
 function finishOnboarding(skipped, done = null) {
   const p = ob?.profile || {}, s = st.settings, D = K.DEFAULT_SETTINGS;
@@ -605,14 +816,13 @@ function finishOnboarding(skipped, done = null) {
   s.vpa = p.vpa || (s.vpa === D.vpa ? '' : s.vpa || '');
   s.phone = p.phone || s.phone || '';
   if (p.lang && LANGS[p.lang]) s.lang = p.lang;
+  // The language the owner set up in is the one the app falls back to when it is not sure what is being spoken.
+  s.defaultLang = isLang(p.lang) ? p.lang : isLang(s.defaultLang) ? s.defaultLang : s.lang;
   s.onboarded = true;
   // A first run starts a real shop: the demo customers go, unless the owner has already written real entries.
   if (untouchedDemo() && st.customers.length) { for (const c of st.customers) removePhoto(c.id); st.customers = []; st.entries = []; undoStack.length = 0; }
   persist();
-  ob = null; V.stopListening();
-  try { obMorph?.stop(); } catch { /* already stopped */ }
-  obMorph = null;
-  const d = $('#onboard'); delete d.dataset.step; if (d.open) d.close();
+  closeOnboarding();
   paintChrome(); go('home');
   if (!skipped) speak(done?.say || done?.show || tt('ready'));
 }
@@ -631,8 +841,8 @@ async function runDemo({ speed = 1 } = {}) {
   V.stopListening();
   demo = { snapshot: structuredClone(st), undo: [...undoStack], stop: false };
   freeze(true); document.body.dataset.demo = '1'; $('#demoBar').hidden = false;
-  // A real shop starts empty; the demo needs its customers, so it plays on the demo ledger.
-  if (!st.customers.some((c) => SEED_IDS.has(c.id))) replace({ ...K.freshState(), settings: st.settings }, { persist: false });
+  // A real shop starts empty; the pitch needs its customers, so it plays on the kirana demo ledger.
+  if (!st.customers.some((c) => SEED_IDS.has(c.id)) || isRestaurant()) replace({ ...K.freshState(), settings: { ...st.settings, business: 'kirana' } }, { persist: false });
   go('home');
   try {
     for (const line of DEMO[L()] || DEMO.hi) {
@@ -647,7 +857,7 @@ async function runDemo({ speed = 1 } = {}) {
     replace(demo.snapshot, { persist: false }); undoStack.length = 0; undoStack.push(...demo.undo);
     freeze(false); demo = null; pending = null; draft = null;
     delete document.body.dataset.demo; $('#demoBar').hidden = true; stageShow(false);
-    go('home');
+    paintChrome(); go('home');
   }
 }
 
@@ -674,7 +884,7 @@ function openLangPicker() {
   sheet(`<h2 class="sheet-h">${icon('languages')}${tt('language')}</h2>
     <div class="langgrid">${LANG_LIST.map((l) => `<button data-lang="${l.code}" lang="${l.code}" aria-pressed="${l.code === L()}"><b>${esc(l.name)}</b>${l.code === 'en' ? '' : `<span lang="en">${esc(l.english)}</span>`}</button>`).join('')}</div>
     <button class="btn quiet" data-close>${icon('x')}<span>${tt('close')}</span></button>`);
-  $$('#sheet [data-lang]').forEach((b) => (b.onclick = () => { $('#sheet').close(); setLang(b.dataset.lang); }));
+  $$('#sheet [data-lang]').forEach((b) => (b.onclick = () => { $('#sheet').close(); LIVE.forget(); setLang(b.dataset.lang); }));
 }
 /** Switches the app's language. The day-end receipt follows it. Returns true when it changed. */
 function setLang(code) {
@@ -684,33 +894,12 @@ function setLang(code) {
   paintChrome(); render(); V.refreshCaps();
   return true;
 }
-/**
- * The app follows the language the shopkeeper speaks. A script of its own (Bengali, Tamil, ...) or the AI listener's
- * detection (probability 0.6 or more) switches at once; Hindi / Marathi / English told apart by words switch after two
- * sentences in a row, so one English word in a Hindi sentence does not flip the screen.
- */
-let langRun = { lang: null, n: 0 };
-export function followSpeaker(text, wordLang, meta = {}) {
-  const heard = meta.lang && isLang(meta.lang) && (meta.prob == null || meta.prob >= 0.6) ? meta.lang : null;
-  const script = scriptLang(text);
-  const strong = heard || (script && script !== 'hi' && script !== 'en' ? script : null);
-  if (strong) { langRun = { lang: null, n: 0 }; return switchedTo(setLang(strong) && strong); }
-  if (!isLang(wordLang) || wordLang === L()) { langRun = { lang: null, n: 0 }; return false; }
-  langRun = langRun.lang === wordLang ? { lang: wordLang, n: langRun.n + 1 } : { lang: wordLang, n: 1 };
-  if (langRun.n < 2) return false;
-  langRun = { lang: null, n: 0 };
-  return switchedTo(setLang(wordLang) && wordLang);
-}
-function switchedTo(code) {
-  if (code) toast(`${tt('langSwitched')} ${LANG[code].name}`);
-  return !!code;
-}
 function paintChrome() {
   document.documentElement.lang = L();
   $('#shopName').textContent = shopLabel();
   $('#brand').setAttribute('aria-label', `${tt('home')} · ${shopLabel()}`);
   const cur = LANG[L()] || LANG.hi;
-  $('#langs').innerHTML = `<button id="langBtn" lang="${cur.code}" aria-haspopup="dialog">${icon('languages')}<span>${esc(cur.short)}</span></button>`;
+  $('#langs').innerHTML = `<button id="langBtn" lang="${cur.code}" aria-haspopup="dialog">${icon('languages')}<span>${esc(cur.short)}</span></button><span class="langnote" id="langNote" aria-live="polite"></span>`;
   $('#langBtn').setAttribute('aria-label', `${tt('language')}: ${cur.name}`);
   $('#langBtn').onclick = openLangPicker;
   $('#setBtn').innerHTML = icon('settings'); $('#kbBtn').innerHTML = icon('keyboard'); $('#sIc').innerHTML = icon('search'); $('#qGo').innerHTML = icon('arrow-right');
@@ -718,17 +907,36 @@ function paintChrome() {
   $('#kbBtn').setAttribute('aria-label', tt('type')); $('#setBtn').setAttribute('aria-label', tt('settings'));
   $('#dock').setAttribute('aria-label', tt('home'));
   $('#q').placeholder = tt('search'); $('#q').setAttribute('aria-label', tt('type')); $('#qGo').setAttribute('aria-label', tt('type'));
+  $('#rail').setAttribute('aria-label', tt('tapHelp'));
+  // A restaurant keeps its menu one tap away; a kirana its calendar.
+  const nav2 = $('#nav2'), menuNav = isRestaurant();
+  nav2.dataset.go = menuNav ? 'menu' : 'calendar';
+  nav2.querySelector('.ni').dataset.ic = menuNav ? 'book-open' : 'calendar-days';
+  nav2.querySelector('[data-t]').dataset.t = menuNav ? 'menu' : 'calendar';
   $$('[data-t]').forEach((el) => (el.textContent = tt(el.dataset.t)));
   $$('[data-ic]').forEach((el) => (el.innerHTML = icon(el.dataset.ic)));
+  document.body.dataset.biz = menuNav ? 'restaurant' : 'kirana';
   paintMic(V.isListening());
 }
 
 function init() {
+  // Settings written before v6: the language the owner has been using is their default; the book has no menu or orders.
+  if (!isLang(st.settings.defaultLang) && st.settings.onboarded) st.settings.defaultLang = st.settings.lang || 'hi';
+  st.menu ||= []; st.orders ||= [];
+  LIVE.init({ setLang, restartIn: (l) => V.restartIn(l), listening: () => V.isListening(), onPin: () => { fx('tick'); if (V.isListening()) paintLive(stage.text); } });
   V.initVoice({
     onInterim,
-    onFinal: (text, via, heard) => handleText(text, via, null, null, heard ? { lang: heard.lang, prob: heard.prob, english: heard.english } : {}),
+    onFinal: (text, via, heard) => {
+      if (early) early.final = true;
+      handleText(text, via, null, null, heard ? { lang: heard.lang, prob: heard.prob, english: heard.english, ms: heard.ms } : {});
+    },
     onVoiceStatus: () => paintVoiceNow(),
-    onState: (s) => { if (s === 'live') { stage.sense = null; stage.row = ''; } setMic(s); },
+    onLangHeard: (h) => { if (!ob) LIVE.langHeard(h); },
+    onState: (s) => {
+      if (s === 'live') { stage.sense = null; stage.row = ''; stage.text = ''; early = null; if (!ob) LIVE.begin(); }
+      setMic(s);
+      if (s !== 'live' && early) { const e = early; early = null; if (!e.final && !ob) handleText(e.text, 'voice'); }
+    },
     onSpeak: (text) => { if (!ob) bubble(null, text); },
     onError: (e) => {
       if (e === 'nomic') { toast(tt('noMic'), 4500); if (ob) { $('#obType').hidden = false; $('#obIn').focus(); } else toggleSearch(true); return; }
@@ -742,7 +950,14 @@ function init() {
   $('#brand').onclick = () => go('home');
   $('#setBtn').onclick = openSettings;
   $('#kbBtn').onclick = () => toggleSearch();
-  $('#stage').onclick = () => { if (V.isListening()) tapMic(); else stageShow(false); };
+  // The stage: a chip pins a hint (listening goes on); the live ticket is taken as it is; elsewhere stops listening.
+  $('#stage').onclick = (e) => {
+    const chip = e.target.closest('.hint');
+    if (chip) { e.stopPropagation(); LIVE.toggle(chip.dataset.hint); return; }
+    if (V.isListening()) return e.target.closest('.paper') ? acceptEarly() : tapMic();
+    stageShow(false);
+  };
+  $('#stage').onkeydown = (e) => { if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('.paper[role=button]')) { e.preventDefault(); acceptEarly(); } };
   $('#demoStop').onclick = () => { if (demo) demo.stop = true; V.stopListening(); };
   $$('.dock .nav').forEach((b) => (b.onclick = () => go(b.dataset.go)));
   $('#mic').onclick = tapMic;
@@ -754,6 +969,9 @@ function init() {
   obd.addEventListener('cancel', (e) => e.preventDefault()); // Escape must not skip the setup by accident
   $('#obPunch').onclick = obTap;
   $('#obSkip').onclick = () => finishOnboarding(true);
+  $('#obFresh').onclick = obFresh;
+  $('#obDemoK').onclick = () => loadDemo('kirana');
+  $('#obDemoR').onclick = () => loadDemo('restaurant');
   $('#obKb').onclick = () => { const f = $('#obType'); f.hidden = !f.hidden; $('#obKb').setAttribute('aria-expanded', !f.hidden); if (!f.hidden) $('#obIn').focus(); };
   $('#obType').onsubmit = (e) => { e.preventDefault(); const v = $('#obIn').value.trim(); if (!v || !ob) return; $('#obIn').value = ''; obAnswer(v); };
   document.addEventListener('click', (e) => { if (!e.target.closest('.searchwrap')) $('#results').hidden = true; });
@@ -766,7 +984,7 @@ function init() {
   document.addEventListener('pointerdown', () => (lastInput = 'pointer'), true);
   document.addEventListener('keydown', (e) => { if (!e.ctrlKey && !e.metaKey) lastInput = 'key'; }, true);
   document.addEventListener('keydown', (e) => {
-    if (e.code === 'Space' && !e.target.closest('input,textarea,select,button,summary,a,label,[contenteditable]')) {
+    if (e.code === 'Space' && !e.target.closest('input,textarea,select,button,summary,a,label,[contenteditable],[role=button]')) {
       if (obd.open) { e.preventDefault(); obTap(); } else if (!e.target.closest('dialog')) { e.preventDefault(); tapMic(); }
     }
     if (e.key === 'Escape' && document.body.dataset.view === 'check' && !$('#sheet').open && !obd.open) cancelPending(L(), true);
@@ -792,8 +1010,25 @@ window.bolkhata = {
   stream: (txt, wordMs = 60) => V.stream(txt, { wordMs }),
   sense: () => stage.sense,
   demo: (o) => runDemo(o),
-  state: () => st, go, lang: (code) => setLang(code),
-  interpret: (x) => interpret(x, st.customers, { uiLang: L() }),
+  state: () => st, go, lang: (code) => { LIVE.forget(); return setLang(code); },
+  interpret: (x) => interpret(x, st.customers, senseOpts()),
   voice: () => ({ listening: V.isListening(), provider: V.providerId(), local: V.local() }),
   onboarding: () => (ob ? { step: ob.step, profile: { ...ob.profile } } : null),
+  /** What voice.js would report from api/lang while a sentence is spoken. */
+  langHeard: (h) => LIVE.langHeard(h),
+  hints: () => ({ ...LIVE.hints() }),
+  evidence: () => LIVE._evidence(),
+  loadDemo: (kind) => loadDemo(kind),
+  startOnboarding: () => startOnboarding(),
+  /** Shows one onboarding step's question (for layout checks), without speaking or listening. */
+  obPreview: (step, { reply = '', heard = '' } = {}) => {
+    if (!ob) startOnboarding();
+    paintOnboard();
+    const answered = ['lang', 'shop', 'owner', 'upi'].slice(0, Math.max(0, ['lang', 'shop', 'owner', 'upi'].indexOf(step)));
+    const q = question({ lang: L(), answered }, L());
+    ob.step = q.step; $('#onboard').dataset.phase = step === 'hello' ? 'hello' : 'ask'; $('#onboard').dataset.step = q.step;
+    $('#obShow').textContent = step === 'hello' ? '' : q.show || q.say || '';
+    $('#obReply').textContent = reply; $('#obHeard').textContent = heard;
+    return q.step;
+  },
 };

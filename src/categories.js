@@ -26,6 +26,8 @@ export const CATEGORIES = [
   { id: 'fuel', icon: 'fuel', color: '#ea580c', label: { en: 'Fuel & gas', hi: 'ईंधन-गैस', mr: 'इंधन-गॅस' }, items: ['kerosene'], words: ['gas', 'गैस', 'गॅस', 'lpg', 'koyla', 'कोयला', 'लकडी', 'lakdi'] },
   { id: 'farm', icon: 'sprout', color: '#15803d', label: { en: 'Farm', hi: 'खेती', mr: 'शेती' }, items: ['fertilizer'], words: ['kheti', 'खेती', 'शेती', 'dawa', 'spray', 'स्प्रे', 'pesticide'] },
   { id: 'cash', icon: 'banknote', color: '#166534', label: { en: 'Cash', hi: 'नकद', mr: 'रोख' }, items: ['cash'], words: ['loan', 'लोन', 'karz', 'कर्ज', 'karj'] },
+  // A restaurant order put on a customer's khata (the entry carries orderId). Icon: receipt, the bill.
+  { id: 'meal', icon: 'receipt', color: '#b45309', label: { en: 'Food order', hi: 'खाना', mr: 'जेवण' }, items: [], words: [] },
   { id: 'payment', icon: 'hand-coins', color: '#15803d', label: { en: 'Payment', hi: 'जमा', mr: 'जमा' }, items: [], words: [] },
   { id: 'other', icon: 'shopping-basket', color: '#475569', label: { en: 'Other', hi: 'अन्य', mr: 'इतर' }, items: [], words: [] },
 ];
@@ -52,6 +54,7 @@ const MORE_LABELS = {
   fuel: { bn: 'জ্বালানি-গ্যাস', te: 'ఇంధనం-గ్యాస్', ta: 'எரிபொருள்-கேஸ்', gu: 'ઇંધણ-ગેસ', kn: 'ಇಂಧನ-ಗ್ಯಾಸ್', or: 'ଇନ୍ଧନ-ଗ୍ୟାସ', ml: 'ഇന്ധനം-ഗ്യാസ്', pa: 'ਬਾਲਣ-ਗੈਸ' },
   farm: { bn: 'চাষবাস', te: 'వ్యవసాయం', ta: 'விவசாயம்', gu: 'ખેતી', kn: 'ಕೃಷಿ', or: 'ଚାଷ', ml: 'കൃഷി', pa: 'ਖੇਤੀ' },
   cash: { bn: 'নগদ', te: 'నగదు', ta: 'ரொக்கம்', gu: 'રોકડ', kn: 'ನಗದು', or: 'ନଗଦ', ml: 'രൊക്കം', pa: 'ਨਕਦ' },
+  meal: { bn: 'খাবার', te: 'భోజనం', ta: 'உணவு', gu: 'ભોજન', kn: 'ಊಟ', or: 'ଖାଦ୍ୟ', ml: 'ഭക്ഷണം', pa: 'ਖਾਣਾ' },
   payment: { bn: 'জমা', te: 'జమ', ta: 'வரவு', gu: 'જમા', kn: 'ಜಮಾ', or: 'ଜମା', ml: 'വരവ്', pa: 'ਜਮ੍ਹਾ' },
   other: { bn: 'অন্যান্য', te: 'ఇతర', ta: 'மற்றவை', gu: 'અન્ય', kn: 'ಇತರೆ', or: 'ଅନ୍ୟ', ml: 'മറ്റുള്ളവ', pa: 'ਹੋਰ' },
 };
@@ -65,6 +68,7 @@ for (const c of CATEGORIES) {
 }
 // Parsed items count double. Ties go to the first match.
 export function categorize(entry = {}) {
+  if (entry.orderId && entry.type !== 'payment') return 'meal';
   const votes = new Map();
   const vote = (id, w = 1) => id && votes.set(id, (votes.get(id) || 0) + w);
   for (const it of entry.items || []) vote(ITEM_CAT.get(it.key), 2);

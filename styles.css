@@ -65,7 +65,7 @@ code { overflow-wrap: anywhere }
 .top { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s1); min-height: calc(var(--top) + env(safe-area-inset-top)); padding-top: env(safe-area-inset-top); position: sticky; top: 0; background: var(--ground); z-index: 5 }
 .brand { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; height: 48px; border-radius: var(--r-s) }
 .logo { width: 40px; height: 40px; border-radius: var(--r-s); background: var(--accent); color: var(--accent-ink); display: grid; place-items: center; font-weight: 800; font-size: 22px; flex: none; box-shadow: inset 0 -3px 0 var(--accent-deep) }
-.shopname { font-weight: 800; font-size: 18px; line-height: 1.15; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.shopname { font-weight: 800; font-size: 18px; line-height: 1.4; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
 .langs { display: flex }
 .langs button { min-width: 44px; height: 44px; font-weight: 800; font-size: 17px; text-align: center; color: var(--mute); border-radius: var(--r-s) }
 .langs button[aria-pressed=true] { color: var(--ink); background: var(--sunk) }
@@ -73,7 +73,7 @@ code { overflow-wrap: anywhere }
 #langBtn svg { width: 20px; height: 20px; color: var(--mute) }
 .langgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(140px, 100%), 1fr)); gap: var(--s2) }
 .langgrid button { display: grid; gap: 2px; justify-items: start; min-height: 72px; padding: var(--s3) var(--s4); border-radius: var(--r-m); background: var(--paper); text-align: start }
-.langgrid button b { font-size: 24px; line-height: 1.25; font-weight: 800; color: var(--ink) }
+.langgrid button b { font-size: 24px; line-height: 1.35; font-weight: 800; color: var(--ink) }
 .langgrid button span { font-size: 14px; color: var(--mute) }
 .langgrid button[aria-pressed=true] { background: var(--accent); }
 .langgrid button[aria-pressed=true] b, .langgrid button[aria-pressed=true] span { color: var(--accent-ink) }
@@ -121,7 +121,7 @@ code { overflow-wrap: anywhere }
 .greet { display: block; align-self: stretch; width: 100%; height: clamp(150px, 30dvh, 300px); flex: none;
   --morph-ink: var(--slab-ink); --morph-glow: #fff1e6; --morph-deep: #fffaf4; --morph-light: #fffaf4 }
 .cue { display: flex; flex-direction: column; align-items: center; gap: var(--s5) }
-.cue-t { font-weight: 800; font-size: var(--t-m); line-height: 1.25 }
+.cue-t { font-weight: 800; font-size: var(--t-m); line-height: 1.35 }
 .tap-art { position: relative; width: 128px; height: 128px; display: grid; place-items: center; color: var(--slab-ink) }
 .tap-art::before, .tap-art::after { content: ""; position: absolute; inset: 0; border-radius: 50%; border: 2px solid currentColor; opacity: .2 }
 .tap-art::after { inset: -18px; opacity: .1 }
@@ -228,12 +228,12 @@ body[data-busy] .punch { cursor: progress }
 .tk .stub { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--s2); padding: var(--s4) var(--s1); background: var(--kc); color: var(--kc-ink); text-align: center; min-width: 0 }
 .tk .tno { font-size: 26px; line-height: 1; font-variant-numeric: tabular-nums }
 .tk .kpic { width: 32px; height: 32px }
-.tk .kw { font-weight: 800; font-size: 16px; line-height: 1.15; overflow-wrap: anywhere }
+.tk .kw { font-weight: 800; font-size: 16px; line-height: 1.35; overflow-wrap: anywhere }
 .tk .tbody { display: flex; flex-direction: column; justify-content: space-between; gap: var(--s3); padding: var(--s4) 28px var(--s3) var(--s4); min-width: 0; border-left: 2px dashed color-mix(in srgb, var(--kc) 35%, var(--paper)) }
 .tk .who { display: flex; align-items: center; gap: var(--s4); min-width: 0 }
 .tk .who .face .fno { box-shadow: 0 0 0 3px var(--paper) }
 .tk .wn { display: flex; flex-direction: column; min-width: 0 }
-.tk .wn b { font-size: 24px; line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.tk .wn b { font-size: 24px; line-height: 1.35; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
 .tk .wn span { color: var(--mute); font-size: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
 .tk .what { display: flex; align-items: center; gap: var(--s2); min-width: 0; font-size: 18px; font-weight: 700 }
 .tk .what > span:last-child { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0 }
@@ -253,7 +253,7 @@ body[data-mic=live] .askline .q-mic { display: inline-block } body[data-mic=live
 /* ---------- the check: two halves, cancel and save, the ticket on the seam ---------- */
 .check { --tkw: min(520px, calc(100vw - 28px)); --tkh: clamp(250px, 44dvh, 340px);
   position: fixed; inset: 0; z-index: 20; display: grid; grid-template-rows: 1fr 1fr; background: var(--ground) }
-.half { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--s2); min-height: 0; font-weight: 800; font-size: var(--t-l); line-height: 1.2; touch-action: manipulation; -webkit-user-select: none; user-select: none; transition: filter .1s }
+.half { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--s2); min-height: 0; font-weight: 800; font-size: var(--t-l); line-height: 1.35; touch-action: manipulation; -webkit-user-select: none; user-select: none; transition: filter .1s }
 .half .glyph { display: grid; place-items: center; width: clamp(64px, 11dvh, 104px); height: clamp(64px, 11dvh, 104px); border-radius: 50%; flex: none }
 .half .glyph .ic { width: 58%; height: 58%; stroke-width: 3 }
 .half.no { grid-row: 1; background: var(--out-soft); color: var(--out); padding: env(safe-area-inset-top) 0 calc(var(--tkh) / 2) }
@@ -304,7 +304,7 @@ body[data-mic=live] .askline .q-mic { display: inline-block } body[data-mic=live
   mask: radial-gradient(circle var(--notch) at 0 100%, #0000 calc(100% - .5px), #000), radial-gradient(circle var(--notch) at 100% 100%, #0000 calc(100% - .5px), #000);
   mask-composite: intersect }
 .rc-head .rc-ic { width: 34px; height: 34px; margin-bottom: var(--s1) }
-.rc-head h1 { margin: 0; font-size: var(--t-l); font-weight: 900; line-height: 1.2 }
+.rc-head h1 { margin: 0; font-size: var(--t-l); font-weight: 900; line-height: 1.35 }
 .rc-shop { font-weight: 700; font-size: 17px; overflow-wrap: anywhere }
 .rc-head time { font-size: 16px; font-weight: 600 }
 .rc-head .hole { position: absolute; top: 12px; left: 14px; width: 16px; height: 16px; border-radius: 50%; background: var(--ground); box-shadow: inset 0 2px 3px rgb(0 0 0 / .4) }
@@ -318,7 +318,7 @@ body[data-mic=live] .askline .q-mic { display: inline-block } body[data-mic=live
     linear-gradient(#000 0 0) top / 100% 50% no-repeat;
   mask-composite: intersect, intersect, add, add }
 .rc-line { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--s2) var(--s3); width: 100%; padding: var(--s1) 0; border-radius: var(--r-s); text-align: left; color: var(--ink) }
-.rc-l { display: flex; align-items: center; gap: var(--s3); min-width: 0; font-weight: 800; font-size: 19px; line-height: 1.2 }
+.rc-l { display: flex; align-items: center; gap: var(--s3); min-width: 0; font-weight: 800; font-size: 19px; line-height: 1.35 }
 .rc-l small { display: block; margin-top: 2px; font-size: 15px; font-weight: 700; color: var(--mute) }
 .rc-line > b { font-size: var(--t-xl); line-height: 1; letter-spacing: -.02em; color: var(--kc-text); font-variant-numeric: tabular-nums; white-space: nowrap }
 .rc-line .cash { grid-column: 1 / -1; --k: .38 }
@@ -436,7 +436,7 @@ body[data-mic=live] .askline .q-mic { display: inline-block } body[data-mic=live
 /* ---------- customer ---------- */
 .hero { display: flex; gap: var(--s5); align-items: center; margin-top: var(--s3) }
 .hero .who { min-width: 0 }
-.hero .nm { font-size: 30px; font-weight: 900; line-height: 1.15; margin: 0; letter-spacing: -.01em; overflow-wrap: anywhere }
+.hero .nm { font-size: 30px; font-weight: 900; line-height: 1.35; margin: 0; letter-spacing: -.01em; overflow-wrap: anywhere }
 .hero .sub { color: var(--mute); font-size: 17px; display: flex; align-items: center; gap: 6px }
 .balbig { width: 100%; border-radius: var(--r-l); padding: var(--s4) var(--s5); margin-top: var(--s5); display: grid; grid-template-columns: 1fr auto; align-items: center; gap: var(--s3); text-align: left }
 .balbig .bl { font-weight: 800; font-size: var(--t-m) }
@@ -482,7 +482,7 @@ body[data-view=home] .stage { bottom: auto; top: calc(env(safe-area-inset-top) +
 body[data-view=check] .stage, body[data-view=dayend] .stage { display: none }
 /* on the full card the reply sits under the top bar, clear of the notes pad and the save button */
 body:is([data-view=entry], [data-view=register]) .stage { bottom: auto; top: calc(env(safe-area-inset-top) + var(--top) + var(--s2)) }
-.st-stub { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; padding: var(--s3) var(--s1); background: var(--kc-soft); color: var(--kc-text); text-align: center; font-size: 15px; line-height: 1.15; min-width: 0 }
+.st-stub { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; padding: var(--s3) var(--s1); background: var(--kc-soft); color: var(--kc-text); text-align: center; font-size: 15px; line-height: 1.35; min-width: 0 }
 .st-stub b { overflow-wrap: anywhere }
 .st-stub .ic { width: 30px; height: 30px }
 .stage[data-firm="1"] .st-stub, .stage[data-mode=say][data-kind]:not([data-kind=""]) .st-stub { background: var(--kc); color: var(--kc-ink) }
@@ -556,7 +556,7 @@ body[data-view=home] .dock .mic { display: none }
 .skip-ic { display: flex } .skip-ic .ic { width: 20px; height: 20px; stroke-width: 2.6 } .skip-ic .ic + .ic { margin-left: -12px }
 .ob-punch { flex: 1; height: auto; min-height: 0; width: 100%; max-width: 1080px; margin: 0 auto; gap: clamp(14px, 3.5dvh, 40px) }
 .ob-show, .ob-heard, .ob-reply { display: block; max-width: 22ch; text-wrap: balance; overflow-wrap: anywhere }
-.ob-show { font-size: clamp(28px, 7vw, 50px); font-weight: 800; line-height: 1.25 }
+.ob-show { font-size: clamp(28px, 7vw, 50px); font-weight: 800; line-height: 1.35 }
 .ob-heard { font-size: 20px; font-weight: 600; opacity: .8 }
 .ob-reply { font-size: var(--t-m); font-weight: 600; line-height: 1.35; opacity: .85 }
 .ob-show:empty, .ob-heard:empty, .ob-reply:empty { display: none }
@@ -589,6 +589,181 @@ body[data-view=home] .dock .mic { display: none }
 .toast { position: fixed; top: calc(env(safe-area-inset-top) + 12px); left: 50%; transform: translateX(-50%); background: var(--ink); color: var(--ground); padding: var(--s3) var(--s5); border-radius: var(--r-m); font-weight: 800; z-index: 45; max-width: calc(100% - 24px); box-shadow: 0 10px 30px rgb(0 0 0 / .3) }
 .demobar { position: fixed; top: 0; left: 0; right: 0; z-index: 25; background: var(--ink); color: var(--ground); display: flex; align-items: center; justify-content: center; gap: var(--s3); padding: calc(env(safe-area-inset-top) + var(--s2)) var(--s4) var(--s2); font-weight: 700; font-size: 16px }
 .demobar .chip { background: var(--accent); color: var(--accent-ink); box-shadow: none; padding: 6px 14px } .demobar .chip .ic { color: var(--accent-ink) }
+
+/* ---------- the suggestion rail: two sideways rows of chips above the live ticket (people and dishes, then actions and amounts) ---------- */
+/* Fixed height from the first word, so chips coming and going never move the ticket; chips change by opacity/transform. */
+.rail { display: none; gap: var(--s2); height: 126px; padding: 4px 2px 10px; margin: 0 0 var(--s1); overflow: auto hidden; scroll-snap-type: x proximity;
+  grid-template-rows: 52px 52px; grid-auto-flow: column dense; grid-auto-columns: max-content; align-content: start;
+  scrollbar-width: none; overscroll-behavior-x: contain; touch-action: pan-x; contain: layout paint; pointer-events: auto }
+.rail::-webkit-scrollbar { display: none }
+.stage[data-mode=live] .rail { display: grid }
+.rail .h-person, .rail .h-item { grid-row: 1 } .rail .h-kind, .rail .h-amount { grid-row: 2 }
+.hint { flex: none; scroll-snap-align: start; display: inline-flex; align-items: center; gap: var(--s2); height: 52px; min-width: 52px; padding: 0 var(--s4) 0 6px;
+  border-radius: var(--r-m); background: var(--paper); color: var(--ink); box-shadow: inset 0 0 0 1.5px var(--line);
+  font-weight: 800; font-size: 17px; line-height: 1.35; white-space: nowrap; touch-action: manipulation; transition: transform .08s ease-out }
+.hint:active { transform: scale(.95) }
+.hint .hn { max-width: 11em; overflow: hidden; text-overflow: ellipsis; padding-block: 2px }
+.hint > .ic { width: 26px; height: 26px; margin-left: 6px; color: var(--accent-text) }
+.hint.k-credit > .ic { color: var(--out) } .hint.k-payment > .ic { color: var(--in) }
+.hint .face { --size: 40px } .hint .face .fno { right: -5px; bottom: -4px; font-size: 12px; min-width: 20px; height: 20px; box-shadow: 0 0 0 2px var(--paper) }
+.hint.h-person { padding-left: 6px; gap: 12px }
+.hint.h-amount { padding-left: var(--s3) } .hint.h-amount b { font-variant-numeric: tabular-nums }
+.hint.h-item { padding-left: var(--s3) } .hint.h-item b { color: var(--mute); font-variant-numeric: tabular-nums }
+.hint .hq { font-variant-numeric: tabular-nums }
+.cash.mini { --k: .27; min-height: 0; gap: 0; flex-wrap: nowrap }
+.hint.pinned { background: var(--ink); color: var(--ground); box-shadow: none }
+.hint.pinned > .ic, .hint.pinned.h-item b { color: inherit }
+.hint.pinned .face .fno { box-shadow: 0 0 0 2px var(--ink) }
+.pinmark { display: grid; place-items: center; width: 22px; height: 22px; margin-right: -4px; border-radius: 50%; background: var(--accent); color: var(--accent-ink) }
+.pinmark .ic { width: 14px; height: 14px; stroke-width: 2.6 }
+@media (prefers-reduced-motion: no-preference) {
+  .hint:not(.still) { animation: chip-in .2s cubic-bezier(.2, .8, .2, 1) both }
+}
+@keyframes chip-in { from { opacity: 0; transform: translateY(6px) scale(.96) } }
+/* on home the slab under the stage keeps its taps; the rail and the live ticket take theirs while listening */
+body[data-view=home] .stage[data-mode=live] :is(.rail, .paper) { pointer-events: auto }
+.stage[data-mode=live] .paper { cursor: pointer }
+.stage[data-mode=live] .paper:focus-visible { outline: 3px solid var(--ink); outline-offset: 3px }
+
+/* the live ticket keeps one height while words stream in: the scene, the money row and two lines of words */
+.stage[data-mode=live] .st-scene { height: 128px; contain: layout paint }
+.stage[data-mode=live] .scene { height: 76px; min-height: 0 }
+.st-money { height: 44px; overflow: hidden; flex-wrap: nowrap; padding-top: 12px; margin-top: -4px }
+.st-money .cash { flex-wrap: nowrap; min-width: 0 }
+.stage[data-mode=live] .heard { height: 2.8em; line-height: 1.4; overflow: hidden; display: block; -webkit-line-clamp: unset; contain: layout paint }
+.scene.order { justify-content: flex-start; gap: var(--s2); overflow: hidden }
+.dish { display: inline-flex; align-items: center; gap: 6px; height: 44px; padding: 0 var(--s3) 0 var(--s2); border-radius: var(--r-s); background: var(--sunk); font-weight: 800; font-size: 17px; line-height: 1.35; white-space: nowrap; min-width: 0 }
+.dish span { overflow: hidden; text-overflow: ellipsis }
+.dish b { font-variant-numeric: tabular-nums }
+.dish.more { color: var(--mute) }
+[data-kind=order], .k-open { --kc: var(--accent); --kc-soft: var(--accent-soft); --kc-ink: var(--accent-ink); --kc-text: var(--accent-text) }
+
+/* ---------- the language being confirmed: a quiet name beside the language button ---------- */
+.langs { position: relative }
+.langnote { position: absolute; right: 100%; top: 50%; translate: 0 -50%; margin-right: var(--s1); padding: 4px 10px; border-radius: var(--r-s);
+  background: var(--ground); color: var(--mute); font-weight: 700; font-size: 17px; line-height: 1.4; white-space: nowrap; pointer-events: none;
+  opacity: 0; transition: opacity .25s ease }
+.langnote[data-state=wait], .langnote[data-state=done] { opacity: 1 }
+.langnote[data-state=done] { color: var(--ink); background: var(--sunk) }
+.langnote[data-state=wait]::after { content: " …" }
+@media (prefers-reduced-motion: no-preference) { .langnote[data-state=wait] { animation: listen-for 1.2s ease-in-out infinite } }
+@keyframes listen-for { 50% { opacity: .55 } }
+
+/* ---------- restaurant: home with today's orders ---------- */
+.tfig { color: inherit; text-decoration: none }
+.punch.short { height: max(320px, calc(var(--h) * .64)); gap: clamp(12px, 3dvh, 36px) }
+.punch.short .greet { height: clamp(80px, 14dvh, 180px) }
+.punch.short .tap-art { transform: scale(.8); margin: -13px 0 }
+body[data-view=home][data-biz=restaurant] { padding-bottom: calc(var(--dock) + env(safe-area-inset-bottom) + var(--s6)) }
+.orders h2 { margin-top: var(--s5) }
+.orow .rbody { gap: var(--s3) }
+.orow .amt { color: var(--kc-text) }
+.tbl { display: inline-flex; align-items: center; justify-content: center; gap: 1px; min-width: 48px; height: 48px; padding: 0 6px; border-radius: var(--r-s); background: var(--sunk); color: var(--ink); flex: none; font-size: 21px; font-variant-numeric: tabular-nums }
+.tbl .ic { width: 20px; height: 20px; color: var(--mute) }
+
+/* the food mark printed on Indian menus: green square and dot for veg, brown square and triangle for non-veg */
+.vm { --vc: #1b7a3d; width: 18px; height: 18px; flex: none; display: inline-grid; place-items: center; border: 2px solid var(--vc); border-radius: 0; background: #fff }
+.vm::after { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--vc) }
+.vm.nonveg { --vc: #8b3a12 }
+.vm.nonveg::after { width: 0; height: 0; border-radius: 0; background: none; border: solid transparent; border-width: 0 5px 8px; border-bottom-color: var(--vc) }
+
+/* ---------- the menu ---------- */
+.menuhead { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s3); margin: var(--s3) 0 var(--s2) }
+.menuhead h1 { margin: 0; font-size: 30px; font-weight: 900; line-height: 1.35 }
+.menuhead .btn { width: auto; min-height: 52px; font-size: 18px }
+.course h2 { margin: var(--s5) 0 var(--s2) }
+.mlist { display: flex; flex-direction: column; gap: 6px }
+.mrow { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: center; gap: var(--s3); width: 100%; min-height: 60px; padding: var(--s2) var(--s4); border-radius: var(--r-m); background: var(--paper); text-align: start }
+.mrow:active { background: var(--sunk) }
+.mn { font-weight: 700; font-size: 19px; line-height: 1.4; overflow-wrap: anywhere }
+.mp { font-size: 19px; font-variant-numeric: tabular-nums; white-space: nowrap }
+.mrow .med { width: 18px; height: 18px; color: var(--mute) }
+.vegpick label { gap: var(--s3) }
+
+/* ---------- an order ---------- */
+.page.order { display: flex; flex-direction: column; gap: var(--s4); margin-top: var(--s3) }
+.otk .paper { min-height: 0 }
+.otk .stub .kw { font-size: 17px }
+.olines { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--s3) }
+.oline { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "name amt" "qty qty"; gap: 6px var(--s3); padding-bottom: var(--s3); border-bottom: 2px dotted var(--line) }
+.oline .on { grid-area: name; display: flex; align-items: center; gap: var(--s2); min-width: 0; font-weight: 800; font-size: 19px; line-height: 1.4; overflow-wrap: anywhere }
+.oline .oa { grid-area: amt; align-self: center; font-size: 19px; font-variant-numeric: tabular-nums; white-space: nowrap }
+.oq { grid-area: qty; display: flex; align-items: center; gap: var(--s2); font-weight: 700; color: var(--mute) }
+.qb { width: 48px; height: 48px; border-radius: var(--r-s); background: var(--sunk); color: var(--ink); display: grid; place-items: center; touch-action: manipulation }
+.qb:active { transform: scale(.93) }
+.qb .ic { width: 22px; height: 22px; stroke-width: 2.6 }
+.qn { min-width: 2ch; text-align: center; font-size: 22px; color: var(--ink); font-variant-numeric: tabular-nums }
+.otk .tbody { container-type: inline-size }
+/* with room to spare, a line reads across: dish, how many, amount */
+@container (min-width: 440px) {
+  .oline { grid-template-columns: minmax(0, 1fr) auto 6.5em; grid-template-areas: "name qty amt"; align-items: center }
+  .oline .oa { text-align: end }
+}
+.oempty { color: var(--mute) }
+.otk .much { justify-content: space-between }
+.otk .much .tl { font-weight: 800; font-size: 19px; color: var(--mute) }
+.ostat { display: flex; align-items: center; gap: var(--s2); padding-top: var(--s3); border-top: 2px dotted var(--line); font-weight: 800; color: var(--kc-text) }
+.opay { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s3) }
+.opay .btn { min-height: 76px; flex-direction: column; gap: 2px; font-size: 18px; line-height: 1.35 }
+.opay .btn.no { background: var(--paper) }
+.page.order > .btns { margin-top: 0 }
+.page.order > .btns .btn.danger { margin-top: 0 }
+.vague { display: flex; flex-direction: column; gap: var(--s2) }
+.vq { margin: 0; font-weight: 800; font-size: 20px; line-height: 1.4; overflow-wrap: anywhere }
+.dpick { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(150px, 100%), 1fr)); gap: var(--s2) }
+.dcard { position: relative; display: grid; grid-template-columns: auto minmax(0, 1fr); grid-template-areas: "vm name" ". price"; align-items: center; gap: 4px var(--s2);
+  min-height: 76px; padding: var(--s3) 44px var(--s3) var(--s3); border-radius: var(--r-m); background: var(--paper); box-shadow: inset 0 0 0 1.5px var(--line); text-align: start; touch-action: manipulation }
+.dcard:active { background: var(--sunk) }
+.dcard .vm { grid-area: vm } .dcard .dn { grid-area: name; font-weight: 800; font-size: 17px; line-height: 1.4; overflow-wrap: anywhere }
+.dcard b { grid-area: price; color: var(--mute); font-variant-numeric: tabular-nums }
+.dplus { position: absolute; right: 10px; top: 50%; translate: 0 -50%; width: 28px; height: 28px; border-radius: 50%; background: var(--yes); color: var(--yes-ink); display: grid; place-items: center }
+.dplus .ic { width: 18px; height: 18px; stroke-width: 3 }
+.pick-c { margin: var(--s4) 0 var(--s2); font-size: 17px; font-weight: 800; color: var(--mute) }
+#sheet .dpick + .btn { margin-top: var(--s4) }
+.dpick .dcard { padding-right: var(--s3) }
+.tables { display: grid; grid-template-columns: repeat(auto-fill, minmax(64px, 1fr)); gap: var(--s2); margin-bottom: var(--s4) }
+.tables button { height: 64px; border-radius: var(--r-m); background: var(--paper); font-weight: 900; font-size: 24px; text-align: center; font-variant-numeric: tabular-nums }
+.tables button[aria-pressed=true] { background: var(--ink); color: var(--ground) }
+body[data-view=order] .stage[data-mode=say] { display: none }
+
+/* ---------- settings: business, start fresh, Connect ---------- */
+.radio label .ic { width: 22px; height: 22px; color: var(--mute) }
+.btn.danger-fill { background: var(--out); color: var(--out-ink) }
+.connect { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; background: var(--paper); border-radius: var(--r-m) }
+.connect li { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--s3); padding: var(--s3) var(--s4) }
+.connect li + li { border-top: 1px solid var(--line) }
+.connect li > .ic { width: 26px; height: 26px; margin-top: 2px; color: var(--mute) }
+.ct { display: flex; flex-direction: column; gap: 2px; min-width: 0 }
+.ct > span { font-size: 16px; line-height: 1.4; color: var(--mute); overflow-wrap: anywhere }
+.ct .cn { font-size: 18px; color: var(--ink) }
+.ct .cn b { line-height: 1.4 }
+/* "Coming soon" is a plain note beside the name: same line when it fits, muted, no badge */
+.soon { font-size: 16px; font-weight: 600; line-height: 1.4; color: var(--accent-text); white-space: nowrap }
+
+/* ---------- onboarding: fixed places for every line, so nothing jumps while words stream in ---------- */
+.ob-punch { contain: layout paint }
+.ob-text { display: flex; flex-direction: column; align-items: center; gap: var(--s3); width: 100% }
+.onboard[data-phase=hello] .ob-text { display: none }
+.onboard .ob-reply { min-height: 2.8em; line-height: 1.4 }
+.onboard .ob-show { min-height: 2.7em; line-height: 1.35 }
+.onboard .ob-heard { height: 2.8em; line-height: 1.4; overflow: hidden }
+.onboard[data-phase=ask] :is(.ob-show, .ob-heard, .ob-reply):empty { display: block }
+.greet { contain: layout paint }
+.ob-start { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s2); width: 100%; max-width: 1080px; margin: 0 auto }
+.ob-start .btn { min-height: 56px; font-size: 17px; line-height: 1.35; padding: var(--s2) var(--s3) }
+.ob-start .btn .ic { width: 22px; height: 22px }
+#obFresh { grid-column: 1 / -1 }
+@media (min-width: 700px) { .ob-start { grid-template-columns: 1.4fr 1fr 1fr } #obFresh { grid-column: auto } }
+.onboard:not([data-phase=hello]) .ob-start { display: none }
+/* the greeting takes the room the rest leaves, so every step fits a 320 x 640 phone in every language */
+.onboard[data-phase=hello] .greet { height: clamp(90px, calc(100dvh - 530px), 300px) }
+@media (min-width: 700px) { .onboard[data-phase=hello] .greet { height: clamp(90px, calc(100dvh - 470px), 300px) } }
+@media (max-height: 720px) { .onboard[data-phase=hello] .cue .tap-art { transform: scale(.8); margin: -13px 0 } }
+.onboard[data-phase=ask] .greet { height: clamp(64px, 12dvh, 150px) }
+.onboard[data-phase=ask] .cue { gap: var(--s3) }
+.onboard[data-phase=ask] .cue .tap-art { transform: scale(.6); margin: -26px 0 }
+.onboard :is(.ob-reply, .ob-heard) { font-size: clamp(17px, 4.6vw, 20px) }
+.onboard .ob-show { font-size: clamp(26px, 7vw, 50px) }
 
 /* ---------- view transitions: the ticket being written moves onto the check ---------- */
 .check > .tk { view-transition-name: ticket }

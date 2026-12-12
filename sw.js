@@ -1,10 +1,11 @@
 // Offline cache. The app shell is cache-first (it must open with no network at a shop counter); a new version
 // ships by bumping C. Navigations fall back to the cached index.html. API calls always go to the network.
-const C = 'bolkhata-v5-0';
+const C = 'bolkhata-v6-0';
 const SHELL = ['./', 'index.html', 'styles.css', 'manifest.webmanifest', 'icon.svg', 'icons/icon-192.png', 'icons/icon-512.png',
   'src/app.js', 'src/commands.js', 'src/parser.js', 'src/lexicon.js', 'src/numbers.js', 'src/translit.js', 'src/ledger.js', 'src/categories.js',
   'src/calendar.js', 'src/i18n.js', 'src/icons.js', 'src/stt.js', 'src/deal.js', 'src/cash.js', 'src/ondevice.js', 'src/ai.js', 'src/store.js',
-  'src/photos.js', 'src/ui.js', 'src/stage.js', 'src/views.js', 'src/voice.js', 'src/sound.js', 'src/morph.js', 'src/onboard.js', 'src/langs.js'];
+  'src/photos.js', 'src/ui.js', 'src/stage.js', 'src/views.js', 'src/voice.js', 'src/sound.js', 'src/morph.js', 'src/onboard.js', 'src/langs.js',
+  'src/live.js', 'src/orders.js', 'src/menu.js', 'src/suggest.js', 'src/langpolicy.js', 'src/demo.js', 'src/understand.js'];
 self.addEventListener('install', (e) => e.waitUntil(caches.open(C).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting())));
 self.addEventListener('activate', (e) => e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== C).map((k) => caches.delete(k)))).then(() => self.clients.claim())));
 self.addEventListener('fetch', (e) => {

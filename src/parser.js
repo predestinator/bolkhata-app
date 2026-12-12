@@ -123,6 +123,8 @@ function variants(t) {
   }
   return out;
 }
+/** A name word and its forms without a case ending, as the customer matcher reads it (रमेशला -> रमेश, রমেশকে -> রমেশ). */
+export function nameForms(t) { return variants(t).map((x) => x.v); }
 /** The receiver ('to') or giver ('by') marked by the longest case ending on a word in one of the eight languages. */
 export function fusedDir(t, strict = false) {
   for (const [s, dir] of NATIVE_SUFFIX[indicScript(t)] || []) {
@@ -168,7 +170,7 @@ export function matchCustomer(cands, customers) {
     else if (score > second) second = score;
   }
   if (!best || best.score < 0.72) return null;
-  return { ...best, score: Math.min(1, best.score), ambiguous: best.score - second < 0.06 };
+  return { ...best, raw: best.score, score: Math.min(1, best.score), ambiguous: best.score - second < 0.06 };
 }
 
 const cap = (s) => (hasIndic(s) ? s : s.charAt(0).toUpperCase() + s.slice(1));

@@ -32,9 +32,11 @@ export function seedEntries(now = Date.now()) {
   });
 }
 export const DEFAULT_SETTINGS = Object.freeze({ shop: 'Shree Ganesh Kirana', vpa: 'shreeganesh@upi', speak: true, lang: 'hi', stt: 'auto', autoListen: true,
-  handsFree: false, touchSpeak: true, awake: true, ai: true, sound: true, owner: '', phone: '', onboarded: false });
+  handsFree: false, touchSpeak: true, awake: true, ai: true, sound: true, owner: '', phone: '', onboarded: false,
+  business: 'kirana', defaultLang: null }); // business 'kirana' | 'restaurant'; defaultLang: the owner's language (null: 'en')
+/** The kirana demo book (state v3: a kirana keeps an empty menu and no orders). */
 export function freshState(now = Date.now()) {
-  return { v: 2, customers: SEED_CUSTOMERS.map((c) => ({ ...c })), entries: seedEntries(now),
+  return { v: 3, customers: SEED_CUSTOMERS.map((c) => ({ ...c })), entries: seedEntries(now), menu: [], orders: [],
     settings: { ...DEFAULT_SETTINGS } };
 }
 /** Lowest free number 1..999, or null when full. */
@@ -84,10 +86,11 @@ const paise = (n) => Math.round(n * 100) / 100;
 /**
  * The day's close for the local day containing now: credit given and money received (total and count), the net change
  * in dues, who paid (up to 8, biggest first), who took the most credit (top 3), and the dues outstanding at the close
- * (every entry up to the end of that day). Pure: reads customers and entries, changes neither. Plain JSON out, so the
- * iOS engine can call it too.
+ * (every entry up to the end of that day). With restaurant orders (a non-empty orders list) also sales: the orders paid
+ * that day, { total, count }; orders put on a khata are already in credit through their entries. Pure: changes nothing.
+ * Plain JSON out, so the iOS engine can call it too.
  */
-export function dayEnd(customers, entries, now = new Date()) {
+export function dayEnd(customers, entries, now = new Date(), orders = []) {
   const { from, to } = periodRange('today', now);
   const lo = from.getTime(), hi = to.getTime();
   const byId = new Map(customers.map((c) => [c.id, c]));
@@ -110,11 +113,22 @@ export function dayEnd(customers, entries, now = new Date()) {
   const owing = dues(customers, entries.filter((e) => new Date(e.at).getTime() < hi));
   const payers = people(paid), takers = people(took);
   credit.total = paise(credit.total); payment.total = paise(payment.total);
-  return {
+  const out = {
     date: dayKey(from), credit, payment, count: credit.count + payment.count, net: paise(credit.total - payment.total),
     payers: payers.slice(0, 8), payerCount: payers.length, takers: takers.slice(0, 3), takerCount: takers.length,
     due: paise(owing.reduce((s, x) => s + x.bal, 0)), dueCount: owing.length,
   };
+  if (Array.isArray(orders) && orders.length) {
+    const sales = { total: 0, count: 0 };
+    for (const o of orders) {
+      const t = new Date(o?.at).getTime();
+      if (o?.status !== 'paid' || !(t >= lo && t < hi)) continue;
+      sales.total += Number(o.total) || 0; sales.count++;
+    }
+    sales.total = paise(sales.total);
+    out.sales = sales;
+  }
+  return out;
 }
 
 // ---------- spoken replies, in every language of src/langs.js ----------
@@ -179,7 +193,24 @@ export function duesReply(list, lang) {
   }) : '');
 }
 /** The day end in one short spoken summary (see dayEnd). */
+/** "Sales ₹2,340 from 9 paid orders." in lang (restaurants), or '' when no order was paid that day. */
+export function salesReply(s, lang) {
+  const n = s?.sales?.count || 0;
+  if (!n) return '';
+  const t = inr(s.sales.total);
+  return T(lang, {
+    hi: `आज ${n} ऑर्डर से ${t} की बिक्री हुई।`, mr: `आज ${n} ऑर्डरमधून ${t} ची विक्री झाली.`, en: `Sales ${t} from ${n} paid ${n === 1 ? 'order' : 'orders'}.`,
+    bn: `আজ ${n}টি অর্ডারে ${t} বিক্রি হয়েছে।`, te: `ఈరోజు ${n} ఆర్డర్లతో ${t} అమ్మకం జరిగింది.`, ta: `இன்று ${n} ஆர்டர்களில் ${t} விற்பனை ஆனது.`,
+    gu: `આજે ${n} ઓર્ડરથી ${t}નું વેચાણ થયું.`, kn: `ಇಂದು ${n} ಆರ್ಡರ್‌ಗಳಿಂದ ${t} ಮಾರಾಟ ಆಗಿದೆ.`, or: `ଆଜି ${n}ଟି ଅର୍ଡରରୁ ${t} ବିକ୍ରି ହେଲା।`,
+    ml: `ഇന്ന് ${n} ഓർഡറുകളിൽ നിന്ന് ${t} വിൽപ്പന നടന്നു.`, pa: `ਅੱਜ ${n} ਆਰਡਰਾਂ ਤੋਂ ${t} ਦੀ ਵਿਕਰੀ ਹੋਈ।`,
+  });
+}
 export function dayEndReply(s, lang) {
+  const sales = salesReply(s, lang);
+  const ledger = ledgerReply(s, lang);
+  return sales ? `${sales} ${ledger}` : ledger;
+}
+function ledgerReply(s, lang) {
   const d = inr(s.due);
   if (!s.count) return T(lang, {
     hi: `आज कोई एंट्री नहीं हुई। कुल बाकी ${d}।`, mr: `आज एकही नोंद झाली नाही. एकूण बाकी ${d}.`, en: `No entries today. Total due ${d}.`,
@@ -213,17 +244,17 @@ export function dayEndReply(s, lang) {
   });
 }
 const DAY_END_WORDS = {
-  hi: { title: 'दिन का हिसाब', credit: 'उधार दिया', paid: 'जमा आया', up: 'बाकी बढ़ा', down: 'बाकी घटा', same: 'बाकी उतना ही', payers: 'आज जमा करने वाले', takers: 'आज सबसे ज़्यादा उधार', more: (k) => `और ${k}`, n: (k) => `${k} एंट्री`, due: 'कुल बाकी', cust: 'ग्राहक' },
-  mr: { title: 'दिवसाचा हिशोब', credit: 'उधार दिले', paid: 'जमा झाले', up: 'बाकी वाढली', down: 'बाकी कमी झाली', same: 'बाकी तेवढीच', payers: 'आज पैसे भरणारे', takers: 'आज सर्वात जास्त उधार', more: (k) => `आणखी ${k}`, n: (k) => `${k} ${k === 1 ? 'नोंद' : 'नोंदी'}`, due: 'एकूण बाकी', cust: 'ग्राहक' },
-  en: { title: 'Day end', credit: 'Credit given', paid: 'Received', up: 'Dues up', down: 'Dues down', same: 'Dues unchanged', payers: 'Paid today', takers: 'Most credit today', more: (k) => `${k} more`, n: (k) => `${k} ${k === 1 ? 'entry' : 'entries'}`, due: 'Total due', cust: 'customers' },
-  bn: { title: 'দিনের হিসাব', credit: 'ধার দেওয়া', paid: 'জমা এসেছে', up: 'বাকি বেড়েছে', down: 'বাকি কমেছে', same: 'বাকি একই', payers: 'আজ যাঁরা জমা দিলেন', takers: 'আজ সবচেয়ে বেশি ধার', more: (k) => `আরও ${k} জন`, n: (k) => `${k}টি এন্ট্রি`, due: 'মোট বাকি', cust: 'জন খদ্দের' },
-  te: { title: 'రోజు లెక్క', credit: 'ఇచ్చిన అప్పు', paid: 'వచ్చిన జమ', up: 'బాకీ పెరిగింది', down: 'బాకీ తగ్గింది', same: 'బాకీ అంతే', payers: 'ఈరోజు జమ చేసినవారు', takers: 'ఈరోజు ఎక్కువ అప్పు', more: (k) => `ఇంకా ${k} మంది`, n: (k) => `${k} ${k === 1 ? 'ఎంట్రీ' : 'ఎంట్రీలు'}`, due: 'మొత్తం బాకీ', cust: 'మంది కస్టమర్లు' },
-  ta: { title: 'நாள் கணக்கு', credit: 'கொடுத்த கடன்', paid: 'வந்த வரவு', up: 'பாக்கி கூடியது', down: 'பாக்கி குறைந்தது', same: 'பாக்கி அப்படியே', payers: 'இன்று பணம் கட்டியவர்கள்', takers: 'இன்று அதிக கடன்', more: (k) => `இன்னும் ${k} பேர்`, n: (k) => `${k} ${k === 1 ? 'பதிவு' : 'பதிவுகள்'}`, due: 'மொத்த பாக்கி', cust: 'வாடிக்கையாளர்கள்' },
-  gu: { title: 'દિવસનો હિસાબ', credit: 'ઉધાર આપ્યું', paid: 'જમા આવ્યા', up: 'બાકી વધ્યું', down: 'બાકી ઘટ્યું', same: 'બાકી એટલું જ', payers: 'આજે જમા કરનારા', takers: 'આજે સૌથી વધુ ઉધાર', more: (k) => `બીજા ${k}`, n: (k) => `${k} એન્ટ્રી`, due: 'કુલ બાકી', cust: 'ગ્રાહક' },
-  kn: { title: 'ದಿನದ ಲೆಕ್ಕ', credit: 'ಕೊಟ್ಟ ಸಾಲ', paid: 'ಬಂದ ಜಮಾ', up: 'ಬಾಕಿ ಹೆಚ್ಚಾಯಿತು', down: 'ಬಾಕಿ ಕಡಿಮೆಯಾಯಿತು', same: 'ಬಾಕಿ ಅಷ್ಟೇ', payers: 'ಇಂದು ಹಣ ಕಟ್ಟಿದವರು', takers: 'ಇಂದು ಹೆಚ್ಚು ಸಾಲ', more: (k) => `ಇನ್ನೂ ${k} ಜನ`, n: (k) => `${k} ಎಂಟ್ರಿ`, due: 'ಒಟ್ಟು ಬಾಕಿ', cust: 'ಗ್ರಾಹಕರು' },
-  or: { title: 'ଦିନର ହିସାବ', credit: 'ଧାର ଦିଆଗଲା', paid: 'ଜମା ଆସିଲା', up: 'ବାକି ବଢ଼ିଲା', down: 'ବାକି କମିଲା', same: 'ବାକି ସେତିକି', payers: 'ଆଜି ଜମା କରିଥିବା ଲୋକ', takers: 'ଆଜି ସବୁଠୁ ବେଶି ଧାର', more: (k) => `ଆଉ ${k} ଜଣ`, n: (k) => `${k}ଟି ଏଣ୍ଟ୍ରି`, due: 'ମୋଟ ବାକି', cust: 'ଜଣ ଗ୍ରାହକ' },
-  ml: { title: 'ദിവസത്തെ കണക്ക്', credit: 'കൊടുത്ത കടം', paid: 'വന്ന വരവ്', up: 'ബാക്കി കൂടി', down: 'ബാക്കി കുറഞ്ഞു', same: 'ബാക്കി മാറിയില്ല', payers: 'ഇന്ന് പണം തന്നവർ', takers: 'ഇന്ന് കൂടുതൽ കടം', more: (k) => `${k} പേർ കൂടി`, n: (k) => `${k} എൻട്രി`, due: 'ആകെ ബാക്കി', cust: 'ഇടപാടുകാർ' },
-  pa: { title: 'ਦਿਨ ਦਾ ਹਿਸਾਬ', credit: 'ਉਧਾਰ ਦਿੱਤਾ', paid: 'ਜਮ੍ਹਾ ਆਇਆ', up: 'ਬਾਕੀ ਵਧਿਆ', down: 'ਬਾਕੀ ਘਟਿਆ', same: 'ਬਾਕੀ ਓਨਾ ਹੀ', payers: 'ਅੱਜ ਜਮ੍ਹਾ ਕਰਨ ਵਾਲੇ', takers: 'ਅੱਜ ਸਭ ਤੋਂ ਵੱਧ ਉਧਾਰ', more: (k) => `ਹੋਰ ${k}`, n: (k) => `${k} ${k === 1 ? 'ਐਂਟਰੀ' : 'ਐਂਟਰੀਆਂ'}`, due: 'ਕੁੱਲ ਬਾਕੀ', cust: 'ਗਾਹਕ' },
+  hi: { title: 'दिन का हिसाब', credit: 'उधार दिया', paid: 'जमा आया', up: 'बाकी बढ़ा', down: 'बाकी घटा', same: 'बाकी उतना ही', payers: 'आज जमा करने वाले', takers: 'आज सबसे ज़्यादा उधार', more: (k) => `और ${k}`, n: (k) => `${k} एंट्री`, due: 'कुल बाकी', cust: 'ग्राहक', sales: 'बिक्री', orders: (k) => `${k} ऑर्डर` },
+  mr: { title: 'दिवसाचा हिशोब', credit: 'उधार दिले', paid: 'जमा झाले', up: 'बाकी वाढली', down: 'बाकी कमी झाली', same: 'बाकी तेवढीच', payers: 'आज पैसे भरणारे', takers: 'आज सर्वात जास्त उधार', more: (k) => `आणखी ${k}`, n: (k) => `${k} ${k === 1 ? 'नोंद' : 'नोंदी'}`, due: 'एकूण बाकी', cust: 'ग्राहक', sales: 'विक्री', orders: (k) => `${k} ऑर्डर` },
+  en: { title: 'Day end', credit: 'Credit given', paid: 'Received', up: 'Dues up', down: 'Dues down', same: 'Dues unchanged', payers: 'Paid today', takers: 'Most credit today', more: (k) => `${k} more`, n: (k) => `${k} ${k === 1 ? 'entry' : 'entries'}`, due: 'Total due', cust: 'customers', sales: 'Sales', orders: (k) => `${k} paid ${k === 1 ? 'order' : 'orders'}` },
+  bn: { title: 'দিনের হিসাব', credit: 'ধার দেওয়া', paid: 'জমা এসেছে', up: 'বাকি বেড়েছে', down: 'বাকি কমেছে', same: 'বাকি একই', payers: 'আজ যাঁরা জমা দিলেন', takers: 'আজ সবচেয়ে বেশি ধার', more: (k) => `আরও ${k} জন`, n: (k) => `${k}টি এন্ট্রি`, due: 'মোট বাকি', cust: 'জন খদ্দের', sales: 'বিক্রি', orders: (k) => `${k}টি অর্ডার` },
+  te: { title: 'రోజు లెక్క', credit: 'ఇచ్చిన అప్పు', paid: 'వచ్చిన జమ', up: 'బాకీ పెరిగింది', down: 'బాకీ తగ్గింది', same: 'బాకీ అంతే', payers: 'ఈరోజు జమ చేసినవారు', takers: 'ఈరోజు ఎక్కువ అప్పు', more: (k) => `ఇంకా ${k} మంది`, n: (k) => `${k} ${k === 1 ? 'ఎంట్రీ' : 'ఎంట్రీలు'}`, due: 'మొత్తం బాకీ', cust: 'మంది కస్టమర్లు', sales: 'అమ్మకాలు', orders: (k) => `${k} ఆర్డర్లు` },
+  ta: { title: 'நாள் கணக்கு', credit: 'கொடுத்த கடன்', paid: 'வந்த வரவு', up: 'பாக்கி கூடியது', down: 'பாக்கி குறைந்தது', same: 'பாக்கி அப்படியே', payers: 'இன்று பணம் கட்டியவர்கள்', takers: 'இன்று அதிக கடன்', more: (k) => `இன்னும் ${k} பேர்`, n: (k) => `${k} ${k === 1 ? 'பதிவு' : 'பதிவுகள்'}`, due: 'மொத்த பாக்கி', cust: 'வாடிக்கையாளர்கள்', sales: 'விற்பனை', orders: (k) => `${k} ஆர்டர்கள்` },
+  gu: { title: 'દિવસનો હિસાબ', credit: 'ઉધાર આપ્યું', paid: 'જમા આવ્યા', up: 'બાકી વધ્યું', down: 'બાકી ઘટ્યું', same: 'બાકી એટલું જ', payers: 'આજે જમા કરનારા', takers: 'આજે સૌથી વધુ ઉધાર', more: (k) => `બીજા ${k}`, n: (k) => `${k} એન્ટ્રી`, due: 'કુલ બાકી', cust: 'ગ્રાહક', sales: 'વેચાણ', orders: (k) => `${k} ઓર્ડર` },
+  kn: { title: 'ದಿನದ ಲೆಕ್ಕ', credit: 'ಕೊಟ್ಟ ಸಾಲ', paid: 'ಬಂದ ಜಮಾ', up: 'ಬಾಕಿ ಹೆಚ್ಚಾಯಿತು', down: 'ಬಾಕಿ ಕಡಿಮೆಯಾಯಿತು', same: 'ಬಾಕಿ ಅಷ್ಟೇ', payers: 'ಇಂದು ಹಣ ಕಟ್ಟಿದವರು', takers: 'ಇಂದು ಹೆಚ್ಚು ಸಾಲ', more: (k) => `ಇನ್ನೂ ${k} ಜನ`, n: (k) => `${k} ಎಂಟ್ರಿ`, due: 'ಒಟ್ಟು ಬಾಕಿ', cust: 'ಗ್ರಾಹಕರು', sales: 'ಮಾರಾಟ', orders: (k) => `${k} ಆರ್ಡರ್` },
+  or: { title: 'ଦିନର ହିସାବ', credit: 'ଧାର ଦିଆଗଲା', paid: 'ଜମା ଆସିଲା', up: 'ବାକି ବଢ଼ିଲା', down: 'ବାକି କମିଲା', same: 'ବାକି ସେତିକି', payers: 'ଆଜି ଜମା କରିଥିବା ଲୋକ', takers: 'ଆଜି ସବୁଠୁ ବେଶି ଧାର', more: (k) => `ଆଉ ${k} ଜଣ`, n: (k) => `${k}ଟି ଏଣ୍ଟ୍ରି`, due: 'ମୋଟ ବାକି', cust: 'ଜଣ ଗ୍ରାହକ', sales: 'ବିକ୍ରି', orders: (k) => `${k}ଟି ଅର୍ଡର` },
+  ml: { title: 'ദിവസത്തെ കണക്ക്', credit: 'കൊടുത്ത കടം', paid: 'വന്ന വരവ്', up: 'ബാക്കി കൂടി', down: 'ബാക്കി കുറഞ്ഞു', same: 'ബാക്കി മാറിയില്ല', payers: 'ഇന്ന് പണം തന്നവർ', takers: 'ഇന്ന് കൂടുതൽ കടം', more: (k) => `${k} പേർ കൂടി`, n: (k) => `${k} എൻട്രി`, due: 'ആകെ ബാക്കി', cust: 'ഇടപാടുകാർ', sales: 'വിൽപ്പന', orders: (k) => `${k} ഓർഡർ` },
+  pa: { title: 'ਦਿਨ ਦਾ ਹਿਸਾਬ', credit: 'ਉਧਾਰ ਦਿੱਤਾ', paid: 'ਜਮ੍ਹਾ ਆਇਆ', up: 'ਬਾਕੀ ਵਧਿਆ', down: 'ਬਾਕੀ ਘਟਿਆ', same: 'ਬਾਕੀ ਓਨਾ ਹੀ', payers: 'ਅੱਜ ਜਮ੍ਹਾ ਕਰਨ ਵਾਲੇ', takers: 'ਅੱਜ ਸਭ ਤੋਂ ਵੱਧ ਉਧਾਰ', more: (k) => `ਹੋਰ ${k}`, n: (k) => `${k} ${k === 1 ? 'ਐਂਟਰੀ' : 'ਐਂਟਰੀਆਂ'}`, due: 'ਕੁੱਲ ਬਾਕੀ', cust: 'ਗਾਹਕ', sales: 'ਵਿਕਰੀ', orders: (k) => `${k} ਆਰਡਰ` },
 };
 /** The words of the day-end receipt, shared by the screen and the shared text. */
 export const dayEndWords = (lang) => T(lang, DAY_END_WORDS);
@@ -234,7 +265,9 @@ export function dayEndText(s, shop, lang) {
   const when = new Date(y, m - 1, d).toLocaleDateString(locale(lang), { day: 'numeric', month: 'long', year: 'numeric' });
   const who = (p) => `${p.no != null ? p.no + '. ' : ''}${displayName(p, lang)}: ${inr(p.amount)}`;
   const net = s.net > 0 ? `${w.up}: ${inr(s.net)}` : s.net < 0 ? `${w.down}: ${inr(-s.net)}` : w.same;
-  const lines = [shop, `${w.title}, ${when}`, '', `${w.credit}: ${inr(s.credit.total)} (${w.n(s.credit.count)})`, `${w.paid}: ${inr(s.payment.total)} (${w.n(s.payment.count)})`, net];
+  const lines = [shop, `${w.title}, ${when}`, ''];
+  if (s.sales) lines.push(`${w.sales || DAY_END_WORDS.en.sales}: ${inr(s.sales.total)} (${(w.orders || DAY_END_WORDS.en.orders)(s.sales.count)})`);
+  lines.push(`${w.credit}: ${inr(s.credit.total)} (${w.n(s.credit.count)})`, `${w.paid}: ${inr(s.payment.total)} (${w.n(s.payment.count)})`, net);
   if (s.payers.length) lines.push('', `${w.payers}:`, ...s.payers.map(who), ...(s.payerCount > s.payers.length ? [w.more(s.payerCount - s.payers.length)] : []));
   if (s.takers.length) lines.push('', `${w.takers}:`, ...s.takers.map(who));
   lines.push('', `${w.due}: ${inr(s.due)} (${s.dueCount} ${w.cust})`);
@@ -405,29 +438,29 @@ function reminderBody(c, bal, shop, link) {
     pa: `ਸਤ ਸ੍ਰੀ ਅਕਾਲ ${n} ਜੀ, ${shop} ਵਿੱਚ ਤੁਹਾਡਾ ${a} ਉਧਾਰ ਬਾਕੀ ਹੈ (ਗਾਹਕ ਨੰ. ${no})। `,
   });
   const tail = T(lang, upi ? {
-    hi: `सुविधा अनुसार UPI से भुगतान करें: ${link} धन्यवाद!`,
-    mr: `सोयीनुसार UPI ने भरा: ${link} धन्यवाद!`,
-    en: `Please pay by UPI when convenient: ${link} Thank you!`,
-    bn: `সুবিধামতো UPI-তে দিয়ে দিন: ${link} ধন্যবাদ!`,
-    te: `వీలైనప్పుడు UPI ద్వారా చెల్లించండి: ${link} ధన్యవాదాలు!`,
-    ta: `வசதிப்படும்போது UPI மூலம் செலுத்துங்கள்: ${link} நன்றி!`,
-    gu: `અનુકૂળતાએ UPI થી ચૂકવી દેજો: ${link} આભાર!`,
-    kn: `ಅನುಕೂಲವಾದಾಗ UPI ಮೂಲಕ ಪಾವತಿಸಿ: ${link} ಧನ್ಯವಾದಗಳು!`,
-    or: `ସୁବିଧା ଅନୁସାରେ UPI ରେ ପୈଠ କରନ୍ତୁ: ${link} ଧନ୍ୟବାଦ!`,
-    ml: `സൗകര്യം പോലെ UPI വഴി അടയ്ക്കൂ: ${link} നന്ദി!`,
-    pa: `ਸਹੂਲਤ ਅਨੁਸਾਰ UPI ਰਾਹੀਂ ਭੁਗਤਾਨ ਕਰੋ: ${link} ਧੰਨਵਾਦ!`,
+    hi: `सुविधा अनुसार UPI से भुगतान करें: ${link} धन्यवाद।`,
+    mr: `सोयीनुसार UPI ने भरा: ${link} धन्यवाद.`,
+    en: `Please pay by UPI when convenient: ${link} Thank you.`,
+    bn: `সুবিধামতো UPI-তে দিয়ে দিন: ${link} ধন্যবাদ।`,
+    te: `వీలైనప్పుడు UPI ద్వారా చెల్లించండి: ${link} ధన్యవాదాలు.`,
+    ta: `வசதிப்படும்போது UPI மூலம் செலுத்துங்கள்: ${link} நன்றி.`,
+    gu: `અનુકૂળતાએ UPI થી ચૂકવી દેજો: ${link} આભાર.`,
+    kn: `ಅನುಕೂಲವಾದಾಗ UPI ಮೂಲಕ ಪಾವತಿಸಿ: ${link} ಧನ್ಯವಾದಗಳು.`,
+    or: `ସୁବିଧା ଅନୁସାରେ UPI ରେ ପୈଠ କରନ୍ତୁ: ${link} ଧନ୍ୟବାଦ।`,
+    ml: `സൗകര്യം പോലെ UPI വഴി അടയ്ക്കൂ: ${link} നന്ദി.`,
+    pa: `ਸਹੂਲਤ ਅਨੁਸਾਰ UPI ਰਾਹੀਂ ਭੁਗਤਾਨ ਕਰੋ: ${link} ਧੰਨਵਾਦ।`,
   } : {
-    hi: 'सुविधा अनुसार दुकान पर आकर चुका दें। धन्यवाद!',
-    mr: 'सोयीनुसार दुकानात येऊन भरा. धन्यवाद!',
-    en: 'Please pay at the shop when convenient. Thank you!',
-    bn: 'সুবিধামতো দোকানে এসে দিয়ে যান। ধন্যবাদ!',
-    te: 'వీలైనప్పుడు దుకాణానికి వచ్చి చెల్లించండి. ధన్యవాదాలు!',
-    ta: 'வசதிப்படும்போது கடைக்கு வந்து செலுத்துங்கள். நன்றி!',
-    gu: 'અનુકૂળતાએ દુકાને આવીને ચૂકવી દેજો. આભાર!',
-    kn: 'ಅನುಕೂಲವಾದಾಗ ಅಂಗಡಿಗೆ ಬಂದು ಪಾವತಿಸಿ. ಧನ್ಯವಾದಗಳು!',
-    or: 'ସୁବିଧା ଅନୁସାରେ ଦୋକାନକୁ ଆସି ଦେଇଯାଆନ୍ତୁ। ଧନ୍ୟବାଦ!',
-    ml: 'സൗകര്യം പോലെ കടയിൽ വന്ന് അടയ്ക്കൂ. നന്ദി!',
-    pa: 'ਸਹੂਲਤ ਅਨੁਸਾਰ ਦੁਕਾਨ ਤੇ ਆ ਕੇ ਚੁਕਾ ਦਿਓ। ਧੰਨਵਾਦ!',
+    hi: 'सुविधा अनुसार दुकान पर आकर चुका दें। धन्यवाद।',
+    mr: 'सोयीनुसार दुकानात येऊन भरा. धन्यवाद.',
+    en: 'Please pay at the shop when convenient. Thank you.',
+    bn: 'সুবিধামতো দোকানে এসে দিয়ে যান। ধন্যবাদ।',
+    te: 'వీలైనప్పుడు దుకాణానికి వచ్చి చెల్లించండి. ధన్యవాదాలు.',
+    ta: 'வசதிப்படும்போது கடைக்கு வந்து செலுத்துங்கள். நன்றி.',
+    gu: 'અનુકૂળતાએ દુકાને આવીને ચૂકવી દેજો. આભાર.',
+    kn: 'ಅನುಕೂಲವಾದಾಗ ಅಂಗಡಿಗೆ ಬಂದು ಪಾವತಿಸಿ. ಧನ್ಯವಾದಗಳು.',
+    or: 'ସୁବିଧା ଅନୁସାରେ ଦୋକାନକୁ ଆସି ଦେଇଯାଆନ୍ତୁ। ଧନ୍ୟବାଦ।',
+    ml: 'സൗകര്യം പോലെ കടയിൽ വന്ന് അടയ്ക്കൂ. നന്ദി.',
+    pa: 'ਸਹੂਲਤ ਅਨੁਸਾਰ ਦੁਕਾਨ ਤੇ ਆ ਕੇ ਚੁਕਾ ਦਿਓ। ਧੰਨਵਾਦ।',
   });
   return head + tail;
 }

@@ -5,18 +5,27 @@ import { st } from './store.js';
 import * as K from './ledger.js';
 import { CATEGORIES, CAT, catLabel, categorize } from './categories.js';
 import { EXAMPLES, t } from './i18n.js';
-import { LANG_LIST } from './langs.js';
+import { LANG_LIST, LANG } from './langs.js';
 import { groupByDay, monthGrid, weekDays, sameDay } from './calendar.js';
 import { padHTML } from './cash.js';
 import { interpret } from './commands.js';
 import { KIND_ICON } from './stage.js';
-import { esc, tt, L, LOCALE, DEVANAGARI, cust, bal, nameOf, altName, faceHTML, faceTile, entryRow, catBadge, cashHTML, icon, flowIcon, amtCls, tapArt, ticketNo, nextTicketNo } from './ui.js';
+import { esc, tt, L, LOCALE, DEVANAGARI, cust, bal, nameOf, altName, faceHTML, faceTile, entryRow, catBadge, cashHTML, icon, flowIcon, amtCls, tapArt, ticketNo, nextTicketNo,
+  clock, isRestaurant, COURSES, menuItem, itemName, vegMark } from './ui.js';
+import { ordersOn, orderNo } from './orders.js';
 
 const kindOf = (s) => { const c = interpret(s, st.customers, { uiLang: L() }); return c.intent === 'entry' ? c.type : c.intent === 'period' ? 'period' : c.intent; };
 const isDev = (s) => /[ऀ-ॿ]/.test(s || '');
 
-/** Home: today's money in one quiet line, then the whole screen is the button. */
+const punchHTML = (cls = '') => `<button class="punch${cls}" id="punch" aria-label="${esc(tt('tapSpeak'))}" aria-pressed="false">
+    <span class="greet" id="greet" aria-hidden="true"></span>
+    <span class="cue">${tapArt()}<span class="cue-t">${tt('tapSpeak')}</span></span>
+    <span class="stopcue" aria-hidden="true">${icon('square')}<span>${tt('tapStop')}</span></span>
+  </button>`;
+
+/** Home: today's money in one quiet line, then the whole screen is the button. A restaurant also sees today's orders. */
 export function viewHome() {
+  if (isRestaurant()) return viewHomeRestaurant();
   const r = K.periodRange('today'), td = K.totals(st.entries, r.from, r.to), dl = K.dues(st.customers, st.entries);
   const due = dl.reduce((s, x) => s + x.bal, 0);
   return `<div class="today" role="group" aria-label="${esc(tt('today'))}">
@@ -25,11 +34,178 @@ export function viewHome() {
     <button class="tfig in" data-go-cal aria-label="${esc(`${tt('todayPaid')} ${K.inr(td.payment)}`)}" data-speak="${esc(`${tt('todayPaid')} ${K.inr(td.payment)}`)}">${icon('arrow-down-left')}<b id="tPaid">${K.inr(td.payment)}</b></button>
     <button class="tfig due" data-goto="customers/due" aria-label="${esc(`${tt('totalDue')} ${K.inr(due)}`)}" data-speak="${esc(K.duesReply(dl, L()))}"><span>${tt('totalDue')}</span><b id="tDue">${K.inr(due)}</b></button>
   </div>
-  <button class="punch" id="punch" aria-label="${esc(tt('tapSpeak'))}" aria-pressed="false">
-    <span class="greet" id="greet" aria-hidden="true"></span>
-    <span class="cue">${tapArt()}<span class="cue-t">${tt('tapSpeak')}</span></span>
-    <span class="stopcue" aria-hidden="true">${icon('square')}<span>${tt('tapStop')}</span></span>
-  </button>`;
+  ${punchHTML()}`;
+}
+
+/** Restaurant home: orders and takings today, the button, then today's orders (open ones first). */
+function viewHomeRestaurant() {
+  const list = ordersOn(st), dl = K.dues(st.customers, st.entries);
+  const took = list.filter((o) => o.status === 'paid').reduce((s, o) => s + o.total, 0);
+  const due = dl.reduce((s, x) => s + x.bal, 0);
+  const sorted = [...list.filter((o) => o.status === 'open'), ...list.filter((o) => o.status !== 'open')];
+  return `<div class="today" role="group" aria-label="${esc(tt('today'))}">
+    <span class="tday">${tt('todayShort')}</span>
+    <a class="tfig" href="#orders" aria-label="${esc(`${tt('todayOrders')} ${list.length}`)}" data-speak="${esc(`${tt('todayOrders')} ${list.length}`)}">${icon('utensils')}<b id="tOrders">${list.length}</b></a>
+    <button class="tfig in" data-go-cal aria-label="${esc(`${tt('todayPaid')} ${K.inr(took)}`)}" data-speak="${esc(`${tt('todayPaid')} ${K.inr(took)}`)}">${icon('arrow-down-left')}<b id="tTakings">${K.inr(took)}</b></button>
+    <button class="tfig due" data-goto="customers/due" aria-label="${esc(`${tt('totalDue')} ${K.inr(due)}`)}" data-speak="${esc(K.duesReply(dl, L()))}"><span>${tt('totalDue')}</span><b id="tDue">${K.inr(due)}</b></button>
+  </div>
+  ${punchHTML(' short')}
+  <section class="orders" id="orders" aria-labelledby="ordH"><h2 id="ordH">${tt('todayOrders')}</h2>
+    <div class="list" id="orderList">${sorted.length ? sorted.map(orderRow).join('') : `<p class="empty">${tt('noOrders')}</p>`}</div></section>`;
+}
+
+const orderKind = (o) => (o.status === 'paid' ? 'in' : o.status === 'khata' ? 'out' : 'open');
+const linesText = (o) => o.lines.map((l) => `${l.qty} ${itemName(menuItem(l.itemId))}`).join(', ');
+function orderStatus(o) {
+  if (o.status === 'paid') return `${tt('payment')} · ${o.paidBy === 'upi' ? tt('payUpi') : tt('payCash')}`;
+  if (o.status === 'khata') { const c = cust(o.customerId); return `${tt('onKhata')}${c ? ` · ${nameOf(c)}` : ''}`; }
+  return tt('notPaid');
+}
+
+/** One order as a printed ticket: its number of the day and time, the table, the dishes, the total in its state's colour. */
+export function orderRow(o) {
+  const sum = linesText(o) || tt('korder');
+  return `<button class="row orow k-${orderKind(o)}" data-order="${esc(o.id)}" data-speak="${esc(`${sum}. ${tt('total')} ${K.inr(o.total)}`)}">
+    <span class="paper"><span class="stub"><b class="tno">${orderNo(st, o)}</b><span class="ttm">${esc(clock(o.at))}</span></span>
+    <span class="rbody"><span class="tbl" aria-label="${esc(o.table ? `${tt('table')} ${o.table}` : tt('korder'))}">${o.table ? `${icon('hash')}<b>${o.table}</b>` : icon('utensils')}</span>
+    <span class="main"><span class="nm">${esc(sum)}</span><span class="sub">${esc(orderStatus(o))}</span></span>
+    <span class="amt">${K.inr(o.total)}</span></span></span></button>`;
+}
+
+// ---------- restaurant: the menu, an order ----------
+const menuRow = (m) => `<button class="mrow" data-item="${esc(m.id)}">${vegMark(m)}<span class="mn">${esc(itemName(m))}</span><b class="mp">${K.inr(m.price)}</b>${icon('pencil', 'med')}</button>`;
+const courseOf = (m) => (COURSES.includes(m.course) ? m.course : 'main');
+
+/** The menu card: dishes by course, each with its veg mark and price. Tap a dish to change it. */
+export function viewMenu() {
+  const menu = st.menu || [];
+  const groups = COURSES.map((c) => [c, menu.filter((m) => courseOf(m) === c)]).filter(([, l]) => l.length);
+  return `<div class="page menu">
+    <div class="menuhead"><h1>${tt('menu')}</h1><button class="btn quiet" id="mAdd">${icon('plus')}<span>${tt('addItem')}</span></button></div>
+    ${menu.length ? groups.map(([c, list]) => `<section class="course"><h2>${tt('c' + c)}</h2><div class="mlist">${list.map(menuRow).join('')}</div></section>`).join('') : `<p class="empty">${tt('menuEmpty')}</p>`}
+  </div>`;
+}
+
+/** Dish tiles to add to an order, by course. */
+export function menuPickHTML() {
+  const menu = st.menu || [];
+  return `<h2 class="sheet-h">${icon('utensils')}${tt('addItem')}</h2>
+  ${COURSES.map((c) => [c, menu.filter((m) => courseOf(m) === c)]).filter(([, l]) => l.length).map(([c, list]) => `<h3 class="pick-c">${tt('c' + c)}</h3>
+    <div class="dpick">${list.map((m) => `<button type="button" class="dcard" data-pick-item="${esc(m.id)}">${vegMark(m)}<span class="dn">${esc(itemName(m))}</span><b>${K.inr(m.price)}</b></button>`).join('')}</div>`).join('')}
+  <button class="btn quiet" data-close>${icon('x')}<span>${tt('close')}</span></button>`;
+}
+
+/**
+ * The order ticket: dishes with − and + to change how many, the total, cards for what a vague ask could mean
+ * ("kuch meetha"), then how it is settled: cash, UPI, on a customer's khata, or held for a table.
+ * vague: [{ want, suggestions: [itemId] }] from the last spoken sentence.
+ */
+export function viewOrder(o, vague = []) {
+  if (!o) return `<div class="page"><div class="empty">?</div></div>`;
+  const open = o.status === 'open', no = orderNo(st, o);
+  const lines = o.lines.map((l) => {
+    const m = menuItem(l.itemId), id = esc(l.itemId), nm = esc(itemName(m));
+    return `<li class="oline" data-line="${id}"><span class="on">${vegMark(m)}<span>${nm}</span></span><b class="oa">${K.inr(l.qty * l.price)}</b>
+      ${open ? `<span class="oq"><button type="button" class="qb" data-dec="${id}" aria-label="− ${nm}">${icon('minus')}</button><b class="qn">${l.qty}</b><button type="button" class="qb" data-inc="${id}" aria-label="+ ${nm}">${icon('plus')}</button></span>`
+        : `<span class="oq done"><b class="qn">${l.qty}</b> × ${K.inr(l.price)}</span>`}</li>`;
+  }).join('');
+  const cards = vague.filter((v) => v.suggestions?.some((id) => menuItem(id))).map((v) => `<section class="vague"><p class="vq">“${esc(v.want)}”</p>
+    <div class="dpick">${v.suggestions.map(menuItem).filter(Boolean).map((m) => `<button type="button" class="dcard" data-add="${esc(m.id)}">${vegMark(m)}<span class="dn">${esc(itemName(m))}</span><b>${K.inr(m.price)}</b><span class="dplus" aria-hidden="true">${icon('plus')}</span></button>`).join('')}</div></section>`).join('');
+  const empty = !o.lines.length;
+  const tableLabel = o.table ? `${tt('table')} ${o.table}` : tt('table');
+  return `<div class="page order">
+  <div class="tk big otk k-${orderKind(o)}" id="orderTk"><span class="paper">
+    <span class="stub"><b class="tno">${no}</b>${icon('utensils', 'kpic')}<span class="kw">${esc(o.table ? tableLabel : tt('korder'))}</span></span>
+    <span class="tbody"><ul class="olines" id="oLines">${lines || `<li class="oempty">${tt('noOrders')}</li>`}</ul>
+      <span class="much"><span class="tl">${tt('total')}</span><b id="oTotal">${K.inr(o.total)}</b></span>
+      ${open ? '' : `<span class="ostat" id="oStatus">${icon('check')}<span>${esc(orderStatus(o))}</span></span>`}</span>
+  </span></div>
+  ${open ? cards : ''}
+  ${open ? `<div class="opay" id="oPay">
+    <button class="btn yes" id="oCash" ${empty ? 'disabled' : ''}>${icon('banknote')}<span>${tt('payCash')}</span></button>
+    <button class="btn yes" id="oUpi" ${empty ? 'disabled' : ''}>${icon('smartphone')}<span>${tt('payUpi')}</span></button>
+    <button class="btn no" id="oKhata" ${empty ? 'disabled' : ''}>${icon('notebook-pen')}<span>${tt('onKhata')}</span></button>
+    <button class="btn quiet" id="oTable">${icon('hash')}<span>${esc(tableLabel)}</span></button>
+  </div>
+  <div class="btns"><button class="btn quiet" id="oAdd">${icon('plus')}<span>${tt('addItem')}</span></button><button class="btn quiet danger" id="oDrop">${icon('x')}<span>${tt('cancelOrder')}</span></button></div>` : ''}
+</div>`;
+}
+
+/** Add or change a dish: name, price, course, veg or non-veg. Native validation; nothing is saved until Save. */
+export function dishSheetHTML(m = null) {
+  const veg = m ? !(m.tags || []).includes('nonveg') : true;
+  return `<h2 class="sheet-h">${icon('utensils')}${esc(m ? itemName(m) : tt('addItem'))}</h2>
+  <form class="form" id="dishForm">
+    <div class="field"><label for="dName">${tt('dishName')}</label><input id="dName" value="${esc(m ? itemName(m) : '')}" required maxlength="60" autocomplete="off"></div>
+    <div class="field"><label for="dPrice">${tt('price')} (₹)</label><input id="dPrice" inputmode="decimal" value="${esc(m?.price ?? '')}" required pattern="\\d+(\\.\\d{1,2})?" autocomplete="off"></div>
+    <div class="field"><label for="dCourse">${tt('course')}</label><select id="dCourse">${COURSES.map((c) => `<option value="${c}" ${(m ? courseOf(m) : 'main') === c ? 'selected' : ''}>${esc(tt('c' + c))}</option>`).join('')}</select></div>
+    <div class="radio vegpick" role="radiogroup" aria-label="${esc(`${tt('veg')} / ${tt('nonveg')}`)}">
+      <label><input type="radio" name="dVeg" value="veg" ${veg ? 'checked' : ''}>${vegMark({ tags: [] })}<span>${tt('veg')}</span></label>
+      <label><input type="radio" name="dVeg" value="nonveg" ${veg ? '' : 'checked'}>${vegMark({ tags: ['nonveg'] })}<span>${tt('nonveg')}</span></label></div>
+    <div class="btns"><button type="button" class="btn quiet" data-close>${icon('x')}<span>${tt('cancel')}</span></button><button type="submit" class="btn yes" id="dSave">${icon('check')}<span>${tt('save')}</span></button></div>
+  </form>`;
+}
+
+/** Big numbers to hold an order for a table. */
+export function tableSheetHTML(o) {
+  return `<h2 class="sheet-h">${icon('hash')}${tt('pickTable')}</h2>
+  <div class="tables" id="tableGrid">${Array.from({ length: 24 }, (_, i) => i + 1).map((n) => `<button type="button" data-table="${n}" aria-pressed="${o?.table === n}">${n}</button>`).join('')}</div>
+  <button class="btn quiet" data-close>${icon('x')}<span>${tt('close')}</span></button>`;
+}
+
+/** A question with a cancel and a do-it button (the do-it button is the dangerous one, so it is not the default). */
+export function confirmHTML(q, yes, ic = 'trash-2') {
+  return `<h2 class="sheet-h">${icon(ic)}${esc(yes)}</h2><p class="msg">${esc(q)}</p>
+  <div class="btns"><button class="btn quiet" data-close autofocus>${icon('x')}<span>${tt('cancel')}</span></button><button class="btn danger-fill" id="cfYes">${icon(ic)}<span>${esc(yes)}</span></button></div>`;
+}
+
+// ---------- settings ----------
+/**
+ * The settings sheet. o: { keyState, aiListen, voiceMode, keySaved } from the speech layer.
+ * The Connect section lists what is coming, in plain words: nothing there is a button yet.
+ */
+export function settingsHTML({ keyState = '', aiListen = false, voiceMode = 'auto', keySaved = false } = {}) {
+  const s = st.settings;
+  const tog = (id, on, label) => `<label class="toggle"><input type="checkbox" id="${id}" ${on ? 'checked' : ''}><span>${label}</span></label>`;
+  const radio = (v, label) => `<label><input type="radio" name="stt" value="${v}" ${(s.stt || 'auto') === v ? 'checked' : ''}><span>${label}</span></label>`;
+  const field = (id, label, val, type = 'text') => `<div class="field"><label for="${id}">${label}</label><input id="${id}" type="${type}" value="${esc(val || '')}" autocomplete="off"></div>`;
+  const biz = s.business === 'restaurant' ? 'restaurant' : 'kirana';
+  const def = LANG[s.defaultLang] ? s.defaultLang : 'en';
+  const soon = `<span class="soon">${tt('comingSoon')}</span>`;
+  return `<div class="set"><h2 class="sheet-h">${icon('settings')}${tt('settings')}</h2>
+    <fieldset><legend>${tt('shopSec')}</legend>
+      ${field('sShop', tt('shop'), s.shop)}${field('sOwner', tt('owner'), s.owner)}${field('sVpa', tt('upi'), s.vpa)}${field('sPhone', tt('shopPhone'), s.phone, 'tel')}
+      <button class="btn quiet" id="sSetup">${icon('mic')}<span>${tt('setupAgain')}</span></button></fieldset>
+    <fieldset><legend>${tt('bizSec')}</legend>
+      <div class="radio" id="sBiz">${['kirana', 'restaurant'].map((b) => `<label><input type="radio" name="biz" value="${b}" ${biz === b ? 'checked' : ''}>${icon(b === 'kirana' ? 'store' : 'utensils')}<span>${tt(b)}</span></label>`).join('')}</div>
+      <div class="field"><label for="sDefLang">${tt('defaultLang')}</label><select id="sDefLang">${LANG_LIST.map((l) => `<option value="${l.code}" lang="${l.code}" ${def === l.code ? 'selected' : ''}>${esc(l.name)}${l.code === 'en' ? '' : ` · ${esc(l.english)}`}</option>`).join('')}</select>
+      <p class="note">${tt('defaultLangNote')}</p></div></fieldset>
+    <fieldset><legend>${tt('trySay')}</legend>${examplesHTML()}</fieldset>
+    <fieldset><legend>${tt('voiceSec')}</legend>
+      <div class="radio">${radio('auto', tt('engAuto'))}${aiListen ? radio('ai', tt('aiListen')) : ''}${radio('local', tt('engLocal'))}${radio('browser', tt('fallback'))}${radio('wispr', 'Wispr Flow')}</div>
+      <div class="vmode"><p class="flabel">${tt('voiceMode')}</p><div class="radio">${['auto', 'ai', 'device', 'text'].map((m) => `<label><input type="radio" name="vm" value="${m}" ${voiceMode === m ? 'checked' : ''}><span>${tt({ auto: 'vmAuto', ai: 'vmAI', device: 'vmDevice', text: 'vmText' }[m])}</span></label>`).join('')}</div>
+        <p class="note" id="sVoiceNow" aria-live="polite"></p></div>
+      <div class="statusrow"><span>${icon('cpu')}${tt('localSpeech')}</span><b id="sLocal">…</b><button class="chip" id="sLocalGet" hidden>${icon('download')}${tt('sDownloadable')}</button></div>
+      <div class="statusrow"><span>${icon('cpu')}${tt('localAI')}</span><b id="sAI">…</b><button class="chip" id="sAIGet" hidden>${icon('download')}${tt('sDownloadable')}</button></div>
+      ${tog('sSpeak', s.speak, tt('speakBack'))}${tog('sSound', s.sound !== false, tt('sound'))}${tog('sAuto', s.autoListen, tt('autoListen'))}${tog('sHands', s.handsFree, tt('handsFree'))}
+      ${tog('sTouch', s.touchSpeak, tt('touchSpeak'))}${tog('sAwake', s.awake, tt('awake'))}${tog('sAI2', s.ai, tt('useAI'))}
+      <details class="wispr"><summary>Wispr Flow · <span id="sKeyState">${esc(keyState)}</span></summary>
+        <input id="sKey" type="password" autocomplete="off" aria-label="Wispr Flow API key" placeholder="${keySaved ? '•••••••• (saved)' : 'fl-…'}">
+        <p class="note">Stored only in this browser and sent only to platform-api.wisprflow.ai. Or set WISPR_API_KEY on the server.</p>
+        <button class="chip" id="sKeyClear">${icon('trash-2')}Remove key</button></details></fieldset>
+    <fieldset><legend>${tt('dataSec')}</legend>
+      <div class="btns two"><button class="btn quiet" id="sExport">${icon('download')}<span>${tt('export')}</span></button>
+      <label class="btn quiet" for="sImport">${icon('upload')}<span>${tt('restore')}</span></label><input type="file" id="sImport" accept="application/json,.json" hidden>
+      <button class="btn quiet" id="sDemoK">${icon('store')}<span>${tt('demoKirana')}</span></button><button class="btn quiet" id="sDemoR">${icon('utensils')}<span>${tt('demoRestaurant')}</span></button>
+      <button class="btn quiet" id="sDemo">${icon('play')}<span>${tt('demo')}</span></button></div>
+      <button class="btn quiet danger" id="sFresh">${icon('refresh-ccw')}<span>${tt('startFresh')}</span></button></fieldset>
+    <fieldset id="sConnect"><legend>${tt('connect')}</legend>
+      <ul class="connect">
+        <li>${icon('code')}<span class="ct"><span class="cn"><b>BolKhata API</b> ${soon}</span><span>${tt('apiDesc')}</span></span></li>
+        <li>${icon('workflow')}<span class="ct"><span class="cn"><b>${tt('autoTitle')}</b> ${soon}</span><span>${tt('autoDesc')}</span></span></li>
+        <li>${icon('plug')}<span class="ct"><span class="cn"><b>${tt('posTitle')}</b> ${soon}</span><span lang="en">Petpooja, Posist, Square, Shopify POS, Vyapar, Tally</span></span></li>
+      </ul></fieldset>
+    <button class="btn ink" id="sDone">${icon('check')}<span>${tt('close')}</span></button></div>`;
 }
 
 export function viewCustomers(sort) {
