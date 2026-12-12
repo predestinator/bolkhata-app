@@ -12,17 +12,19 @@ that fits in about 45 minutes, ships it with tests, and moves it to Done with th
 | 5 | iPhone Safari pass on the PWA: audio unlock, switch haptic, mic permission prompt, safe areas, home-screen install | Real-device behaviour differs from headless Chrome | |
 | 8 | Native speaker check of the 8 new languages: UI strings, replies, reminders, parser words and number words (flagged lines are in the 12 Dec commit notes and docs/GROK.md lane 1), and the 16 greetings | Wrong wording in someone's own language breaks trust | A reviewer (Grok Bot does a first pass) |
 | 9 | Morph greeting performance on a low-end Android phone (target 45 fps or drop to crossfade) | Most shop phones are cheap | |
-| 14 | A touch way into the day end (web and iOS), for owners who do not know the phrase | Voice-only features stay hidden | |
-| 15 | Reminder pays through an https link (a small pay page on fly that opens the UPI app) instead of a raw `upi://` string, which WhatsApp does not make tappable | The customer can pay in one tap | |
 | 16 | iOS: clear the face cache on backup restore and on erase | A restored book can show stale faces | |
 | 17 | A switch to keep audio on the phone (no AI listening) for owners who want it; today only the disclosure in Settings and the mic permission text | Privacy choice | Owner's call |
 | 18 | Android device voices rarely pass the natural-voice check, so Android without the AI key writes replies only; test Google TTS voices on a real phone and widen the check if they sound fine | Speech on cheap Android phones offline | |
 | 19 | Urdu (Sarvam listens to it but has no Urdu voice yet), Assamese and other languages Sarvam hears | More shops | |
+| 20 | WhatsApp opt-outs on a fly volume (mount + WHATSAPP_OPTOUT_FILE) | Opt-outs must survive deploys | Grok creates the volume (#13) |
+| 21 | iOS: WhatsApp send with consent, pay link, day-end button | Parity with web | |
 
 ## Done
 
 | Date | Item |
 |---|---|
+| 12 Dec 2026 | WhatsApp Cloud API (3 utility templates, signed webhook, opt-outs, consent per customer, wa.me fallback); reminders link to a tappable https UPI pay page with QR; day-end receipt button on home (321 unit tests, 27-group e2e) |
+| 12 Dec 2026 | Personal accounts only: repo predestinator/bolkhata-app, fly app bolkhata-in, bundle ID com.sahilbhalerao.bolkhata, commits as predestinator; iOS polish merged (simulator screenshots on CI, no overlapping text); TestFlight lane |
 | 12 Dec 2026 | BolKhata 0.3.0 installed and launched on the owner's iPhone 15 (iOS 27.3) over Wi-Fi from 625fc58; FeedForward removed to free a slot |
 | 12 Dec 2026 | 11 languages (hi bn mr te ta gu kn or ml pa en) on web and iOS; the app follows the language you speak; AI voice / natural phone voice / text-only talk-back; AI listening with language detection and an English fallback (217 unit tests, 20-group e2e, iOS 48 Swift tests) |
 | 12 Dec 2026 | Xcode signing works with the owner's Apple ID; the iPhone is reachable over Wi-Fi; install.sh explains the free-account 3-app limit |
