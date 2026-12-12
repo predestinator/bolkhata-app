@@ -45,8 +45,10 @@ struct RootView: View {
     private var overlays: some View {
         ZStack(alignment: .bottom) {
             if model.confirmation == nil && model.listening != .idle && model.profile.onboarded {
+                // In and out at once, with the punch: a cross-fade would show the counter's words through the
+                // stage's for a moment.
                 StageView()
-                    .transition(.opacity)
+                    .transition(.identity)
                     .zIndex(1)
             }
             if let c = model.confirmation {
@@ -102,7 +104,9 @@ struct HomeView: View {
                     MorphGreeting(startLang: lang.rawValue, paused: covered)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .opacity(model.reply == nil ? 1 : 0)
-                        .animation(.easeInOut(duration: 0.25), value: model.reply == nil)
+                        // Gone at once when a reply arrives, back only after the reply has faded: the two never show
+                        // one through the other.
+                        .animation(model.reply == nil ? .easeIn(duration: 0.2).delay(0.3) : nil, value: model.reply == nil)
                     VStack(spacing: 12) {
                         Image(systemName: "waveform")
                             .font(.system(size: 44, weight: .bold))
@@ -172,6 +176,9 @@ struct HomeView: View {
 struct StageView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// The amount on show: an amount heard has to stand for a moment before it appears, so a number that the next
+    /// word turns into a quantity ("two" before "kilo") never flashes up.
+    @State private var shownAmount: Double?
 
     var body: some View {
         let lang = model.lang
@@ -188,8 +195,15 @@ struct StageView: View {
                     .padding(.top, 32)
                 scene(sense: sense, lang: lang)
                     .frame(height: 150)
-                amount(sense?.amount, kind: kind)
+                amount(shownAmount, kind: kind)
                     .frame(height: 150, alignment: .top)
+                    .task(id: sense?.amount) {
+                        let heard = model.sense?.amount
+                        // The sentence is over: show what it settled on straight away.
+                        if thinking { shownAmount = heard; return }
+                        try? await Task.sleep(for: .milliseconds(400))
+                        if !Task.isCancelled { shownAmount = model.sense?.amount }
+                    }
                 Spacer(minLength: 0)
                 Text(verbatim: model.liveText.isEmpty ? (thinking ? model.t(.thinking) : model.t(.listening)) : model.liveText)
                     .font(.title.weight(.semibold))
@@ -344,7 +358,8 @@ struct TicketView: View {
         let lang = model.lang
         let c = model.ledger.customer(id: ticket.customerId)
         ZStack(alignment: .top) {
-            Color.black.opacity(0.35).ignoresSafeArea()
+            // Frosted rather than dimmed, so nothing of the page shows through the ticket's notches or above it.
+            Rectangle().fill(.ultraThinMaterial).overlay(Color.black.opacity(0.28)).ignoresSafeArea()
             Rectangle().fill(Theme.brown).frame(height: 14).frame(maxWidth: 340).clipShape(Capsule()).padding(.top, 54)
             VStack(spacing: 14) {
                 Text(verbatim: ticket.shop.isEmpty ? "BolKhata" : ticket.shop).font(.title3.weight(.bold))
