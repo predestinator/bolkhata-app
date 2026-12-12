@@ -7,19 +7,24 @@ that fits in about 45 minutes, ships it with tests, and moves it to Done with th
 
 | # | Item | Why | Blocked on |
 |---|---|---|---|
-| 3 | Wispr Flow: set `WISPR_API_KEY` as a fly secret; check `hi` and `mr` with real audio; try `client_ws` streaming for long sentences | Better accuracy on final words | Owner's Wispr key |
-| 4 | Install the native app on the owner's iPhone (`bash ios/install.sh` on the Mac, or TestFlight) | The owner tests on device | The Mac with the iPhone plugged in |
+| 3 | Keys: `SARVAM_API_KEY` (AI voice, AI listening) and `WISPR_API_KEY` as fly secrets; then hear every language's AI voice and check detection with real audio | The AI voice is off until the key is set | Grok Bot or the owner (brief in docs/GROK.md) |
+| 4 | Install the native app on the owner's iPhone (Wi-Fi works; signing works) | The owner tests on device | The iPhone holds 3 free-signed apps already: delete one, or a paid Apple Developer team (also gives TestFlight and no 7-day expiry) |
 | 5 | iPhone Safari pass on the PWA: audio unlock, switch haptic, mic permission prompt, safe areas, home-screen install | Real-device behaviour differs from headless Chrome | |
-| 8 | Native speaker check of the 16 greetings (Tamil, Telugu, Kannada, Odia, Malayalam, Bengali, Punjabi, Urdu flagged) | Wrong wording in someone's own language breaks trust | A reviewer |
+| 8 | Native speaker check of the 8 new languages: UI strings, replies, reminders, parser words and number words (flagged lines are in the 12 Dec commit notes and docs/GROK.md lane 1), and the 16 greetings | Wrong wording in someone's own language breaks trust | A reviewer (Grok Bot does a first pass) |
 | 9 | Morph greeting performance on a low-end Android phone (target 45 fps or drop to crossfade) | Most shop phones are cheap | |
 | 14 | A touch way into the day end (web and iOS), for owners who do not know the phrase | Voice-only features stay hidden | |
 | 15 | Reminder pays through an https link (a small pay page on fly that opens the UPI app) instead of a raw `upi://` string, which WhatsApp does not make tappable | The customer can pay in one tap | |
 | 16 | iOS: clear the face cache on backup restore and on erase | A restored book can show stale faces | |
+| 17 | A switch to keep audio on the phone (no AI listening) for owners who want it; today only the disclosure in Settings and the mic permission text | Privacy choice | Owner's call |
+| 18 | Android device voices rarely pass the natural-voice check, so Android without the AI key writes replies only; test Google TTS voices on a real phone and widen the check if they sound fine | Speech on cheap Android phones offline | |
+| 19 | Urdu (Sarvam listens to it but has no Urdu voice yet), Assamese and other languages Sarvam hears | More shops | |
 
 ## Done
 
 | Date | Item |
 |---|---|
+| 12 Dec 2026 | 11 languages (hi bn mr te ta gu kn or ml pa en) on web and iOS; the app follows the language you speak; AI voice / natural phone voice / text-only talk-back; AI listening with language detection and an English fallback (217 unit tests, 20-group e2e, iOS 48 Swift tests) |
+| 12 Dec 2026 | Xcode signing works with the owner's Apple ID; the iPhone is reachable over Wi-Fi; install.sh explains the free-account 3-app limit |
 | 12 Dec 2026 | iOS day-end receipt (voice: "aaj ka hisaab band karo"), customer photo saved through the model with cache refresh, shop phone in profile, Settings, onboarding and backups (iOS CI: BUILD SUCCEEDED, 22 Swift tests) |
 | 12 Dec 2026 | Reminders signed by the owner: last line "— name, 98765 43210" on web and iOS (105 unit tests, e2e checks sheet and WhatsApp text) |
 | 12 Dec 2026 | Day-end ticket: "aaj ka hisaab band karo" / "dukaan band" / "close the day" prints and speaks today's receipt (100 unit tests, 19-group e2e) |
