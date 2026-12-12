@@ -11,7 +11,7 @@ final class Customer {
     /// Devanagari spelling ("रमेश पाटील"), when known.
     var nameDev: String?
     var phone: String
-    /// Language for reminders: "hi", "mr" or "en".
+    /// Language for reminders: a Lang code ("hi", "ta", "en" ...).
     var lang: String
     @Attribute(.externalStorage) var photo: Data?
     var createdAt: Date
@@ -31,8 +31,9 @@ final class Customer {
     /// Positive: they owe the shop. Negative: they paid in advance.
     var balance: Double { entries.reduce(0) { $0 + $1.signed } }
 
-    func displayName(_ l: Lang) -> String { l == .en || (nameDev ?? "").isEmpty ? name : (nameDev ?? name) }
-    func altName(_ l: Lang) -> String { l == .en || (nameDev ?? "").isEmpty ? (nameDev ?? "") : name }
+    /// The Devanagari spelling for Hindi and Marathi, else the Latin one (see Lang.usesDevanagari).
+    func displayName(_ l: Lang) -> String { !l.usesDevanagari || (nameDev ?? "").isEmpty ? name : (nameDev ?? name) }
+    func altName(_ l: Lang) -> String { !l.usesDevanagari || (nameDev ?? "").isEmpty ? (nameDev ?? "") : name }
     func firstName(_ l: Lang) -> String { displayName(l).split(separator: " ").first.map(String.init) ?? displayName(l) }
 
     var engine: EngineCustomer { EngineCustomer(id: id, no: no, name: name, nameDev: nameDev, phone: phone, lang: lang) }
@@ -96,6 +97,9 @@ final class ShopProfile {
     var ai: Bool
     var sound: Bool
     var haptics: Bool
+    /// How replies are spoken: a VoiceMode raw value. Added after 0.3.0 with a default, like `phone`. Read and
+    /// written through `voice`, which keeps `speak` (the web app's setting) in step.
+    var voiceMode: String = "auto"
     /// Settings from a web backup that this app doesn't use, kept so a backup round-trips unchanged.
     var extraSettings: Data?
 
@@ -117,6 +121,20 @@ final class ShopProfile {
     var language: Lang {
         get { Lang(code: lang) }
         set { lang = newValue.rawValue }
+    }
+
+    /// The reply voice. Text only is the same as `speak` off, so a backup from the web app (which has only `speak`)
+    /// means the same thing here.
+    var voice: VoiceMode {
+        get {
+            guard speak else { return .text }
+            let mode = VoiceMode(rawValue: voiceMode) ?? .auto
+            return mode == .text ? .auto : mode
+        }
+        set {
+            voiceMode = newValue.rawValue
+            speak = newValue != .text
+        }
     }
 }
 

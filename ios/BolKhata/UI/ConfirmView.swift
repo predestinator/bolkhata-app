@@ -219,7 +219,7 @@ private struct RegisterCard: View {
                 Picker(L10n.t(.replyLanguage, lang), selection: Binding(get: { draft.lang }, set: { v in model.updateRegister { $0.lang = v } })) {
                     ForEach(Lang.allCases) { Text(verbatim: $0.nativeName).tag($0) }
                 }
-                .pickerStyle(.segmented)
+                .pickerStyle(.menu)
             }
             .padding(14)
             .background(RoundedRectangle(cornerRadius: 18).fill(Theme.paper))

@@ -28,12 +28,14 @@ To work in Xcode instead: `cd ios && xcodegen generate && open BolKhata.xcodepro
 |---|---|
 | `project.yml` | XcodeGen spec (app + unit tests). The `.xcodeproj` is generated, not committed. |
 | `BolKhata/Engine/` | `Engine`: JavaScriptCore wrapper around `Resources/engine.js` with typed `Codable` results. |
-| `BolKhata/Speech/` | `SpeechAnalyzer` + `SpeechTranscriber` / `DictationTranscriber` with live volatile text; `SFSpeechRecognizer` fallback; replies via `AVSpeechSynthesizer`. |
+| `BolKhata/Speech/` | `SpeechAnalyzer` + `SpeechTranscriber` / `DictationTranscriber` with live volatile text; `SFSpeechRecognizer` fallback. When online, each sentence is also recorded (16 kHz WAV, 28 s cap) for AI listening, which can switch the app language. Replies: AI voice (cached in Caches/tts), else a premium/enhanced iPhone voice, else text only. |
+| `BolKhata/Net/` | `Server`: `/api/config`, `/api/tts`, `/api/listen` on `https://bolkhata-app.fly.dev` (Info.plist `BKServerURL` overrides, https only); `NetworkMonitor`. |
 | `BolKhata/Intelligence/` | Foundation Models fallback for sentences the engine can't read; it rewrites them into command form for the engine. |
 | `BolKhata/Feel/` | Core Haptics "katta-katta" punch and tick; punch, tick, chime and thud synthesized with `AVAudioEngine`. |
 | `BolKhata/Data/` | SwiftData models (customers 1–999, entries, shop profile), demo seed on request, backups in the web app's JSON shape. |
+| `BolKhata/UI/Strings/` | Every label in 11 languages (hi bn mr te ta gu kn or ml pa en), one file each; tests check every key. |
 | `BolKhata/UI/` | Counter, live stage, confirm halves, printed ticket, faces, ledger, calendar, settings, voice onboarding, morph greeting. |
-| `BolKhataTests/` | Swift Testing: the engine in JavaScriptCore, backups, onboarding parsing, AI command form. |
+| `BolKhataTests/` | Swift Testing: the engine in JavaScriptCore, backups, onboarding parsing, AI command form, languages and strings, voice choice, language switching, WAV and multipart. |
 | `scripts/make-icon.mjs` | Makes the 1024 px app icon from `icons/icon-512.png`. |
 
 ## CI

@@ -43,6 +43,7 @@ enum Backup {
         settings["phone"] = profile.phone
         settings["lang"] = profile.lang
         settings["speak"] = profile.speak
+        settings["voice"] = profile.voice.rawValue
         settings["autoListen"] = profile.autoListen
         settings["ai"] = profile.ai
         settings["onboarded"] = profile.onboarded
@@ -88,7 +89,7 @@ enum Backup {
             let phone = (c["phone"].map { "\($0)" } ?? "").filter(\.isASCIIDigit)
             out["phone"] = String(phone.suffix(10))
             let lang = string(c["lang"]) ?? ""
-            out["lang"] = ["hi", "mr", "en"].contains(lang) ? lang : "hi"
+            out["lang"] = Lang(rawValue: lang) != nil ? lang : "hi"
             if let created = c["createdAt"], !(created is NSNull) { out["createdAt"] = "\(created)" }
             customers.append(out)
         }
@@ -151,12 +152,14 @@ enum Backup {
         if let v = s["owner"] as? String { profile.owner = v }
         if let v = s["phone"] as? String { profile.phone = v }
         if let v = s["lang"] as? String, Lang(rawValue: v) != nil { profile.lang = v }
+        // voice before speak: a web backup has only speak, and speak off means text only either way.
+        if let v = s["voice"] as? String, let mode = VoiceMode(rawValue: v) { profile.voice = mode }
         if let v = s["speak"] as? Bool { profile.speak = v }
         if let v = s["autoListen"] as? Bool { profile.autoListen = v }
         if let v = s["ai"] as? Bool { profile.ai = v }
         if let v = s["sound"] as? Bool { profile.sound = v }
         if let v = s["haptics"] as? Bool { profile.haptics = v }
-        let known: Set<String> = ["shop", "vpa", "owner", "phone", "lang", "speak", "autoListen", "ai", "onboarded", "sound", "haptics"]
+        let known: Set<String> = ["shop", "vpa", "owner", "phone", "lang", "speak", "voice", "autoListen", "ai", "onboarded", "sound", "haptics"]
         let extra = s.filter { !known.contains($0.key) }
         profile.extraSettings = extra.isEmpty ? nil : try? JSONSerialization.data(withJSONObject: extra)
         profile.onboarded = true

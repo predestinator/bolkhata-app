@@ -22,9 +22,17 @@ enum SpeechError: LocalizedError {
     var errorDescription: String? { "Speech recognition is not available for this language" }
 }
 
+/// One finished sentence: the phone's own transcript, and the recording for AI listening when one was made.
+struct Utterance: Sendable {
+    var text: String
+    /// 16 kHz mono WAV, at most 28 s; nil when not recording or when nothing sounded like speech.
+    var audio: Data?
+}
+
 /// Live speech-to-text. Prefers the iOS 26 SpeechAnalyzer (SpeechTranscriber, then DictationTranscriber) with the
-/// model on the phone, and falls back to SFSpeechRecognizer (on-device when it can) so the app always listens.
-/// Interim (volatile) text is delivered as it changes, for the live deal stage.
+/// model on the phone, and falls back to SFSpeechRecognizer (on-device when it can). Interim (volatile) text is
+/// delivered as it changes, for the live deal stage. When asked, the same microphone feed is also recorded for AI
+/// listening on the server; for a language nothing on the phone can transcribe, it then records only.
 @MainActor
 final class SpeechService {
     typealias TextHandler = @MainActor (_ text: String) -> Void
@@ -51,11 +59,17 @@ final class SpeechService {
     private var finalized = ""
     private var volatile = ""
     private var onText: TextHandler?
+    private var recorder: UtteranceRecorder?
     private(set) var isListening = false
+    /// The current session has a recognizer on the phone (false: recording for the server only).
+    private(set) var hasLiveText = false
     /// Which engine the current or last session used, for Settings.
     private(set) var lastEngine = ""
 
     var transcript: String { (finalized + volatile).trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    /// The recording's length and pauses, while recording; nil otherwise.
+    var activity: UtteranceRecorder.Activity? { recorder?.activity }
 
     // MARK: - Permissions
 
@@ -81,12 +95,34 @@ final class SpeechService {
 
     // MARK: - Listening
 
-    /// Starts listening in `lang`. `contextual` are words to favour, such as customer names.
-    func start(lang: Lang, contextual: [String], onText: @escaping TextHandler) async throws {
+    /// Starts listening in `lang`. `contextual` are words to favour, such as customer names. `record` keeps the
+    /// sentence for AI listening too, and lets listening go on with no recognizer on the phone for `lang`.
+    func start(lang: Lang, contextual: [String], record: Bool, onText: @escaping TextHandler) async throws {
         await cancel()
         finalized = ""
         volatile = ""
         self.onText = onText
+        let recorder = record ? UtteranceRecorder() : nil
+        self.recorder = recorder
+        do {
+            try await startRecognizer(lang: lang, contextual: contextual, recorder: recorder)
+            hasLiveText = true
+        } catch {
+            await teardown()
+            guard let recorder else {
+                self.recorder = nil
+                throw error
+            }
+            // Nothing on this phone transcribes the language: record for the server alone.
+            log.info("no recognizer for \(lang.rawValue, privacy: .public) (\(error.localizedDescription, privacy: .public)); recording only")
+            lastEngine = "AI listening (server)"
+            try capture.start(target: nil, recorder: recorder, onBuffer: nil)
+            hasLiveText = false
+        }
+        isListening = true
+    }
+
+    private func startRecognizer(lang: Lang, contextual: [String], recorder: UtteranceRecorder?) async throws {
         let backend = await pickBackend(for: lang)
         switch backend {
         case .transcriber(let locale):
@@ -101,7 +137,7 @@ final class SpeechService {
                     self?.log.error("transcriber results ended: \(error.localizedDescription, privacy: .public)")
                 }
             }
-            try await startAnalyzer(modules: [module], contextual: contextual)
+            try await startAnalyzer(modules: [module], contextual: contextual, recorder: recorder)
         case .dictation(let locale):
             let module = DictationTranscriber(locale: locale, preset: .progressiveShortDictation)
             lastEngine = "DictationTranscriber \(locale.identifier(.bcp47))"
@@ -114,18 +150,19 @@ final class SpeechService {
                     self?.log.error("dictation results ended: \(error.localizedDescription, privacy: .public)")
                 }
             }
-            try await startAnalyzer(modules: [module], contextual: contextual)
+            try await startAnalyzer(modules: [module], contextual: contextual, recorder: recorder)
         case .legacy:
-            try startLegacy(lang: lang, contextual: contextual)
+            try startLegacy(lang: lang, contextual: contextual, recorder: recorder)
         }
-        isListening = true
     }
 
-    /// Stops listening and returns the whole sentence once the recognizer has finished it.
-    func stop() async -> String {
-        guard isListening else { return transcript }
+    /// Stops listening and returns the whole sentence once the recognizer has finished it, with the recording.
+    func stop() async -> Utterance {
+        guard isListening else { return Utterance(text: transcript, audio: nil) }
         isListening = false
         capture.stop()
+        let audio = recorder?.wav()
+        recorder = nil
         if let analyzer {
             inputContinuation?.finish()
             inputContinuation = nil
@@ -152,13 +189,21 @@ final class SpeechService {
         }
         resultsTask = nil
         onText = nil
-        return transcript
+        return Utterance(text: transcript, audio: audio)
     }
 
     /// Stops at once and throws the words away.
     func cancel() async {
         let wasListening = isListening
         isListening = false
+        await teardown()
+        recorder = nil
+        onText = nil
+        if wasListening { finalized = ""; volatile = "" }
+    }
+
+    /// Stops the microphone and every recognizer, keeping the handler and the recorder.
+    private func teardown() async {
         capture.stop()
         inputContinuation?.finish()
         inputContinuation = nil
@@ -173,8 +218,6 @@ final class SpeechService {
         legacyRequest = nil
         legacyRecognizer = nil
         resumeLegacyFinal()
-        onText = nil
-        if wasListening { finalized = ""; volatile = "" }
     }
 
     private func receive(_ text: String, isFinal: Bool) {
@@ -187,7 +230,7 @@ final class SpeechService {
         onText?(transcript)
     }
 
-    private func startAnalyzer(modules: [any SpeechModule], contextual: [String]) async throws {
+    private func startAnalyzer(modules: [any SpeechModule], contextual: [String], recorder: UtteranceRecorder?) async throws {
         guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: modules) else {
             throw AudioCapture.CaptureError.converter
         }
@@ -203,13 +246,13 @@ final class SpeechService {
         self.analyzer = analyzer
         self.inputContinuation = continuation
         try await analyzer.start(inputSequence: stream)
-        try capture.start(target: format) { buffer in
+        try capture.start(target: format, recorder: recorder) { buffer in
             continuation.yield(AnalyzerInput(buffer: buffer))
         }
     }
 
-    private func startLegacy(lang: Lang, contextual: [String]) throws {
-        guard let recognizer = SFSpeechRecognizer(locale: lang.locale) ?? SFSpeechRecognizer(), recognizer.isAvailable else {
+    private func startLegacy(lang: Lang, contextual: [String], recorder: UtteranceRecorder?) throws {
+        guard let recognizer = Self.legacyRecognizer(for: lang), recognizer.isAvailable else {
             throw SpeechError.unavailable
         }
         legacyDone = false
@@ -231,7 +274,17 @@ final class SpeechService {
                 if done { self.resumeLegacyFinal() }
             }
         }
-        try capture.start(target: nil) { buffer in box.request.append(buffer) }
+        try capture.start(target: nil, recorder: recorder) { buffer in box.request.append(buffer) }
+    }
+
+    /// SFSpeechRecognizer for the language; Marathi may use Hindi's (both are Devanagari). Never the phone's own
+    /// language instead: an English recognizer would turn Tamil speech into English nonsense.
+    private static func legacyRecognizer(for lang: Lang) -> SFSpeechRecognizer? {
+        let tags = lang == .mr ? [lang.bcp47, "hi-IN"] : [lang.bcp47]
+        for tag in tags {
+            if let recognizer = SFSpeechRecognizer(locale: Locale(identifier: tag)) { return recognizer }
+        }
+        return nil
     }
 
     private func resumeLegacyFinal() {
@@ -305,7 +358,7 @@ final class SpeechService {
             if installing.contains("DictationTranscriber-\(locale.identifier(.bcp47))") { return .downloading }
             return .downloadable(engine: "Dictation")
         }
-        guard let recognizer = SFSpeechRecognizer(locale: wanted) else { return .unavailable }
+        guard let recognizer = Self.legacyRecognizer(for: lang) else { return .unavailable }
         return recognizer.supportsOnDeviceRecognition ? .legacyOnDevice : .server
     }
 

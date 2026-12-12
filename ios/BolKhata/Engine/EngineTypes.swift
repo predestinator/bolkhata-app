@@ -1,24 +1,6 @@
 import Foundation
 
-/// The three languages the app speaks and understands. Raw values match the web app ("hi", "mr", "en").
-enum Lang: String, Codable, CaseIterable, Identifiable, Sendable {
-    case hi, mr, en
-
-    var id: String { rawValue }
-    /// BCP 47 tag used for speech recognition and speech synthesis.
-    var bcp47: String { "\(rawValue)-IN" }
-    var locale: Locale { Locale(identifier: bcp47) }
-    /// The language's own name, written in its own script.
-    var nativeName: String {
-        switch self {
-        case .hi: "हिंदी"
-        case .mr: "मराठी"
-        case .en: "English"
-        }
-    }
-
-    init(code: String?) { self = Lang(rawValue: code ?? "") ?? .hi }
-}
+// Lang lives in Lang.swift.
 
 enum EntryKind: String, Codable, Sendable, CaseIterable {
     case credit, payment
@@ -318,8 +300,8 @@ struct DayEnd: Decodable, Equatable, Sendable {
             ["id": id, "no": no as Any? ?? NSNull(), "name": name, "nameDev": nameDev as Any? ?? NSNull(), "amount": amount, "count": count]
         }
 
-        /// The same rule as displayName in src/ledger.js.
-        func displayName(_ l: Lang) -> String { l == .en || (nameDev ?? "").isEmpty ? name : (nameDev ?? name) }
+        /// The Devanagari spelling for Hindi and Marathi, else the Latin one (see Lang.usesDevanagari).
+        func displayName(_ l: Lang) -> String { !l.usesDevanagari || (nameDev ?? "").isEmpty ? name : (nameDev ?? name) }
     }
 
     /// The local day, "2026-12-12".

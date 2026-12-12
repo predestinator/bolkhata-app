@@ -383,7 +383,7 @@ struct DayEndView: View {
 
     /// The play button: always reads the summary out.
     private func hear(_ text: String) {
-        Task { await model.speaker.say(text, lang: lang) }
+        model.hear(text, lang)
     }
 
     /// A touched line says what it is before it acts, as on the web, unless spoken replies are off or VoiceOver

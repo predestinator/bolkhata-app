@@ -35,19 +35,20 @@ final class AudioCapture: @unchecked Sendable {
         try AVAudioSession.sharedInstance().setActive(true)
     }
 
-    /// Starts the microphone. `target` nil means the hardware format.
-    func start(target: AVAudioFormat?, onBuffer: @escaping @Sendable (AVAudioPCMBuffer) -> Void) throws {
+    /// Starts the microphone. `target` nil means the hardware format. `recorder`, if given, keeps the sentence for
+    /// AI listening; `onBuffer` nil means only the recorder is fed (no recognizer on the phone for this language).
+    func start(target: AVAudioFormat?, recorder: UtteranceRecorder? = nil, onBuffer: (@Sendable (AVAudioPCMBuffer) -> Void)?) throws {
         stop()
         try Self.configureSession()
         let input = engine.inputNode
         let hardware = input.outputFormat(forBus: 0)
         guard hardware.sampleRate > 0, hardware.channelCount > 0 else { throw CaptureError.noMicrophone }
         var conversion: Conversion?
-        if let target, target != hardware {
+        if onBuffer != nil, let target, target != hardware {
             guard let converter = AVAudioConverter(from: hardware, to: target) else { throw CaptureError.converter }
             conversion = Conversion(converter: converter, format: target)
         }
-        Self.installTap(on: input, format: hardware, conversion: conversion, onBuffer: onBuffer)
+        Self.installTap(on: input, format: hardware, conversion: conversion, recorder: recorder, onBuffer: onBuffer)
         engine.prepare()
         do {
             try engine.start()
@@ -69,14 +70,123 @@ final class AudioCapture: @unchecked Sendable {
     }
 
     // Static and nonisolated so the closure is not tied to any actor; it runs on the audio thread.
-    private static func installTap(on input: AVAudioInputNode, format: AVAudioFormat, conversion: Conversion?, onBuffer: @escaping @Sendable (AVAudioPCMBuffer) -> Void) {
+    private static func installTap(on input: AVAudioInputNode, format: AVAudioFormat, conversion: Conversion?, recorder: UtteranceRecorder?,
+                                   onBuffer: (@Sendable (AVAudioPCMBuffer) -> Void)?) {
         input.installTap(onBus: 0, bufferSize: 2048, format: format) { buffer, _ in
+            recorder?.append(buffer)
+            guard let onBuffer else { return }
             if let conversion {
                 if let out = conversion.convert(buffer) { onBuffer(out) }
             } else {
                 onBuffer(buffer)
             }
         }
+    }
+}
+
+/// The sentence being spoken, kept as 16 kHz mono 16-bit PCM (at most `maxSeconds`) for AI listening on the server,
+/// with a simple speech-level meter so the app can tell when the speaker pauses even with no recognizer running.
+/// Fed on the audio thread from the microphone tap, read on the main actor; a lock guards the state.
+final class UtteranceRecorder: @unchecked Sendable {
+    struct Activity: Equatable, Sendable {
+        /// Seconds recorded so far.
+        var seconds: Double
+        /// Seconds since the last buffer that sounded like speech; nil before any.
+        var sinceSpeech: Double?
+        /// The `maxSeconds` cap was reached.
+        var full: Bool
+    }
+
+    static let sampleRate = 16_000
+    /// RMS level (fraction of full scale) below which a buffer is never speech: about -34 dBFS. Above it, a buffer is
+    /// speech when it is also well above the room's noise floor (a busy shop is loud).
+    static let speechLevel: Float = 0.02
+    /// Shortest recording worth sending: 0.2 s of 16-bit samples.
+    static let minBytes = sampleRate / 5 * 2
+
+    let maxSeconds: Double
+    private let lock = NSLock()
+    private let target: AVAudioFormat
+    private var conversion: Conversion?
+    private var sourceFormat: AVAudioFormat?
+    private var pcm = Data()
+    private var frames = 0
+    private var lastSpeechFrame: Int?
+    /// Follows the quietest level quickly and rises slowly (about 2% a second), so it tracks the room, not the voice.
+    private var noiseFloor: Float = 0.005
+
+    init?(maxSeconds: Double = 28) {
+        guard let target = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: Double(Self.sampleRate), channels: 1, interleaved: true) else {
+            return nil
+        }
+        self.target = target
+        self.maxSeconds = maxSeconds
+    }
+
+    private var maxBytes: Int { Int(maxSeconds * Double(Self.sampleRate)) * 2 }
+
+    /// Audio thread: converts one microphone buffer and keeps it.
+    func append(_ buffer: AVAudioPCMBuffer) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard pcm.count < maxBytes, buffer.frameLength > 0 else { return }
+        if conversion == nil || sourceFormat != buffer.format {
+            conversion = AVAudioConverter(from: buffer.format, to: target).map { Conversion(converter: $0, format: target) }
+            sourceFormat = buffer.format
+        }
+        guard let out = conversion?.convert(buffer), let samples = out.int16ChannelData?[0] else { return }
+        let n = Int(out.frameLength)
+        guard n > 0 else { return }
+        var sum: Float = 0
+        for i in 0..<n {
+            let v = Float(samples[i]) / 32768
+            sum += v * v
+        }
+        let rms = (sum / Float(n)).squareRoot()
+        noiseFloor = rms < noiseFloor ? rms : noiseFloor + (rms - noiseFloor) * 0.001
+        if rms >= max(Self.speechLevel, noiseFloor * 3) { lastSpeechFrame = frames + n }
+        frames += n
+        let bytes = min(n * 2, maxBytes - pcm.count)
+        samples.withMemoryRebound(to: UInt8.self, capacity: n * 2) { raw in
+            pcm.append(raw, count: bytes)
+        }
+    }
+
+    var activity: Activity {
+        lock.withLock {
+            let rate = Double(Self.sampleRate)
+            return Activity(seconds: Double(frames) / rate, sinceSpeech: lastSpeechFrame.map { Double(frames - $0) / rate }, full: pcm.count >= maxBytes)
+        }
+    }
+
+    /// The recording as a WAV file, or nil when nothing that sounded like speech was heard.
+    func wav() -> Data? {
+        lock.withLock {
+            guard lastSpeechFrame != nil, pcm.count >= Self.minBytes else { return nil }
+            return Self.wav(pcm: pcm, sampleRate: Self.sampleRate)
+        }
+    }
+
+    /// A RIFF/WAVE file around little-endian PCM.
+    static func wav(pcm: Data, sampleRate: Int, channels: Int = 1, bitsPerSample: Int = 16) -> Data {
+        var header: [UInt8] = []
+        header.reserveCapacity(44)
+        func ascii(_ s: String) { header.append(contentsOf: Array(s.utf8)) }
+        func le32(_ v: Int) {
+            let u = UInt32(truncatingIfNeeded: v)
+            header.append(contentsOf: [UInt8(u & 0xFF), UInt8((u >> 8) & 0xFF), UInt8((u >> 16) & 0xFF), UInt8((u >> 24) & 0xFF)])
+        }
+        func le16(_ v: Int) {
+            let u = UInt16(truncatingIfNeeded: v)
+            header.append(contentsOf: [UInt8(u & 0xFF), UInt8(u >> 8)])
+        }
+        let blockAlign = channels * bitsPerSample / 8
+        ascii("RIFF"); le32(36 + pcm.count); ascii("WAVE")
+        ascii("fmt "); le32(16); le16(1); le16(channels); le32(sampleRate); le32(sampleRate * blockAlign); le16(blockAlign); le16(bitsPerSample)
+        ascii("data"); le32(pcm.count)
+        var out = Data(header)
+        out.append(pcm)
+        return out
     }
 }
 

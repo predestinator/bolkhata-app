@@ -405,8 +405,7 @@ struct ReminderSheet: View {
                             copied = true
                         }
                         big(L10n.t(.play, lang), symbol: "speaker.wave.2.fill", prominent: false) {
-                            let l = Lang(code: c?.lang)
-                            Task { await model.speaker.say(share.text, lang: l) }
+                            model.hear(share.text, Lang(code: c?.lang))
                         }
                     }
                 }

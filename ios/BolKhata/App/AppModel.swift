@@ -60,6 +60,14 @@ struct Reply: Identifiable, Equatable {
     let id = UUID()
     let text: String
     let lang: Lang
+    /// A short line shown above the reply and not spoken, such as "Switched to தமிழ்".
+    var note: String? = nil
+}
+
+/// One answer heard during set-up: the words, and the language they were spoken in when AI listening was sure of it.
+struct Spoken: Sendable {
+    var text: String
+    var lang: Lang?
 }
 
 struct ReminderShare: Identifiable {
@@ -82,7 +90,9 @@ final class AppModel {
     let engine: Engine
     let ledger: Ledger
     let speech = SpeechService()
-    let speaker = Speaker()
+    let server: Server
+    let network: NetworkMonitor
+    let speaker: Speaker
     let feel = Feel()
     let rewriter = DealRewriter()
     let profile: ShopProfile
@@ -101,19 +111,38 @@ final class AppModel {
     @ObservationIgnored private var owner: Owner = .counter
     @ObservationIgnored private var undoStack: [(entryIds: [String], customerId: String?)] = []
     @ObservationIgnored private var silenceTask: Task<Void, Never>?
+    @ObservationIgnored private var watchTask: Task<Void, Never>?
     @ObservationIgnored private var replyTask: Task<Void, Never>?
-    @ObservationIgnored private var onceContinuation: CheckedContinuation<String, Never>?
+    @ObservationIgnored private var onceContinuation: CheckedContinuation<Spoken, Never>?
+    /// Shown with the next reply (a language switch), then dropped.
+    @ObservationIgnored private var pendingNote: String?
     private let log = Logger(subsystem: "com.entermaya.bolkhata", category: "counter")
 
     init(container: ModelContainer, engine: Engine) {
         let ledger = Ledger(context: container.mainContext)
+        let server = Server()
+        let network = NetworkMonitor()
         self.engine = engine
         self.ledger = ledger
+        self.server = server
+        self.network = network
+        self.speaker = Speaker(server: server, network: network)
         self.profile = ledger.profile()
         ledger.onCustomersChanged = { [weak self] in self?.syncCustomers() }
+        speaker.modeSource = { [weak self] in self?.profile.voice ?? .auto }
+        network.onOnline = { [weak self] in self?.refreshServer(force: true) }
         syncCustomers()
         feel.prepare()
+        refreshServer()
     }
+
+    /// Asks the server what it offers (the AI voice, AI listening), at most every few minutes unless forced.
+    func refreshServer(force: Bool = false) {
+        Task { await server.refreshConfig(force: force) }
+    }
+
+    /// Online, and the server has not said its AI is off: record each sentence for AI listening too.
+    var aiListening: Bool { network.isOnline && server.aiAvailable != false }
 
     var lang: Lang { profile.language }
     func t(_ key: S) -> String { L10n.t(key, lang) }
@@ -161,18 +190,24 @@ final class AppModel {
             return
         }
         guard listening == .listening else { return }
-        let names = ledger.customers().flatMap { [$0.name, $0.nameDev].compactMap { $0 } }
+        refreshServer()
+        let names = owner == .counter ? customerNames() : []
         do {
-            try await speech.start(lang: lang, contextual: owner == .counter ? names : []) { [weak self] text in
+            try await speech.start(lang: lang, contextual: names, record: aiListening) { [weak self] text in
                 self?.heard(text)
             }
             armSilence(waitingForFirstWord: true)
+            watchRecording()
         } catch {
             log.error("listen failed: \(error.localizedDescription, privacy: .public)")
             listening = .idle
             show(t(.speechUnavailable), lang, speak: false)
-            resumeOnce("")
+            resumeOnce(Spoken(text: "", lang: nil))
         }
+    }
+
+    private func customerNames() -> [String] {
+        ledger.customers().flatMap { [$0.name, $0.nameDev].compactMap { $0 } }
     }
 
     private func heard(_ text: String) {
@@ -195,16 +230,56 @@ final class AppModel {
         }
     }
 
+    /// While recording for AI listening: the 28-second cap ends the sentence outright, and when nothing on the phone
+    /// transcribes the language, a pause in the sound ends it as a pause in the words does.
+    private func watchRecording() {
+        watchTask?.cancel()
+        watchTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(250))
+                guard let self, self.listening == .listening, let activity = self.speech.activity else { return }
+                if activity.full {
+                    await self.finishListening()
+                    return
+                }
+                if !self.speech.hasLiveText, let since = activity.sinceSpeech, since < 0.3 { self.armSilence(waitingForFirstWord: false) }
+            }
+        }
+    }
+
     func finishListening() async {
         guard listening == .listening else { return }
         silenceTask?.cancel()
+        watchTask?.cancel()
         listening = .thinking
         play(.tick)
-        let text = await speech.stop()
-        liveText = text
+        let utterance = await speech.stop()
+        var text = utterance.text
+        var heardAs: String?
+        var replyIn: Lang?
+        var spokenIn: Lang?
+        if let audio = utterance.audio {
+            let heard = await aiListen(audio, keyterms: owner == .counter ? customerNames() : [])
+            // Cancelled while the server was working (the page closed, set-up skipped).
+            guard listening == .thinking else { return }
+            if let heard {
+                spokenIn = LanguageSwitch.confident(lang: heard.lang, aiLang: heard.aiLang, prob: heard.prob)
+                if owner == .counter {
+                    if let to = LanguageSwitch.decide(lang: heard.lang, aiLang: heard.aiLang, prob: heard.prob, current: lang) { switchLanguage(to: to) }
+                    let picked = transcript(from: heard, onDevice: text)
+                    text = picked.text
+                    heardAs = picked.heardAs
+                    replyIn = picked.replyIn
+                } else {
+                    let said = heard.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !said.isEmpty { text = said }
+                }
+            }
+        }
+        liveText = heardAs ?? text
         if owner == .onboarding {
             listening = .idle
-            resumeOnce(text)
+            resumeOnce(Spoken(text: text, lang: spokenIn))
             return
         }
         guard !text.isEmpty else {
@@ -212,27 +287,66 @@ final class AppModel {
             if confirmation == nil { show(t(.heardNothing), lang, speak: false) }
             return
         }
-        await handle(text, via: .voice)
+        await handle(text, via: .voice, heardAs: heardAs, replyIn: replyIn)
         if listening == .thinking { listening = .idle }
+    }
+
+    /// The sentence as AI listening heard it, or nil (offline, not configured, too slow, any error): the phone's own
+    /// transcript then stands.
+    private func aiListen(_ audio: Data, keyterms: [String]) async -> Server.Heard? {
+        do {
+            return try await server.listen(wav: audio, lang: "auto", keyterms: keyterms, english: true)
+        } catch {
+            log.info("AI listening unavailable, keeping the phone's words: \(error.localizedDescription, privacy: .public)")
+            return nil
+        }
+    }
+
+    /// AI listening's words, or its English version when only that one makes sense to the engine (then the entry
+    /// keeps the words as spoken, and the reply stays in the shop's language).
+    private func transcript(from heard: Server.Heard, onDevice: String) -> (text: String, heardAs: String?, replyIn: Lang?) {
+        let native = heard.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !native.isEmpty else { return (onDevice, nil, nil) }
+        let english = (heard.english ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !english.isEmpty, english != native, !understands(native), understands(english) else { return (native, nil, nil) }
+        return (english, native, lang)
+    }
+
+    private func understands(_ text: String) -> Bool {
+        if case .entry = confirmation, let p = engine.parse(text), p.amount != nil { return true }
+        return engine.interpret(text, uiLang: lang).intent != .unknown
+    }
+
+    /// The shop spoke another language: the screens, the listening and the replies follow it, and a short line
+    /// (not spoken) says so.
+    func switchLanguage(to l: Lang) {
+        guard l != lang else { return }
+        profile.language = l
+        ledger.save()
+        let note = String(format: L10n.t(.langSwitched, l), l.nativeName)
+        log.info("switched language to \(l.rawValue, privacy: .public)")
+        pendingNote = note
+        post(Reply(text: note, lang: l))
     }
 
     func cancelListening() async {
         silenceTask?.cancel()
+        watchTask?.cancel()
         await speech.cancel()
         listening = .idle
-        resumeOnce("")
+        resumeOnce(Spoken(text: "", lang: nil))
     }
 
-    /// Onboarding: listen to one answer and return it ("" when nothing was heard).
-    func listenOnce() async -> String {
-        resumeOnce("")
+    /// Onboarding: listen to one answer and return it (empty text when nothing was heard).
+    func listenOnce() async -> Spoken {
+        resumeOnce(Spoken(text: "", lang: nil))
         await startListening(owner: .onboarding)
-        guard listening == .listening else { return "" }
-        return await withCheckedContinuation { (c: CheckedContinuation<String, Never>) in onceContinuation = c }
+        guard listening == .listening else { return Spoken(text: "", lang: nil) }
+        return await withCheckedContinuation { (c: CheckedContinuation<Spoken, Never>) in onceContinuation = c }
     }
 
-    private func resumeOnce(_ text: String) {
-        onceContinuation?.resume(returning: text)
+    private func resumeOnce(_ spoken: Spoken) {
+        onceContinuation?.resume(returning: spoken)
         onceContinuation = nil
     }
 
@@ -241,13 +355,7 @@ final class AppModel {
     func show(_ text: String, _ l: Lang, speak: Bool = true) {
         guard !text.isEmpty else { return }
         if listening == .thinking { listening = .idle }
-        reply = Reply(text: text, lang: l)
-        replyTask?.cancel()
-        replyTask = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(9))
-            guard !Task.isCancelled else { return }
-            self?.reply = nil
-        }
+        post(Reply(text: text, lang: l, note: takeNote()))
         if speak && profile.speak {
             Task { await speaker.say(text, lang: l) }
         }
@@ -256,14 +364,30 @@ final class AppModel {
     private func say(_ text: String, _ l: Lang) async {
         guard !text.isEmpty else { return }
         if listening == .thinking { listening = .idle }
-        reply = Reply(text: text, lang: l)
+        post(Reply(text: text, lang: l, note: takeNote()))
+        if profile.speak { await speaker.say(text, lang: l) }
+    }
+
+    /// Shows a reply for nine seconds.
+    private func post(_ r: Reply) {
+        reply = r
         replyTask?.cancel()
         replyTask = Task { [weak self] in
             try? await Task.sleep(for: .seconds(9))
             guard !Task.isCancelled else { return }
             self?.reply = nil
         }
-        if profile.speak { await speaker.say(text, lang: l) }
+    }
+
+    private func takeNote() -> String? {
+        defer { pendingNote = nil }
+        return pendingNote
+    }
+
+    /// A Play button or a tap on the reply: always spoken, in a real voice even when replies are text only.
+    func hear(_ text: String, _ l: Lang) {
+        let mode: VoiceMode? = profile.voice == .text ? .auto : nil
+        Task { await speaker.say(text, lang: l, mode: mode) }
     }
 
     /// A question that wants a spoken answer: say it, then listen again if that setting is on.
@@ -276,12 +400,14 @@ final class AppModel {
 
     func replay() {
         guard let reply else { return }
-        Task { await speaker.say(reply.text, lang: reply.lang) }
+        hear(reply.text, reply.lang)
     }
 
     // MARK: - The one text pipeline
 
-    func handle(_ text: String, via: Via, heardAs: String? = nil) async {
+    /// `heardAs`: the words as spoken when `text` is a rewrite (English from AI listening, or Apple Intelligence's
+    /// command form). `replyIn`: answer in this language rather than the one `text` is in.
+    func handle(_ text: String, via: Via, heardAs: String? = nil, replyIn: Lang? = nil) async {
         let heard = heardAs ?? text
         // A card that is missing a field accepts a bare answer ("120", "Ramesh", "7").
         if case .entry(var draft) = confirmation {
@@ -290,7 +416,7 @@ final class AppModel {
                 if draft.amount == nil, let amount = p.amount, p.customer == nil {
                     draft.amount = amount
                     confirmation = .entry(draft)
-                    return await review(draft, p.lang)
+                    return await review(draft, replyIn ?? p.lang)
                 }
                 if draft.customerId == nil && draft.newName == nil {
                     let c: Customer?
@@ -300,14 +426,14 @@ final class AppModel {
                     if let c {
                         draft.customerId = c.id
                         confirmation = .entry(draft)
-                        return await review(draft, p.lang)
+                        return await review(draft, replyIn ?? p.lang)
                     }
                 }
             }
         }
 
         let cmd = engine.interpret(text, uiLang: lang)
-        let l = cmd.lang
+        let l = replyIn ?? cmd.lang
         let c = cmd.customer.flatMap { ledger.customer(id: $0.id) }
         switch cmd.intent {
         case .confirm:
@@ -368,7 +494,7 @@ final class AppModel {
                 sense = nil
                 if let phrase = await rewriter.rewrite(text, customers: ledger.customers().map(\.engine)) {
                     log.info("rewrote a hard sentence")
-                    return await handle(phrase, via: .ai, heardAs: heard)
+                    return await handle(phrase, via: .ai, heardAs: heard, replyIn: replyIn ?? l)
                 }
             }
             await say(engine.notUnderstood(l), l)

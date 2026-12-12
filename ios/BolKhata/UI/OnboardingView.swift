@@ -51,23 +51,30 @@ struct OnboardingView: View {
             .frame(maxWidth: .infinity)
 
             if step == .lang {
-                VStack(spacing: 12) {
-                    ForEach(Lang.allCases) { l in
-                        Button {
-                            model.play(.tick)
-                            choose(l)
-                        } label: {
-                            Text(verbatim: l.nativeName)
-                                .font(.title.weight(.bold))
-                                .frame(maxWidth: .infinity, minHeight: 72)
-                                .foregroundStyle(l == lang ? Theme.onAccent : Theme.ink)
-                                .background(RoundedRectangle(cornerRadius: 20).fill(l == lang ? Theme.accent : Theme.paper))
+                // Eleven languages: a grid that scrolls when the type is large, so the answer button stays in reach.
+                ScrollView {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 104), spacing: 10)], spacing: 10) {
+                        ForEach(Lang.allCases) { l in
+                            Button {
+                                model.play(.tick)
+                                choose(l)
+                            } label: {
+                                Text(verbatim: l.nativeName)
+                                    .font(.title3.weight(.bold))
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.7)
+                                    .frame(maxWidth: .infinity, minHeight: 58)
+                                    .foregroundStyle(l == lang ? Theme.onAccent : Theme.ink)
+                                    .background(RoundedRectangle(cornerRadius: 16).fill(l == lang ? Theme.accent : Theme.paper))
+                            }
+                            .buttonStyle(PunchStyle())
+                            .accessibilityLabel(Text(verbatim: l == .en ? l.nativeName : "\(l.nativeName), \(l.englishName)"))
                         }
-                        .buttonStyle(PunchStyle())
                     }
+                    .padding(.horizontal, 24)
+                    .padding(.vertical, 16)
                 }
-                .padding(.horizontal, 24)
-                .padding(.top, 24)
+                .scrollBounceBehavior(.basedOnSize)
             }
 
             if step == .done {
@@ -200,11 +207,13 @@ struct OnboardingView: View {
     private func listen() async {
         if model.listening == .listening { await model.finishListening(); return }
         let heard = await model.listenOnce()
-        guard !heard.isEmpty else { return }
+        guard !heard.text.isEmpty else { return }
         if step == .lang {
-            choose(Onboarding.language(in: heard) ?? model.engine.detectLang(heard, fallback: model.lang))
+            // A language named ("Tamil", "தமிழ்", "बांग्ला"), else the language it was said in.
+            choose(Onboarding.language(in: heard.text) ?? heard.lang ?? Lang.distinctScript(of: heard.text)
+                ?? model.engine.detectLang(heard.text, fallback: model.lang))
         } else {
-            answer = Onboarding.clean(heard, step: step)
+            answer = Onboarding.clean(heard.text, step: step)
         }
     }
 
@@ -244,14 +253,35 @@ struct OnboardingView: View {
 
 /// Reading spoken answers during set-up.
 enum Onboarding {
-    /// "Hindi", "हिंदी", "मराठी", "English", "इंग्लिश" …
+    /// A language named anywhere in what was said, in any script: "Tamil", "தமிழ்", "तमिल", "bangla", "বাংলা",
+    /// "इंग्लिश", "ஆங்கிலம்" … nil when no language is named.
     static func language(in text: String) -> Lang? {
-        let t = text.lowercased()
-        if ["marathi", "मराठी"].contains(where: { t.contains($0) }) { return .mr }
-        if ["english", "inglish", "angrezi", "इंग्लिश", "अंग्रेजी", "अंग्रेज़ी", "इंग्रजी"].contains(where: { t.contains($0) }) { return .en }
-        if ["hindi", "हिंदी", "हिन्दी"].contains(where: { t.contains($0) }) { return .hi }
+        let said = fold(text)
+        for (lang, names) in languageNames where names.contains(where: { said.contains(fold($0)) }) { return lang }
         return nil
     }
+
+    /// Each language's name as people say or write it: in English letters, in Devanagari (as a Hindi recognizer
+    /// writes it), in its own script and in the other Indian scripts. Earlier languages win when two are named,
+    /// so Hindi, the default, comes last.
+    static let languageNames: [(Lang, [String])] = [
+        (.mr, ["marathi", "मराठी", "মারাঠি", "மராத்தி", "మరాఠీ", "ಮರಾಠಿ", "മറാഠി", "મરાઠી", "ਮਰਾਠੀ", "ମରାଠୀ"]),
+        (.bn, ["bengali", "bangla", "bangali", "बंगाली", "बांग्ला", "बंगला", "বাংলা", "বাঙালি", "বাঙ্গালী", "பெங்காலி", "బెంగాలీ", "ಬಂಗಾಳಿ",
+               "ബംഗാളി", "બંગાળી", "ਬੰਗਾਲੀ", "ବଙ୍ଗଳା", "ବଙ୍ଗାଳୀ"]),
+        (.te, ["telugu", "तेलुगु", "तेलुगू", "तेलगू", "తెలుగు", "তেলুগু", "தெலுங்கு", "ತೆಲುಗು", "തെലുങ്ക്", "તેલુગુ", "ਤੇਲਗੂ", "ତେଲୁଗୁ"]),
+        (.ta, ["tamil", "तमिल", "தமிழ்", "তামিল", "తమిళ", "ತಮಿಳು", "തമിഴ്", "તમિલ", "ਤਮਿਲ", "ତାମିଲ"]),
+        (.gu, ["gujarati", "gujrati", "गुजराती", "ગુજરાતી", "গুজরাটি", "குஜராத்தி", "గుజరాతీ", "ಗುಜರಾತಿ", "ഗുജറാത്തി", "ਗੁਜਰਾਤੀ", "ଗୁଜୁରାଟୀ"]),
+        (.kn, ["kannada", "कन्नड़", "कन्नड", "ಕನ್ನಡ", "কন্নড়", "கன்னடம்", "కన్నడ", "കന്നഡ", "કન્નડ", "ਕੰਨੜ", "କନ୍ନଡ"]),
+        (.or, ["odia", "oriya", "odiya", "उड़िया", "ओड़िया", "ओडिया", "ଓଡ଼ିଆ", "ওড়িয়া", "ஒடியா", "ఒడియా", "ಒಡಿಯಾ", "ഒഡിയ", "ઓડિયા", "ਉੜੀਆ"]),
+        (.ml, ["malayalam", "मलयालम", "മലയാളം", "মালায়ালম", "மலையாளம்", "మలయాళం", "ಮಲಯಾಳಂ", "મલયાલમ", "ਮਲਿਆਲਮ", "ମାଲାୟାଲମ"]),
+        (.pa, ["punjabi", "panjabi", "पंजाबी", "ਪੰਜਾਬੀ", "পাঞ্জাবি", "பஞ்சாபி", "పంజాబీ", "ಪಂಜಾಬಿ", "പഞ്ചാബി", "પંજાબી", "ପଞ୍ଜାବୀ"]),
+        (.en, ["english", "inglish", "angrezi", "angreji", "इंग्लिश", "अंग्रेजी", "अंग्रेज़ी", "इंग्रजी", "ইংরেজি", "ইংলিশ", "ஆங்கிலம்", "இங்கிலீஷ்",
+               "ఇంగ్లీష్", "ఆంగ్లం", "ಇಂಗ್ಲಿಷ್", "ഇംഗ്ലീഷ്", "અંગ્રેજી", "ઇંગ્લિશ", "ਅੰਗਰੇਜ਼ੀ", "ਇੰਗਲਿਸ਼", "ଇଂରାଜୀ"]),
+        (.hi, ["hindi", "हिंदी", "हिन्दी", "হিন্দি", "இந்தி", "ஹிந்தி", "హిందీ", "ಹಿಂದಿ", "ഹിന്ദി", "હિન્દી", "હિંદી", "ਹਿੰਦੀ", "ହିନ୍ଦୀ"]),
+    ]
+
+    /// Lower case and canonically decomposed, so "ଡ଼" typed one way matches "ଡ଼" spoken the other.
+    private static func fold(_ s: String) -> String { s.lowercased().decomposedStringWithCanonicalMapping }
 
     /// Drops the frame around a name: "मेरी दुकान का नाम गणेश किराना है" -> "गणेश किराना".
     static func clean(_ text: String, step: OnboardingView.Step) -> String {

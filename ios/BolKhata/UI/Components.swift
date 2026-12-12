@@ -293,12 +293,17 @@ struct ReplyBanner: View {
             Button { model.replay() } label: {
                 HStack(alignment: .top, spacing: 12) {
                     Image(systemName: "speaker.wave.2.fill").font(.title3).foregroundStyle(Theme.accent).padding(.top, 2)
-                    Text(verbatim: reply.text)
-                        .font(.title3.weight(.semibold))
-                        .foregroundStyle(Theme.ink)
-                        .multilineTextAlignment(.leading)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .fixedSize(horizontal: false, vertical: true)
+                    VStack(alignment: .leading, spacing: 4) {
+                        if let note = reply.note {
+                            Text(verbatim: note).font(.footnote.weight(.semibold)).foregroundStyle(Theme.inkSoft)
+                        }
+                        Text(verbatim: reply.text)
+                            .font(.title3.weight(.semibold))
+                            .foregroundStyle(Theme.ink)
+                            .multilineTextAlignment(.leading)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .padding(18)
                 .background(RoundedRectangle(cornerRadius: 22).fill(Theme.paper).shadow(color: .black.opacity(0.18), radius: 12, y: 4))
@@ -307,7 +312,7 @@ struct ReplyBanner: View {
             .padding(.horizontal, 14)
             .transition(.move(edge: .bottom).combined(with: .opacity))
             .id(reply.id)
-            .accessibilityLabel(Text(verbatim: reply.text))
+            .accessibilityLabel(Text(verbatim: [reply.note, reply.text].compactMap { $0 }.joined(separator: ". ")))
             .accessibilityHint(Text(verbatim: L10n.t(.play, model.lang)))
         }
     }

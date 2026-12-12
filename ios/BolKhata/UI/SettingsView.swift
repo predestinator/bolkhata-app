@@ -20,7 +20,7 @@ struct SettingsView: View {
                 Picker(selection: $profile.lang) {
                     ForEach(Lang.allCases) { Text(verbatim: $0.nativeName).tag($0.rawValue) }
                 } label: { Text(verbatim: L10n.t(.language, lang)) }
-                .pickerStyle(.segmented)
+                .pickerStyle(.menu)
                 field(L10n.t(.shopName, lang), text: $profile.shop)
                 field(L10n.t(.ownerName, lang), text: $profile.owner)
                 field(L10n.t(.shopPhone, lang), text: $profile.phone, keyboard: .phonePad)
@@ -28,19 +28,33 @@ struct SettingsView: View {
             } header: { Text(verbatim: L10n.t(.shopSection, lang)) }
 
             Section {
-                Toggle(isOn: $profile.speak) { Text(verbatim: L10n.t(.speakReplies, lang)) }
+                Picker(selection: $profile.voice) {
+                    ForEach(VoiceMode.allCases) { Text(verbatim: L10n.t($0.label, lang)).tag($0) }
+                } label: { Text(verbatim: L10n.t(.voiceMode, lang)) }
+                .pickerStyle(.menu)
+                let voice = model.speaker.status(for: lang, mode: profile.voice)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(verbatim: voiceLine(voice, lang))
+                    // No good iPhone voice for this language: say where to get one (auto falls back to it offline).
+                    if !voice.hasGoodDeviceVoice && (profile.voice == .auto || profile.voice == .device) {
+                        Text(verbatim: L10n.t(.voiceHint, lang))
+                    }
+                }
+                .font(.footnote)
+                .foregroundStyle(Theme.inkSoft)
                 Toggle(isOn: $profile.autoListen) { Text(verbatim: L10n.t(.autoListen, lang)) }
-                ForEach(Lang.allCases) { l in
-                    HStack {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(verbatim: "\(L10n.t(.speechEngine, lang)) · \(l.nativeName)")
-                            Text(verbatim: describe(speech[l], lang)).font(.footnote).foregroundStyle(Theme.inkSoft)
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(verbatim: "\(L10n.t(.speechEngine, lang)) · \(lang.nativeName)")
+                        Text(verbatim: describe(speech[lang], lang)).font(.footnote).foregroundStyle(Theme.inkSoft)
+                        if model.aiListening {
+                            Text(verbatim: L10n.t(.listenCloud, lang)).font(.footnote).foregroundStyle(Theme.inkSoft)
                         }
-                        Spacer()
-                        if case .downloadable = speech[l] {
-                            if installing.contains(l) { ProgressView() } else {
-                                Button(L10n.t(.download, lang)) { install(l) }.buttonStyle(.bordered)
-                            }
+                    }
+                    Spacer()
+                    if case .downloadable = speech[lang] {
+                        if installing.contains(lang) { ProgressView() } else {
+                            Button(L10n.t(.download, lang)) { install(lang) }.buttonStyle(.bordered)
                         }
                     }
                 }
@@ -82,7 +96,8 @@ struct SettingsView: View {
         .background(Theme.background.ignoresSafeArea())
         .navigationTitle(Text(verbatim: L10n.t(.settings, lang)))
         .navigationBarTitleDisplayMode(.inline)
-        .task { await refreshSpeech() }
+        .task(id: lang) { await refreshSpeech(lang) }
+        .task { model.refreshServer() }
         .onDisappear { model.ledger.save() }
         .fileExporter(isPresented: $exporting, document: exportDoc, contentType: .json, defaultFilename: "bolkhata-backup-\(Date.now.formatted(.iso8601.year().month().day()))") { result in
             if case .failure(let error) = result { message = error.localizedDescription }
@@ -139,6 +154,13 @@ struct SettingsView: View {
         }
     }
 
+    /// "Now: AI voice", "Now: iPhone voice (Lekha)", "Now: Text only".
+    private func voiceLine(_ s: Speaker.Status, _ lang: Lang) -> String {
+        var name = L10n.t(s.kind.label, lang)
+        if let voice = s.deviceVoice { name += " (\(voice))" }
+        return String(format: L10n.t(.voiceNow, lang), name)
+    }
+
     private func aiText(_ lang: Lang) -> String {
         switch model.rewriter.state {
         case .available: L10n.t(.aiOn, lang)
@@ -148,8 +170,8 @@ struct SettingsView: View {
         }
     }
 
-    private func refreshSpeech() async {
-        for l in Lang.allCases { speech[l] = await model.speech.status(for: l) }
+    private func refreshSpeech(_ l: Lang) async {
+        speech[l] = await model.speech.status(for: l)
     }
 
     private func install(_ l: Lang) {
@@ -157,7 +179,7 @@ struct SettingsView: View {
         Task {
             do { try await model.speech.install(lang: l) } catch { message = error.localizedDescription }
             installing.remove(l)
-            await refreshSpeech()
+            await refreshSpeech(l)
         }
     }
 }
