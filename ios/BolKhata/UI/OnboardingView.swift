@@ -4,101 +4,63 @@ import SwiftUI
 /// Every step can be skipped, typed instead, or answered by voice; the whole lower screen is the answer button.
 struct OnboardingView: View {
     @Environment(AppModel.self) private var model
-    @State private var step: Step = .lang
+    @State private var step: Step
     @State private var answer = ""
     @State private var typing = false
     @State private var typed = ""
     @State private var problem: String?
     @FocusState private var fieldFocused: Bool
 
-    enum Step: Int, CaseIterable { case lang, shop, owner, upi, done }
+    enum Step: Int, CaseIterable, Sendable { case lang, shop, owner, upi, done }
+
+    init(start: Step = .lang) {
+        _step = State(initialValue: start)
+    }
 
     var body: some View {
         let lang = model.lang
         VStack(spacing: 0) {
-            HStack {
-                HStack(spacing: 6) {
-                    ForEach(Step.allCases.dropLast(), id: \.self) { s in
-                        Circle().fill(s.rawValue <= step.rawValue ? Theme.accent : Theme.line).frame(width: 10, height: 10)
+            topBar(lang)
+            prompt(lang)
+            switch mode {
+            case .languages:
+                // All eleven languages in view and the answer button filling the rest; when the type is too large
+                // for that, the grid scrolls above a fixed band.
+                ViewThatFits(in: .vertical) {
+                    VStack(spacing: 0) {
+                        languageGrid(lang)
+                        answerButton(lang, band: .grows)
+                    }
+                    VStack(spacing: 0) {
+                        ScrollView { languageGrid(lang) }
+                            .scrollBounceBehavior(.basedOnSize)
+                            .frame(maxHeight: .infinity)
+                        answerButton(lang, band: .fixed)
                     }
                 }
-                .accessibilityHidden(true)
-                Spacer()
-                if step != .done {
-                    Button(L10n.t(.obSkipAll, lang)) { finish() }
-                        .font(.headline)
-                        .foregroundStyle(Theme.inkSoft)
-                }
-            }
-            .padding(.horizontal, 20)
-            .padding(.top, 12)
-
-            VStack(spacing: 14) {
-                if step == .lang {
-                    Text(verbatim: L10n.t(.obWelcome, lang)).font(.title3.weight(.semibold)).foregroundStyle(Theme.inkSoft)
-                }
-                Text(verbatim: question(lang))
-                    .font(.largeTitle.weight(.bold))
-                    .foregroundStyle(Theme.ink)
-                    .multilineTextAlignment(.center)
-                    .minimumScaleFactor(0.6)
-                if let problem {
-                    Text(verbatim: problem).font(.headline).foregroundStyle(Theme.credit).multilineTextAlignment(.center)
-                }
-            }
-            .padding(.horizontal, 24)
-            .padding(.top, 28)
-            .frame(maxWidth: .infinity)
-
-            if step == .lang {
-                // Eleven languages: a grid that scrolls when the type is large, so the answer button stays in reach.
-                ScrollView {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 104), spacing: 10)], spacing: 10) {
-                        ForEach(Lang.allCases) { l in
-                            Button {
-                                model.play(.tick)
-                                choose(l)
-                            } label: {
-                                Text(verbatim: l.nativeName)
-                                    .font(.title3.weight(.bold))
-                                    .lineLimit(1)
-                                    .minimumScaleFactor(0.7)
-                                    .frame(maxWidth: .infinity, minHeight: 58)
-                                    .foregroundStyle(l == lang ? Theme.onAccent : Theme.ink)
-                                    .background(RoundedRectangle(cornerRadius: 16).fill(l == lang ? Theme.accent : Theme.paper))
-                            }
-                            .buttonStyle(PunchStyle())
-                            .accessibilityLabel(Text(verbatim: l == .en ? l.nativeName : "\(l.nativeName), \(l.englishName)"))
-                        }
-                    }
-                    .padding(.horizontal, 24)
-                    .padding(.vertical, 16)
-                }
-                .scrollBounceBehavior(.basedOnSize)
-            }
-
-            if step == .done {
-                Spacer()
-                MorphGreeting(startLang: lang.rawValue).frame(height: 180)
-                Spacer()
+                bottomBar(lang)
+            case .done:
+                MorphGreeting(startLang: lang.rawValue)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .frame(minHeight: 140)
                 Button { finish() } label: {
                     Image(systemName: "checkmark").font(.system(size: 64, weight: .heavy))
                         .foregroundStyle(Theme.onAccent)
-                        .frame(maxWidth: .infinity, minHeight: 220)
-                        .background(Theme.accent)
+                        .frame(maxWidth: .infinity, minHeight: 200)
+                        .background(Theme.accent.ignoresSafeArea(edges: .bottom))
+                        .contentShape(Rectangle())
                 }
-                .buttonStyle(PunchStyle())
+                .buttonStyle(PressStyle())
                 .accessibilityLabel(Text(verbatim: L10n.t(.obOk, lang)))
-            } else if !answer.isEmpty {
-                Spacer()
+            case .heard:
                 Text(verbatim: answer)
                     .font(.system(size: 34, weight: .heavy, design: .rounded))
                     .foregroundStyle(Theme.accent)
                     .multilineTextAlignment(.center)
                     .padding(.horizontal, 24)
-                Spacer()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 halves(lang)
-            } else if typing {
+            case .typing:
                 VStack(spacing: 12) {
                     TextField(text: $typed) { Text(verbatim: question(lang)) }
                         .font(.title2)
@@ -109,49 +71,161 @@ struct OnboardingView: View {
                         .padding(14)
                         .background(RoundedRectangle(cornerRadius: 14).fill(Theme.paper))
                         .onSubmit { accept(typed) }
-                    Button(L10n.t(.obOk, lang)) { accept(typed) }
-                        .buttonStyle(.borderedProminent)
-                        .tint(Theme.accent)
-                        .font(.title3.weight(.bold))
+                    Button { accept(typed) } label: {
+                        Text(verbatim: L10n.t(.obOk, lang)).frame(maxWidth: .infinity).padding(.vertical, 6)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(Theme.accent)
+                    .font(.title3.weight(.bold))
                 }
                 .padding(24)
-                Spacer()
-            } else {
-                Spacer(minLength: 12)
-                // the answer button: the whole lower screen
-                Button { Task { await listen() } } label: {
-                    VStack(spacing: 14) {
-                        Image(systemName: model.listening == .listening ? "waveform" : "mic.fill")
-                            .font(.system(size: 54, weight: .bold))
-                            .symbolEffect(.variableColor.iterative, options: .repeating, isActive: model.listening == .listening)
-                        Text(verbatim: model.listening == .listening ? (model.liveText.isEmpty ? L10n.t(.listening, lang) : model.liveText) : L10n.t(.obTapToAnswer, lang))
-                            .font(.title2.weight(.bold))
-                            .multilineTextAlignment(.center)
-                            .padding(.horizontal, 20)
-                    }
-                    .foregroundStyle(Theme.onAccent)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .frame(minHeight: 240)
-                    .background(Theme.accent)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(PunchStyle())
-                .accessibilityLabel(Text(verbatim: L10n.t(.obTapToAnswer, lang)))
-                HStack(spacing: 0) {
-                    Button(L10n.t(.obType, lang)) { typing = true; typed = current; fieldFocused = true }
-                        .frame(maxWidth: .infinity, minHeight: 56)
-                    if step != .lang {
-                        Button(L10n.t(.obSkip, lang)) { next() }
-                            .frame(maxWidth: .infinity, minHeight: 56)
-                    }
-                }
-                .font(.headline)
-                .foregroundStyle(Theme.ink)
-                .background(Theme.surface)
+                Spacer(minLength: 0)
+            case .ask:
+                answerButton(lang, band: .whole)
+                    .padding(.top, 20)
+                bottomBar(lang)
             }
         }
         .background(Theme.background.ignoresSafeArea())
         .task(id: step) { await ask() }
+    }
+
+    /// What the lower part of the screen shows.
+    private enum Mode { case languages, ask, heard, typing, done }
+
+    private var mode: Mode {
+        if step == .done { return .done }
+        if typing { return .typing }
+        if !answer.isEmpty { return .heard }
+        return step == .lang ? .languages : .ask
+    }
+
+    /// Where set-up is (a dot per question), and "Later" to skip the rest.
+    private func topBar(_ lang: Lang) -> some View {
+        HStack(alignment: .center) {
+            HStack(spacing: 6) {
+                ForEach(Step.allCases.dropLast(), id: \.self) { s in
+                    Circle().fill(s.rawValue <= step.rawValue ? Theme.accent : Theme.line).frame(width: 10, height: 10)
+                }
+            }
+            .accessibilityHidden(true)
+            Spacer(minLength: 16)
+            if step != .done {
+                Button { finish() } label: {
+                    Text(verbatim: L10n.t(.obSkipAll, lang)).padding(.vertical, 10).padding(.leading, 12)
+                }
+                .font(.headline)
+                .foregroundStyle(Theme.inkSoft)
+            }
+        }
+        .padding(.horizontal, 20)
+        .padding(.top, 6)
+    }
+
+    /// The question, never shrunk or cut: it wraps onto as many lines as it needs.
+    private func prompt(_ lang: Lang) -> some View {
+        VStack(spacing: 12) {
+            if step == .lang {
+                Text(verbatim: L10n.t(.obWelcome, lang))
+                    .font(.title3.weight(.semibold))
+                    .foregroundStyle(Theme.inkSoft)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Text(verbatim: question(lang))
+                .font(.title.weight(.bold))
+                .foregroundStyle(Theme.ink)
+                .fixedSize(horizontal: false, vertical: true)
+            if let problem {
+                Text(verbatim: problem)
+                    .font(.headline)
+                    .foregroundStyle(Theme.credit)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .multilineTextAlignment(.center)
+        .lineSpacing(lang.extraLineSpacing)
+        .padding(.horizontal, 24)
+        .padding(.top, 16)
+        .padding(.bottom, 8)
+        .frame(maxWidth: .infinity)
+    }
+
+    /// Eleven languages, each in its own script.
+    private func languageGrid(_ lang: Lang) -> some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 100), spacing: 10)], spacing: 10) {
+            ForEach(Lang.allCases) { l in
+                Button {
+                    model.play(.tick)
+                    choose(l)
+                } label: {
+                    Text(verbatim: l.nativeName)
+                        .font(.title3.weight(.bold))
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.vertical, 12)
+                        .padding(.horizontal, 6)
+                        .frame(maxWidth: .infinity, minHeight: 60)
+                        .foregroundStyle(l == lang ? Theme.onAccent : Theme.ink)
+                        .background(RoundedRectangle(cornerRadius: 16).fill(l == lang ? Theme.accent : Theme.paper))
+                }
+                .buttonStyle(PunchStyle())
+                .accessibilityLabel(Text(verbatim: l == .en ? l.nativeName : "\(l.nativeName), \(l.englishName)"))
+            }
+        }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 12)
+    }
+
+    /// How much of the screen the answer button takes: all that is left (`grows`, `whole`) or a fixed band.
+    private enum Band { case grows, fixed, whole }
+
+    /// Tap and say the answer. Under the language grid it is a band; on the other questions it is the whole lower
+    /// screen. While listening, the words appear in it as they are heard, in a space that does not change size.
+    private func answerButton(_ lang: Lang, band: Band) -> some View {
+        let compact = band != .whole
+        let listening = model.listening == .listening
+        let words = listening ? (model.liveText.isEmpty ? L10n.t(.listening, lang) : model.liveText) : L10n.t(.obTapToAnswer, lang)
+        return Button { Task { await listen() } } label: {
+            VStack(spacing: compact ? 8 : 14) {
+                Image(systemName: listening ? "waveform" : "mic.fill")
+                    .font(.system(size: compact ? 34 : 54, weight: .bold))
+                    .symbolEffect(.variableColor.iterative, options: .repeating, isActive: listening)
+                    .frame(height: compact ? 40 : 64)
+                Text(verbatim: words)
+                    .font(.title2.weight(.bold))
+                    .multilineTextAlignment(.center)
+                    .lineSpacing(lang.extraLineSpacing)
+                    .lineLimit(compact ? 2 : 4)
+                    .padding(.horizontal, 20)
+                    .animation(nil, value: words)
+            }
+            .foregroundStyle(Theme.onAccent)
+            .frame(maxWidth: .infinity, maxHeight: band == .fixed ? nil : .infinity)
+            .frame(height: band == .fixed ? 150 : nil)
+            .frame(minHeight: band == .grows ? 150 : band == .whole ? 220 : nil)
+            .background(Theme.accent)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(PressStyle())
+        .accessibilityLabel(Text(verbatim: L10n.t(.obTapToAnswer, lang)))
+    }
+
+    /// Type the answer instead, or skip the question.
+    private func bottomBar(_ lang: Lang) -> some View {
+        HStack(spacing: 0) {
+            Button { typing = true; typed = current; fieldFocused = true } label: {
+                Text(verbatim: L10n.t(.obType, lang)).multilineTextAlignment(.center).frame(maxWidth: .infinity, minHeight: 56).contentShape(Rectangle())
+            }
+            if step != .lang {
+                Rectangle().fill(Theme.line).frame(width: 1, height: 28)
+                Button { next() } label: {
+                    Text(verbatim: L10n.t(.obSkip, lang)).multilineTextAlignment(.center).frame(maxWidth: .infinity, minHeight: 56).contentShape(Rectangle())
+                }
+            }
+        }
+        .font(.headline)
+        .foregroundStyle(Theme.ink)
+        .background(Theme.surface.ignoresSafeArea(edges: .bottom))
     }
 
     private func halves(_ lang: Lang) -> some View {
@@ -159,21 +233,23 @@ struct OnboardingView: View {
             Button { model.play(.no); answer = ""; problem = nil } label: {
                 VStack(spacing: 8) {
                     Image(systemName: "arrow.counterclockwise").font(.system(size: 44, weight: .heavy))
-                    Text(verbatim: L10n.t(.obAgain, lang)).font(.title3.weight(.bold))
+                    Text(verbatim: L10n.t(.obAgain, lang)).font(.title3.weight(.bold)).multilineTextAlignment(.center)
                 }
-                .foregroundStyle(Theme.ink).frame(maxWidth: .infinity, maxHeight: .infinity).background(Theme.surface).contentShape(Rectangle())
+                .foregroundStyle(Theme.ink).frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(Theme.surface.ignoresSafeArea(edges: .bottom)).contentShape(Rectangle())
             }
-            .buttonStyle(PunchStyle())
+            .buttonStyle(PressStyle())
             Button { model.play(.punch); accept(answer) } label: {
                 VStack(spacing: 8) {
                     Image(systemName: "checkmark").font(.system(size: 44, weight: .heavy))
-                    Text(verbatim: L10n.t(.obOk, lang)).font(.title3.weight(.bold))
+                    Text(verbatim: L10n.t(.obOk, lang)).font(.title3.weight(.bold)).multilineTextAlignment(.center)
                 }
-                .foregroundStyle(Theme.onAccent).frame(maxWidth: .infinity, maxHeight: .infinity).background(Theme.accent).contentShape(Rectangle())
+                .foregroundStyle(Theme.onAccent).frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(Theme.accent.ignoresSafeArea(edges: .bottom)).contentShape(Rectangle())
             }
-            .buttonStyle(PunchStyle())
+            .buttonStyle(PressStyle())
         }
-        .frame(height: 220)
+        .frame(height: 200)
     }
 
     private func question(_ lang: Lang) -> String {
@@ -201,7 +277,7 @@ struct OnboardingView: View {
         problem = nil
         let lang = model.lang
         let line = step == .lang ? L10n.t(.obWelcome, lang) + " " + question(lang) : question(lang)
-        if model.profile.speak { await model.speaker.say(line, lang: lang) }
+        if model.profile.speak && !model.quiet { await model.speaker.say(line, lang: lang) }
     }
 
     private func listen() async {
@@ -219,6 +295,7 @@ struct OnboardingView: View {
 
     private func choose(_ l: Lang) {
         model.profile.language = l
+        model.profile.fallbackLanguage = l
         model.ledger.save()
         next()
     }

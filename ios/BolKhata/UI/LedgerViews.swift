@@ -15,7 +15,7 @@ struct CustomersView: View {
         let balances = Dictionary(customers.map { ($0.id, $0.balance) }, uniquingKeysWith: { a, _ in a })
         let maxDue = max(1, balances.values.max() ?? 1)
         let list = byDue ? customers.sorted { (balances[$0.id] ?? 0) > (balances[$1.id] ?? 0) } : customers
-        ZStack(alignment: .bottomTrailing) {
+        VStack(spacing: 0) {
             ScrollView {
                 Picker(selection: $byDue) {
                     Text(verbatim: L10n.t(.byNumber, lang)).tag(false)
@@ -53,9 +53,9 @@ struct CustomersView: View {
                     .accessibilityLabel(Text(verbatim: L10n.t(.addCustomer, lang)))
                 }
                 .padding(18)
-                .padding(.bottom, 90)
+                .padding(.bottom, 12)
             }
-            MicButton().padding(22)
+            MicBar()
         }
         .background(Theme.background.ignoresSafeArea())
         .navigationTitle(Text(verbatim: "\(L10n.t(.customers, lang)) · \(customers.count)"))
@@ -79,7 +79,7 @@ struct CustomerView: View {
             let _ = model.revision
             let entries = c.entries.sorted { $0.at > $1.at }
             let bal = c.balance
-            ZStack(alignment: .bottomTrailing) {
+            VStack(spacing: 0) {
                 ScrollView {
                     VStack(spacing: 18) {
                         // who: tap the face for a photo (camera or gallery), as when the customer was added
@@ -151,9 +151,9 @@ struct CustomerView: View {
                         }
                     }
                     .padding(18)
-                    .padding(.bottom, 100)
+                    .padding(.bottom, 12)
                 }
-                MicButton().padding(22)
+                MicBar()
             }
             .background(Theme.background.ignoresSafeArea())
             .navigationTitle(Text(verbatim: c.firstName(lang)))
@@ -192,7 +192,8 @@ struct CustomerView: View {
         } label: {
             VStack(spacing: 6) {
                 Image(systemName: symbol).font(.title2.weight(.bold))
-                Text(verbatim: label).font(.subheadline.weight(.bold)).lineLimit(1).minimumScaleFactor(0.7)
+                FitLabel(text: label, font: .subheadline.weight(.bold), smaller: .caption.weight(.bold))
+                    .padding(.horizontal, 4)
             }
             .foregroundStyle(disabled ? Theme.line : color)
             .frame(maxWidth: .infinity, minHeight: 74)

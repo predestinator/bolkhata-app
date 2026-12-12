@@ -25,12 +25,30 @@ struct RootView: View {
                 }
                 .tint(Theme.accent)
             } else {
-                OnboardingView()
+                OnboardingView(start: model.onboardingStart ?? .lang)
             }
+            overlays
+        }
+        .sheet(item: $model.reminder) { r in ReminderSheet(share: r) }
+        .onChange(of: scenePhase) { _, phase in
+            if phase != .active && model.listening == .listening { Task { await model.cancelListening() } }
+        }
+        .fontDesign(.rounded)
+        // Indian scripts reach above and below the Latin line; a little more leading everywhere keeps two lines of
+        // Kannada or Malayalam from touching. Text that sets its own spacing keeps it.
+        .lineSpacing(model.lang.extraLineSpacing)
+        .environment(\.locale, model.lang.locale)
+    }
 
+    /// The layers over the page. Their comings and goings animate here and only here: an animation on the whole
+    /// tree would also move the page underneath every time listening starts or a reply arrives.
+    private var overlays: some View {
+        ZStack(alignment: .bottom) {
             if model.confirmation == nil && model.listening != .idle && model.profile.onboarded {
+                // In and out at once, with the punch: a cross-fade would show the counter's words through the
+                // stage's for a moment.
                 StageView()
-                    .transition(.opacity)
+                    .transition(.identity)
                     .zIndex(1)
             }
             if let c = model.confirmation {
@@ -43,9 +61,11 @@ struct RootView: View {
                     .transition(.opacity)
                     .zIndex(3)
             }
-            if model.confirmation == nil && model.ticket == nil {
+            // Never over the live stage, whose own words are at the bottom; on the counter it stands in the greeting's
+            // place instead (HomeView), so it never covers "tap anywhere".
+            if model.confirmation == nil && model.ticket == nil && model.listening == .idle && !(model.profile.onboarded && model.path.isEmpty) {
                 ReplyBanner()
-                    .padding(.bottom, model.listening == .idle ? 96 : 24)
+                    .padding(.bottom, 96)
                     .zIndex(4)
             }
         }
@@ -53,12 +73,6 @@ struct RootView: View {
         .animation(.snappy(duration: 0.3), value: model.confirmation != nil)
         .animation(.snappy(duration: 0.3), value: model.ticket?.id)
         .animation(.snappy(duration: 0.25), value: model.reply?.id)
-        .sheet(item: $model.reminder) { r in ReminderSheet(share: r) }
-        .onChange(of: scenePhase) { _, phase in
-            if phase != .active && model.listening == .listening { Task { await model.cancelListening() } }
-        }
-        .fontDesign(.rounded)
-        .environment(\.locale, model.lang.locale)
     }
 }
 
@@ -87,8 +101,12 @@ struct HomeView: View {
                     }
                     .padding(.top, 28)
                     .padding(.horizontal, 20)
-                    MorphGreeting(startLang: lang.rawValue)
+                    MorphGreeting(startLang: lang.rawValue, paused: covered)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .opacity(model.reply == nil ? 1 : 0)
+                        // Gone at once when a reply arrives, back only after the reply has faded: the two never show
+                        // one through the other.
+                        .animation(model.reply == nil ? .easeIn(duration: 0.2).delay(0.3) : nil, value: model.reply == nil)
                     VStack(spacing: 12) {
                         Image(systemName: "waveform")
                             .font(.system(size: 44, weight: .bold))
@@ -104,9 +122,18 @@ struct HomeView: View {
                 .background(Theme.background)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(PunchStyle())
+            .buttonStyle(PressStyle())
             .accessibilityLabel(Text(verbatim: L10n.t(.tapToSpeak, lang)))
             .accessibilityHint(Text(verbatim: String(format: L10n.t(.todayLine, lang), Money.inr(credit), Money.inr(paid))))
+            // The last reply, where the greeting was; a tap on it plays it again, a tap anywhere else listens.
+            .overlay {
+                ZStack {
+                    if model.listening == .idle && model.confirmation == nil && model.ticket == nil {
+                        ReplyBanner(edge: nil)
+                    }
+                }
+                .animation(.snappy(duration: 0.25), value: model.reply?.id)
+            }
 
             HStack(spacing: 0) {
                 navButton(.customers(byDue: false), symbol: "person.2.fill", label: L10n.t(.customers, lang))
@@ -120,6 +147,11 @@ struct HomeView: View {
         .toolbar(.hidden, for: .navigationBar)
     }
 
+    /// Something is over the greeting: the live stage, the check card, a ticket, a reply or another page.
+    private var covered: Bool {
+        model.listening != .idle || model.confirmation != nil || model.ticket != nil || model.reply != nil || !model.path.isEmpty
+    }
+
     private func navButton(_ route: Route, symbol: String, label: String) -> some View {
         Button {
             model.play(.tick)
@@ -127,7 +159,7 @@ struct HomeView: View {
         } label: {
             VStack(spacing: 4) {
                 Image(systemName: symbol).font(.title2)
-                Text(verbatim: label).font(.footnote.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.7)
+                FitLabel(text: label, font: .footnote.weight(.semibold), smaller: .caption2.weight(.semibold))
             }
             .foregroundStyle(Theme.ink)
             .frame(maxWidth: .infinity, minHeight: 58)
@@ -144,6 +176,9 @@ struct HomeView: View {
 struct StageView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// The amount on show: an amount heard has to stand for a moment before it appears, so a number that the next
+    /// word turns into a quantity ("two" before "kilo") never flashes up.
+    @State private var shownAmount: Double?
 
     var body: some View {
         let lang = model.lang
@@ -151,27 +186,32 @@ struct StageView: View {
         let kind = sense?.kind
         let thinking = model.listening == .thinking
         Button { model.punch() } label: {
-            VStack(spacing: 22) {
+            // Fixed places, top to bottom: the kind, the scene, the amount, then the words. A region that fills in
+            // while the sentence comes in already has its room, so nothing above the words moves.
+            VStack(spacing: 18) {
                 KindChip(kind: thinking && kind == nil ? nil : kind, firm: sense?.firm ?? false, lang: lang)
-                    .padding(.top, 40)
+                    .fixedSize()
+                    .frame(height: 56)
+                    .padding(.top, 32)
                 scene(sense: sense, lang: lang)
                     .frame(height: 150)
-                if let amount = sense?.amount, amount > 0 {
-                    VStack(spacing: 10) {
-                        Text(verbatim: Money.inr(amount))
-                            .font(.system(size: 56, weight: .heavy, design: .rounded))
-                            .monospacedDigit()
-                            .foregroundStyle(kind == .payment ? Theme.payment : Theme.credit)
-                            .contentTransition(.numericText())
-                        CashView(split: model.engine.split(amount))
+                amount(shownAmount, kind: kind)
+                    .frame(height: 150, alignment: .top)
+                    .task(id: sense?.amount) {
+                        let heard = model.sense?.amount
+                        // The sentence is over: show what it settled on straight away.
+                        if thinking { shownAmount = heard; return }
+                        try? await Task.sleep(for: .milliseconds(400))
+                        if !Task.isCancelled { shownAmount = model.sense?.amount }
                     }
-                    .padding(.horizontal, 16)
-                }
                 Spacer(minLength: 0)
                 Text(verbatim: model.liveText.isEmpty ? (thinking ? model.t(.thinking) : model.t(.listening)) : model.liveText)
                     .font(.title.weight(.semibold))
                     .foregroundStyle(Theme.ink)
                     .multilineTextAlignment(.center)
+                    .lineSpacing(lang.extraLineSpacing)
+                    .lineLimit(5)
+                    .truncationMode(.head)
                     .padding(.horizontal, 24)
                     .frame(maxWidth: .infinity)
                     .animation(nil, value: model.liveText)
@@ -194,6 +234,26 @@ struct StageView: View {
         .buttonStyle(.plain)
         .accessibilityLabel(Text(verbatim: model.liveText.isEmpty ? model.t(.listening) : model.liveText))
         .accessibilityHint(Text(verbatim: model.t(.tapWhenDone)))
+    }
+
+    /// The amount heard so far, in large digits and as notes and coins; empty room until one is heard.
+    @ViewBuilder
+    private func amount(_ amount: Double?, kind: DealKind?) -> some View {
+        if let amount, amount > 0 {
+            VStack(spacing: 10) {
+                Text(verbatim: Money.inr(amount))
+                    .font(.system(size: 56, weight: .heavy, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundStyle(kind == .payment ? Theme.payment : Theme.credit)
+                    .contentTransition(.numericText())
+                    .lineLimit(1)
+                CashView(split: model.engine.split(amount))
+            }
+            .padding(.horizontal, 16)
+            .frame(maxWidth: .infinity)
+        } else {
+            Color.clear
+        }
     }
 
     private func background(_ kind: DealKind?) -> Color {
@@ -298,7 +358,8 @@ struct TicketView: View {
         let lang = model.lang
         let c = model.ledger.customer(id: ticket.customerId)
         ZStack(alignment: .top) {
-            Color.black.opacity(0.35).ignoresSafeArea()
+            // Frosted rather than dimmed, so nothing of the page shows through the ticket's notches or above it.
+            Rectangle().fill(.ultraThinMaterial).overlay(Color.black.opacity(0.28)).ignoresSafeArea()
             Rectangle().fill(Theme.brown).frame(height: 14).frame(maxWidth: 340).clipShape(Capsule()).padding(.top, 54)
             VStack(spacing: 14) {
                 Text(verbatim: ticket.shop.isEmpty ? "BolKhata" : ticket.shop).font(.title3.weight(.bold))

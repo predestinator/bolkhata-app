@@ -62,6 +62,7 @@ jobs:
         run: xcodegen generate
 
       - name: Build for the iOS Simulator
+        id: build
         run: |
           set -o pipefail
           xcodebuild build \
@@ -104,6 +105,23 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             2>&1 | tee test.log | grep -E 'error:|✘|✔|Test (Suite|Case)|passed|failed|TEST (SUCCEEDED|FAILED)' || true
           grep -q 'TEST SUCCEEDED' test.log
+
+      # Shot even when a unit test fails: the screenshots are how the UI is reviewed without a Mac.
+      - name: Screenshots (every screen in every language, largest text, jitter bursts)
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        timeout-minutes: 25
+        run: |
+          ls -d build/Build/Products/Debug-iphonesimulator/BolKhata.app
+          bash ios/scripts/screenshots.sh build/Build/Products/Debug-iphonesimulator/BolKhata.app screenshots
+
+      - name: Keep screenshots
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: ios-screenshots
+          path: screenshots
+          if-no-files-found: warn
+          retention-days: 14
 
       - name: Keep logs
         if: always()

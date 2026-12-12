@@ -18,29 +18,19 @@ struct ConfirmView: View {
                     case .entry(let d): entryCard(d)
                     case .register(let d): RegisterCard(draft: d)
                     }
-                    if model.listening == .listening {
-                        HStack(spacing: 10) {
-                            Image(systemName: "waveform").symbolEffect(.variableColor.iterative, options: .repeating)
-                            Text(verbatim: model.liveText.isEmpty ? model.t(.listening) : model.liveText)
-                                .lineLimit(2)
-                        }
-                        .font(.title3.weight(.semibold))
-                        .foregroundStyle(Theme.accent)
-                        .frame(maxWidth: .infinity)
-                        .accessibilityElement(children: .combine)
-                    } else {
-                        Text(verbatim: model.t(.sayYesOrTap))
-                            .font(.headline)
-                            .foregroundStyle(Theme.inkSoft)
-                    }
                 }
                 .padding(.horizontal, 18)
                 .padding(.top, 20)
                 .padding(.bottom, 12)
             }
             .scrollBounceBehavior(.basedOnSize)
+            // What was just heard, or what to do: always in view above the halves, never scrolled under them.
+            status
+                .padding(.horizontal, 18)
+                .padding(.vertical, 10)
+                .frame(maxWidth: .infinity, minHeight: 64)
             halves
-                .frame(height: 260)
+                .frame(height: 220)
         }
         .background(Theme.background.ignoresSafeArea())
         .sheet(isPresented: $showPad) { AmountPad().presentationDetents([.medium, .large]) }
@@ -50,6 +40,31 @@ struct ConfirmView: View {
                 showPicker = false
             }
             .presentationDetents([.medium, .large])
+        }
+    }
+
+    @ViewBuilder
+    private var status: some View {
+        let lang = model.lang
+        if model.listening == .listening {
+            HStack(spacing: 10) {
+                Image(systemName: "waveform").symbolEffect(.variableColor.iterative, options: .repeating)
+                Text(verbatim: model.liveText.isEmpty ? model.t(.listening) : model.liveText)
+                    .lineLimit(3)
+                    .truncationMode(.head)
+                    .lineSpacing(lang.extraLineSpacing)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .animation(nil, value: model.liveText)
+            }
+            .font(.title3.weight(.semibold))
+            .foregroundStyle(Theme.accent)
+            .accessibilityElement(children: .combine)
+        } else {
+            Text(verbatim: model.t(.sayYesOrTap))
+                .font(.headline)
+                .foregroundStyle(Theme.inkSoft)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -69,7 +84,7 @@ struct ConfirmView: View {
                 .background(Theme.surface)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(PunchStyle())
+            .buttonStyle(PressStyle())
             .accessibilityLabel(Text(verbatim: model.t(.cancel)))
 
             Rectangle().fill(Theme.line).frame(width: 1)
@@ -86,7 +101,7 @@ struct ConfirmView: View {
                 .background(Theme.accent)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(PunchStyle())
+            .buttonStyle(PressStyle())
             .accessibilityLabel(Text(verbatim: model.t(.save)))
         }
         .ignoresSafeArea(edges: .bottom)

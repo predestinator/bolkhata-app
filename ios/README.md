@@ -41,3 +41,18 @@ To work in Xcode instead: `cd ios && xcodegen generate && open BolKhata.xcodepro
 ## CI
 
 `.github/workflows/ios.yml` runs on GitHub's `xcode-27` image: selects the newest Xcode, bundles and verifies the engine, generates the project, builds for the iOS Simulator without signing, and runs the unit tests on the newest iPhone simulator.
+
+Then `ios/scripts/screenshots.sh` boots a 6.1-inch iPhone simulator (the size of an iPhone 15) and saves screenshots for review, uploaded as the `ios-screenshots` artifact: every screen in every language, the largest standard text size for Hindi and Tamil, and bursts of six frames 150 ms apart whose differences `ios/scripts/shotdiff.swift` writes to `burst/diff.txt` (only the greeting and the words coming in should move). Download them with `gh run download <run id> -n ios-screenshots -D ios/qa-shots` (ignored by git).
+
+The app takes these launch arguments for it (`App/LaunchOptions.swift`); without them it starts as usual.
+
+| Argument | Effect |
+|---|---|
+| `-BKScreen onboarding\|home\|live\|check\|customer\|settings\|dayend` | Opens on that screen. `live` streams a sample sentence onto the live stage, `check` shows it on the card waiting for "yes"; neither opens the microphone. Nothing is spoken aloud. |
+| `-BKLang <code>` | The app's language and the default language (`hi`, `ta`, `od-IN` ...). |
+| `-BKDemo kirana` | Replaces the book with the demo shop. |
+| `-BKReset 1` | Start fresh first: book, shop details and settings erased. |
+| `-BKStep shop\|owner\|upi\|done` | Set-up opens on that question. |
+| `-BKReply 1` | Shows a reply as after a save. |
+| `-BKTicket 1` | Prints the ticket of the sample deal (nothing is written to the book). |
+| `-BKScroll connect` | Scrolls Settings down to Connect. |

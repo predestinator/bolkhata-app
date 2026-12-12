@@ -23,7 +23,9 @@ enum S: String, CaseIterable {
     // settings
     case shopSection, shopName, ownerName, shopPhone, upiId, language, voiceSection, autoListen, speechEngine, download, downloading
     case feelSection, sounds, haptics, aiSection, useAI, aiOn, aiOff, aiNotReady, aiUnsupported
-    case dataSection, seedDemo, seedDone, exportBackup, importBackup, importAsk, importDone, importFailed, eraseAll, eraseAsk, setupAgain, about
+    case dataSection, loadDemo, loadDemoAsk, demoLoaded, exportBackup, importBackup, importAsk, importDone, importFailed, startFresh, startFreshAsk
+    case setupAgain, about, defaultLang, defaultLangHint
+    case connectSection, connectAPI, connectAutomations, connectPOS, comingSoon
     case speechOnDevice, speechDownloadable, speechLegacyOnDevice, speechServer, speechUnavailableShort
     // reply voice and AI listening
     case voiceMode, vmAuto, vmAI, vmDevice, vmText, voiceNow, voiceHint, langSwitched, listenCloud

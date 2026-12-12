@@ -96,3 +96,10 @@ enum Symbols {
         }
     }
 }
+
+extension Lang {
+    /// Extra space between lines of text in this language. Indian scripts reach well above and below the Latin line
+    /// (vowel signs on top, conjuncts and vowel signs underneath), so two lines set at the system font's leading
+    /// nearly touch; a few points keep them apart.
+    var extraLineSpacing: CGFloat { self == .en ? 0 : 4 }
+}

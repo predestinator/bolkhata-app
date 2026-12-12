@@ -9,90 +9,116 @@ struct SettingsView: View {
     @State private var exportDoc = BackupDocument(data: Data())
     @State private var importing = false
     @State private var pendingImport: Backup.Parsed?
-    @State private var confirmErase = false
+    @State private var confirmFresh = false
+    @State private var confirmDemo = false
     @State private var message: String?
 
     var body: some View {
         @Bindable var profile = model.profile
         let lang = model.lang
-        Form {
-            Section {
-                Picker(selection: $profile.lang) {
-                    ForEach(Lang.allCases) { Text(verbatim: $0.nativeName).tag($0.rawValue) }
-                } label: { Text(verbatim: L10n.t(.language, lang)) }
-                .pickerStyle(.menu)
-                field(L10n.t(.shopName, lang), text: $profile.shop)
-                field(L10n.t(.ownerName, lang), text: $profile.owner)
-                field(L10n.t(.shopPhone, lang), text: $profile.phone, keyboard: .phonePad)
-                field(L10n.t(.upiId, lang), text: $profile.vpa, keyboard: .emailAddress)
-            } header: { Text(verbatim: L10n.t(.shopSection, lang)) }
+        ScrollViewReader { proxy in
+            Form {
+                Section {
+                    Picker(selection: $profile.lang) {
+                        ForEach(Lang.allCases) { Text(verbatim: $0.nativeName).tag($0.rawValue) }
+                    } label: { Text(verbatim: L10n.t(.language, lang)) }
+                    .pickerStyle(.menu)
+                    Picker(selection: Binding(get: { profile.fallbackLanguage }, set: { profile.fallbackLanguage = $0 })) {
+                        ForEach(Lang.allCases) { Text(verbatim: $0.nativeName).tag($0) }
+                    } label: { Text(verbatim: L10n.t(.defaultLang, lang)) }
+                    .pickerStyle(.menu)
+                } footer: { Text(verbatim: L10n.t(.defaultLangHint, lang)) }
 
-            Section {
-                Picker(selection: $profile.voice) {
-                    ForEach(VoiceMode.allCases) { Text(verbatim: L10n.t($0.label, lang)).tag($0) }
-                } label: { Text(verbatim: L10n.t(.voiceMode, lang)) }
-                .pickerStyle(.menu)
-                let voice = model.speaker.status(for: lang, mode: profile.voice)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(verbatim: voiceLine(voice, lang))
-                    // No good iPhone voice for this language: say where to get one (auto falls back to it offline).
-                    if !voice.hasGoodDeviceVoice && (profile.voice == .auto || profile.voice == .device) {
-                        Text(verbatim: L10n.t(.voiceHint, lang))
-                    }
-                }
-                .font(.footnote)
-                .foregroundStyle(Theme.inkSoft)
-                Toggle(isOn: $profile.autoListen) { Text(verbatim: L10n.t(.autoListen, lang)) }
-                HStack {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(verbatim: "\(L10n.t(.speechEngine, lang)) · \(lang.nativeName)")
-                        Text(verbatim: describe(speech[lang], lang)).font(.footnote).foregroundStyle(Theme.inkSoft)
-                        if model.aiListening {
-                            Text(verbatim: L10n.t(.listenCloud, lang)).font(.footnote).foregroundStyle(Theme.inkSoft)
+                Section {
+                    field(L10n.t(.shopName, lang), text: $profile.shop)
+                    field(L10n.t(.ownerName, lang), text: $profile.owner)
+                    field(L10n.t(.shopPhone, lang), text: $profile.phone, keyboard: .phonePad)
+                    field(L10n.t(.upiId, lang), text: $profile.vpa, keyboard: .emailAddress)
+                } header: { Text(verbatim: L10n.t(.shopSection, lang)) }
+
+                Section {
+                    Picker(selection: $profile.voice) {
+                        ForEach(VoiceMode.allCases) { Text(verbatim: L10n.t($0.label, lang)).tag($0) }
+                    } label: { Text(verbatim: L10n.t(.voiceMode, lang)) }
+                    .pickerStyle(.menu)
+                    let voice = model.speaker.status(for: lang, mode: profile.voice)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(verbatim: voiceLine(voice, lang))
+                        // No good iPhone voice for this language: say where to get one (auto falls back to it offline).
+                        if !voice.hasGoodDeviceVoice && (profile.voice == .auto || profile.voice == .device) {
+                            Text(verbatim: L10n.t(.voiceHint, lang))
                         }
                     }
-                    Spacer()
-                    if case .downloadable = speech[lang] {
-                        if installing.contains(lang) { ProgressView() } else {
-                            Button(L10n.t(.download, lang)) { install(lang) }.buttonStyle(.bordered)
+                    .font(.footnote)
+                    .foregroundStyle(Theme.inkSoft)
+                    Toggle(isOn: $profile.autoListen) { Text(verbatim: L10n.t(.autoListen, lang)) }
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(verbatim: "\(L10n.t(.speechEngine, lang)) · \(lang.nativeName)")
+                            Text(verbatim: describe(speech[lang], lang)).font(.footnote).foregroundStyle(Theme.inkSoft)
+                            if model.aiListening {
+                                Text(verbatim: L10n.t(.listenCloud, lang)).font(.footnote).foregroundStyle(Theme.inkSoft)
+                            }
+                        }
+                        Spacer()
+                        if case .downloadable = speech[lang] {
+                            if installing.contains(lang) { ProgressView() } else {
+                                Button(L10n.t(.download, lang)) { install(lang) }.buttonStyle(.bordered)
+                            }
                         }
                     }
+                } header: { Text(verbatim: L10n.t(.voiceSection, lang)) }
+
+                Section {
+                    Toggle(isOn: $profile.sound) { Text(verbatim: L10n.t(.sounds, lang)) }
+                    Toggle(isOn: $profile.haptics) { Text(verbatim: L10n.t(.haptics, lang)) }
+                } header: { Text(verbatim: L10n.t(.feelSection, lang)) }
+
+                Section {
+                    Toggle(isOn: $profile.ai) { Text(verbatim: L10n.t(.useAI, lang)) }
+                    Text(verbatim: aiText(lang)).font(.footnote).foregroundStyle(Theme.inkSoft)
+                } header: { Text(verbatim: L10n.t(.aiSection, lang)) }
+
+                Section {
+                    connect(.connectAPI, lang).id("connect")
+                    connect(.connectAutomations, lang)
+                    connect(.connectPOS, lang)
+                } header: { Text(verbatim: L10n.t(.connectSection, lang)) }
+
+                Section {
+                    Button(L10n.t(.exportBackup, lang)) {
+                        do {
+                            exportDoc = BackupDocument(data: try Backup.export(ledger: model.ledger, profile: model.profile))
+                            exporting = true
+                        } catch { message = error.localizedDescription }
+                    }
+                    Button(L10n.t(.importBackup, lang)) { importing = true }
+                } header: { Text(verbatim: L10n.t(.dataSection, lang)) }
+
+                // Start again: a demo book to try things on, or an empty one and set-up from the beginning.
+                Section {
+                    Button(L10n.t(.loadDemo, lang)) { confirmDemo = true }
+                    Button(L10n.t(.startFresh, lang), role: .destructive) { confirmFresh = true }
                 }
-            } header: { Text(verbatim: L10n.t(.voiceSection, lang)) }
 
-            Section {
-                Toggle(isOn: $profile.sound) { Text(verbatim: L10n.t(.sounds, lang)) }
-                Toggle(isOn: $profile.haptics) { Text(verbatim: L10n.t(.haptics, lang)) }
-            } header: { Text(verbatim: L10n.t(.feelSection, lang)) }
-
-            Section {
-                Toggle(isOn: $profile.ai) { Text(verbatim: L10n.t(.useAI, lang)) }
-                Text(verbatim: aiText(lang)).font(.footnote).foregroundStyle(Theme.inkSoft)
-            } header: { Text(verbatim: L10n.t(.aiSection, lang)) }
-
-            Section {
-                Button(L10n.t(.seedDemo, lang)) { model.seedDemo() }
-                Button(L10n.t(.exportBackup, lang)) {
-                    do {
-                        exportDoc = BackupDocument(data: try Backup.export(ledger: model.ledger, profile: model.profile))
-                        exporting = true
-                    } catch { message = error.localizedDescription }
-                }
-                Button(L10n.t(.importBackup, lang)) { importing = true }
-                Button(L10n.t(.eraseAll, lang), role: .destructive) { confirmErase = true }
-            } header: { Text(verbatim: L10n.t(.dataSection, lang)) }
-
-            Section {
-                Button(L10n.t(.setupAgain, lang)) {
-                    model.profile.onboarded = false
-                    model.path = []
-                }
-                LabeledContent {
-                    Text(verbatim: "\(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "") · engine \(model.engine.version)")
-                } label: { Text(verbatim: "BolKhata") }
-            } header: { Text(verbatim: L10n.t(.about, lang)) }
+                Section {
+                    Button(L10n.t(.setupAgain, lang)) {
+                        model.profile.onboarded = false
+                        model.path = []
+                    }
+                    LabeledContent {
+                        Text(verbatim: "\(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "") · engine \(model.engine.version)")
+                    } label: { Text(verbatim: "BolKhata") }
+                } header: { Text(verbatim: L10n.t(.about, lang)) }
+            }
+            .scrollContentBackground(.hidden)
+            .task {
+                // Screenshots of the lower sections (-BKScroll connect).
+                guard let anchor = model.scrollAnchor else { return }
+                try? await Task.sleep(for: .milliseconds(300))
+                proxy.scrollTo(anchor, anchor: .top)
+            }
         }
-        .scrollContentBackground(.hidden)
         .background(Theme.background.ignoresSafeArea())
         .navigationTitle(Text(verbatim: L10n.t(.settings, lang)))
         .navigationBarTitleDisplayMode(.inline)
@@ -123,13 +149,27 @@ struct SettingsView: View {
             }
             Button(L10n.t(.cancel, lang), role: .cancel) { pendingImport = nil }
         } message: { Text(verbatim: L10n.t(.importAsk, lang)) }
-        .alert(Text(verbatim: L10n.t(.eraseAll, lang)), isPresented: $confirmErase) {
-            Button(L10n.t(.eraseAll, lang), role: .destructive) { model.eraseAll() }
+        .alert(Text(verbatim: L10n.t(.loadDemo, lang)), isPresented: $confirmDemo) {
+            Button(L10n.t(.loadDemo, lang), role: .destructive) { model.loadDemo() }
             Button(L10n.t(.cancel, lang), role: .cancel) {}
-        } message: { Text(verbatim: L10n.t(.eraseAsk, lang)) }
+        } message: { Text(verbatim: L10n.t(.loadDemoAsk, lang)) }
+        .alert(Text(verbatim: L10n.t(.startFresh, lang)), isPresented: $confirmFresh) {
+            Button(L10n.t(.startFresh, lang), role: .destructive) { model.startFresh() }
+            Button(L10n.t(.cancel, lang), role: .cancel) {}
+        } message: { Text(verbatim: L10n.t(.startFreshAsk, lang)) }
         .alert(Text(verbatim: message ?? ""), isPresented: Binding(get: { message != nil }, set: { if !$0 { message = nil } })) {
             Button("OK", role: .cancel) { message = nil }
         }
+    }
+
+    /// A way to connect BolKhata to other systems that is not built yet: its name, and "Coming soon" in plain words.
+    private func connect(_ title: S, _ lang: Lang) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(verbatim: L10n.t(title, lang)).foregroundStyle(Theme.ink)
+            Text(verbatim: L10n.t(.comingSoon, lang)).font(.footnote).foregroundStyle(Theme.inkSoft)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
     }
 
     private func field(_ label: String, text: Binding<String>, keyboard: UIKeyboardType = .default) -> some View {
