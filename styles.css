@@ -69,6 +69,14 @@ code { overflow-wrap: anywhere }
 .langs { display: flex }
 .langs button { min-width: 44px; height: 44px; font-weight: 800; font-size: 17px; text-align: center; color: var(--mute); border-radius: var(--r-s) }
 .langs button[aria-pressed=true] { color: var(--ink); background: var(--sunk) }
+#langBtn { display: inline-flex; align-items: center; gap: 6px; padding: 0 10px; color: var(--ink) }
+#langBtn svg { width: 20px; height: 20px; color: var(--mute) }
+.langgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(140px, 100%), 1fr)); gap: var(--s2) }
+.langgrid button { display: grid; gap: 2px; justify-items: start; min-height: 72px; padding: var(--s3) var(--s4); border-radius: var(--r-m); background: var(--paper); text-align: start }
+.langgrid button b { font-size: 24px; line-height: 1.25; font-weight: 800; color: var(--ink) }
+.langgrid button span { font-size: 14px; color: var(--mute) }
+.langgrid button[aria-pressed=true] { background: var(--accent); }
+.langgrid button[aria-pressed=true] b, .langgrid button[aria-pressed=true] span { color: var(--accent-ink) }
 .iconbtn { width: 46px; height: 46px; border-radius: var(--r-s); display: grid; place-items: center; flex: none; color: var(--ink) }
 .iconbtn .ic { width: 25px; height: 25px }
 .iconbtn[aria-expanded=true] { background: var(--ink); color: var(--ground) }
@@ -381,7 +389,8 @@ body[data-mic=live] .askline .q-mic { display: inline-block } body[data-mic=live
 .chip.k-credit .ic { color: var(--out) } .chip.k-payment .ic { color: var(--in) } .chip.k-register .ic, .chip.k-balance .ic, .chip.k-remind .ic, .chip.k-period .ic, .chip.k-close .ic { color: var(--accent-text) }
 
 /* ---------- forms ---------- */
-.field label { display: block; font-weight: 700; font-size: 15px; color: var(--mute); margin-bottom: 6px }
+.field label, .flabel { display: block; font-weight: 700; font-size: 15px; color: var(--mute); margin-bottom: 6px }
+.vmode { display: grid; gap: var(--s1); margin-top: var(--s3) }
 .field input, .field select, .set input[type=password] { width: 100%; height: 58px; border: 1.5px solid var(--line); border-radius: var(--r-m); padding: 0 var(--s4); font-size: 21px; background: var(--paper) }
 .field input:focus, .field select:focus { border-color: var(--ink); outline: 0 }
 .ask { background: var(--accent-soft); border-radius: var(--r-m); padding: var(--s3) var(--s4); font-weight: 800; display: flex; gap: var(--s2); align-items: center; margin: 0 0 var(--s2) }

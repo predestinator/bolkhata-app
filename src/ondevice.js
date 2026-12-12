@@ -6,8 +6,43 @@
 //   Vibration           a tap you can feel when an entry is saved (Android).
 //   Web Share           reminders go through the phone's own share sheet.
 //   Persistent storage  asks the browser not to evict the ledger under storage pressure.
+//   Device voices       goodVoice() picks a natural-sounding speechSynthesis voice, or none when only a robotic one exists.
+import { LANG } from './langs.js';
+
 const g = globalThis;
 const SR = () => g.SpeechRecognition || g.webkitSpeechRecognition || null;
+
+// ---------- device voices ----------
+// Names and voice URIs that mark a neural or enhanced voice: Chrome's "Google हिन्दी", Edge's "… Online (Natural)",
+// Apple's "(Enhanced)" / "(Premium)" and com.apple.voice.enhanced/premium URIs. Compact, eSpeak and other formant voices
+// are refused. Chrome's network voices also report localService: false.
+const GOOD = /google|natural|neural|enhanced|premium|wavenet|studio|\bonline\b/i;
+const BASIC = /compact|e-?speak|\bbasic\b|eloquence|novelty|robot|festival|pico/i;
+const norm = (t) => String(t || '').replace(/_/g, '-').toLowerCase();
+const tagOf = (lang) => norm(String(lang || '').includes('-') ? lang : LANG[lang]?.bcp47 || 'hi-IN');
+const synthVoices = () => { try { return g.speechSynthesis?.getVoices?.() || []; } catch { return []; } };
+
+/** True for a voice that sounds natural enough to speak to a shopkeeper. */
+export function isGoodVoice(v) {
+  const id = `${v?.name || ''} ${v?.voiceURI || ''}`;
+  if (!v || BASIC.test(id)) return false;
+  return GOOD.test(id) || v.localService === false;
+}
+
+/** The best natural voice for a language (our code or a BCP-47 tag), or null when the device only has robotic ones. */
+export function goodVoice(lang, voices = synthVoices()) {
+  const tag = tagOf(lang), base = tag.split('-')[0];
+  const score = (v) => (norm(v.lang) === tag ? 4 : 0) + (GOOD.test(`${v.name} ${v.voiceURI}`) ? 2 : 0) + (v.localService === false ? 1 : 0);
+  const fit = voices.filter((v) => isGoodVoice(v) && norm(v.lang).split('-')[0] === base);
+  return fit.sort((a, b) => score(b) - score(a))[0] || null;
+}
+
+/** Any voice for the language, natural ones first (Marathi falls back to a Hindi voice). For the explicit 'device' mode. */
+export function anyVoice(lang, voices = synthVoices()) {
+  const tag = tagOf(lang), base = tag.split('-')[0];
+  return goodVoice(lang, voices) || voices.find((v) => norm(v.lang) === tag) || voices.find((v) => norm(v.lang).split('-')[0] === base)
+    || (base === 'mr' ? voices.find((v) => norm(v.lang) === 'hi-in') : null) || null;
+}
 
 /** 'available' | 'downloadable' | 'downloading' | 'unavailable' | 'unsupported' */
 export async function localSpeech(lang) {

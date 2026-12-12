@@ -435,7 +435,7 @@ test('onboard: language from anything said, or from a language name', () => {
     ['नमस्ते', 'hi'], ['राम राम, मैं रमेश हूँ', 'hi'], ['नमस्कार, मी सुनीता', 'mr'], ['मला मराठी येते', 'mr'], ['मराठी', 'mr'],
     ['Hindi', 'hi'], ['हिंदी में', 'hi'], ['English please', 'en'], ['इंग्लिश', 'en'], ['Hello I am Ramesh', 'en'], ['Ramesh', 'en'],
     ['mera naam Ramesh hai', 'hi'], ['mi Sunita aahe', 'mr'], ['marathi mein baat karo', 'mr'],
-    ['வணக்கம்', 'en'], ['ನಮಸ್ಕಾರ', 'en'], ['হ্যালো', 'hi'], ['السلام علیکم', 'hi'],
+    ['வணக்கம்', 'ta'], ['ನಮಸ್ಕಾರ', 'kn'], ['হ্যালো', 'bn'], ['السلام علیکم', 'hi'],
   ];
   for (const [said, want] of cases) assert.equal(O.langFromSpeech(said), want, said);
   const r = O.answer({}, 'lang', 'मराठी', 'hi');

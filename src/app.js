@@ -8,7 +8,8 @@ import * as K from './ledger.js';
 import { st, save, replace, freeze, parseBackup, backupBlob } from './store.js';
 import { categorize, catLabel } from './categories.js';
 import { t, LANGS, STT_TAG } from './i18n.js';
-import { translit, hasDevanagari } from './translit.js';
+import { LANG_LIST, LANG, isLang, scriptLang } from './langs.js';
+import { translit, hasIndic } from './translit.js';
 import { senseDeal, settle } from './deal.js';
 import { cashHTML } from './cash.js';
 import * as STT from './stt.js';
@@ -16,6 +17,8 @@ import * as V from './voice.js';
 import * as OD from './ondevice.js';
 import * as SND from './sound.js';
 import { mountMorph, GREETINGS } from './morph.js';
+/** The greeting rotation, starting in the app's language. */
+const greetings = () => { const i = GREETINGS.findIndex((g) => g.lang === L()); return i > 0 ? [...GREETINGS.slice(i), ...GREETINGS.slice(0, i)] : GREETINGS; };
 import { needsOnboarding, question, answer } from './onboard.js';
 import { aiStatus, aiPrepare, aiRewrite } from './ai.js';
 import { loadPhotos, setPhoto, removePhoto, shrink, exportPhotos, importPhotos } from './photos.js';
@@ -88,7 +91,7 @@ function mountGreeting(el) {
   try { morph?.stop(); } catch { /* already stopped */ }
   morph = null;
   if (!el) return;
-  try { morph = mountMorph(el, { phrases: GREETINGS }); } catch (e) { console.warn('morph', e); el.textContent = GREETINGS[0]?.text || ''; }
+  try { morph = mountMorph(el, { phrases: greetings() }); } catch (e) { console.warn('morph', e); el.textContent = greetings()[0]?.text || ''; }
 }
 
 // ---------- routing ----------
@@ -126,7 +129,7 @@ function render() {
   if (view === 'check' && was !== 'check' && lastInput === 'key') $('#ticket')?.focus({ preventScroll: true });
 }
 const blankDraft = (o = {}) => ({ type: 'credit', amount: '', note: '', cat: 'other', catManual: false, custText: '', customerId: null, newName: null, items: [], raw: '', ...o });
-const blankReg = () => ({ name: '', nameDev: null, phone: '', lang: L() === 'en' ? 'en' : L() });
+const blankReg = () => ({ name: '', nameDev: null, phone: '', lang: L() });
 
 function wire(r) {
   const v = $('#view');
@@ -201,7 +204,7 @@ function openPicker() {
 }
 function wireRegister() {
   const d = draft;
-  $('#rName').oninput = () => { const v = $('#rName').value.trim(); if (hasDevanagari(v)) { d.nameDev = v; d.name = latinName(v); } else { d.name = v; d.nameDev = null; } };
+  $('#rName').oninput = () => { const v = $('#rName').value.trim(); if (hasIndic(v)) { d.nameDev = v; d.name = latinName(v); } else { d.name = v; d.nameDev = null; } };
   $('#rPhone').oninput = () => (d.phone = $('#rPhone').value);
   $('#rLang').onchange = () => (d.lang = $('#rLang').value);
   $('#rPhotoBtn').onclick = () => pickPhoto((blob) => { if (d.photoURL) URL.revokeObjectURL(d.photoURL); d.photo = blob; d.photoURL = URL.createObjectURL(blob); render(); });
@@ -230,7 +233,7 @@ function resolveCustomerText(txt) {
 function searchCustomers(q) {
   q = q.trim().toLowerCase(); if (!q) return [];
   if (/^\d+$/.test(q)) return st.customers.filter((c) => String(c.no).startsWith(q) || (q.length >= 4 && c.phone?.includes(q))).sort((a, b) => a.no - b.no);
-  const lat = hasDevanagari(q) ? translit(q) : q;
+  const lat = hasIndic(q) ? translit(q) : q;
   return st.customers.filter((c) => [c.name, c.nameDev].some((n) => n && n.toLowerCase().includes(q)) || c.name.toLowerCase().replace(/[aeiou]/g, '').includes(lat.replace(/[aeiou]/g, '')) || c.name.toLowerCase().includes(lat));
 }
 function showResults() {
@@ -253,9 +256,10 @@ function toggleSearch(open = !$('#searchwrap').classList.contains('open')) {
 }
 
 // ---------- the one pipeline ----------
-export async function handleText(text, via = 'type', searchHit = null, heardAs = null) {
+export async function handleText(text, via = 'type', searchHit = null, heardAs = null, meta = {}) {
   if (via !== 'ai') lastVia = via;
   if (ob) return obAnswer(text);
+  followSpeaker(text, via === 'type' ? null : senseDeal(text, st.customers, { uiLang: L() }).lang, meta); // first, so the ticket and reply below are painted in the new language
   const d = senseDeal(text, st.customers, { uiLang: L() });
   stage.sense = d;
   paintStage(d, heardAs ?? text, 'say');
@@ -270,7 +274,13 @@ export async function handleText(text, via = 'type', searchHit = null, heardAs =
       if (c) { draft.customerId = c.id; return reviewEntry(p.lang); }
     }
   }
-  const cmd = interpret(text, st.customers, { uiLang: L() });
+  let cmd = interpret(text, st.customers, { uiLang: L() });
+  if (cmd.intent === 'unknown' && meta.english) {
+    // The AI listener also hears the sentence in English; the English grammar is the most complete, so a sentence
+    // in a language the rules know less well still lands. Replies stay in the language that was spoken.
+    const en = interpret(meta.english, st.customers, { uiLang: 'en' });
+    if (en.intent !== 'unknown') cmd = { ...en, lang: isLang(meta.lang) ? meta.lang : cmd.lang };
+  }
   const lang = cmd.lang;
   if (cmd.intent === 'confirm') return pending ? confirmPending(lang) : speak(K.notUnderstood(lang), lang);
   if (cmd.intent === 'cancel') return pending ? cancelPending(lang) : null;
@@ -343,7 +353,7 @@ function reviewEntry(lang) {
   go('entry');
   if (!c && !d.newName) return ask(K.askCustomer(lang), lang);
   if (!d.amount) { setTimeout(() => $('#eAmt')?.focus({ preventScroll: true }), 80); return ask(K.askAmount(lang), lang); }
-  const who = c || { name: d.newName, nameDev: hasDevanagari(d.newName) ? d.newName : null, no: K.nextNumber(st.customers) };
+  const who = c || { name: d.newName, nameDev: hasIndic(d.newName) ? d.newName : null, no: K.nextNumber(st.customers) };
   return ask(K.entryQuestion({ type: d.type, amount: Number(d.amount) }, who, !c, lang), lang);
 }
 function confirmPending(lang) {
@@ -371,7 +381,7 @@ function commitEntry(d, lang) {
   if (!(amount > 0)) return ask(K.askAmount(lang), lang);
   const undo = { entryIds: [], customerId: null };
   if (!c) {
-    const dev = hasDevanagari(d.newName);
+    const dev = hasIndic(d.newName);
     try { c = K.makeCustomer({ name: dev ? latinName(d.newName) : d.newName, nameDev: dev ? d.newName : null, lang }, st.customers); }
     catch (e) { return toast(e.message); }
     st.customers.push(c); undo.customerId = c.id;
@@ -460,7 +470,9 @@ function openSettings() {
       <button class="btn quiet" id="sSetup">${icon('mic')}<span>${tt('setupAgain')}</span></button></fieldset>
     <fieldset><legend>${tt('trySay')}</legend>${examplesHTML()}</fieldset>
     <fieldset><legend>${tt('voiceSec')}</legend>
-      <div class="radio">${radio('auto', tt('engAuto'))}${radio('local', tt('engLocal'))}${radio('browser', tt('fallback'))}${radio('wispr', 'Wispr Flow')}</div>
+      <div class="radio">${radio('auto', tt('engAuto'))}${V.caps().cfg.ai ? radio('ai', tt('aiListen')) : ''}${radio('local', tt('engLocal'))}${radio('browser', tt('fallback'))}${radio('wispr', 'Wispr Flow')}</div>
+      <div class="vmode"><p class="flabel">${tt('voiceMode')}</p><div class="radio">${['auto', 'ai', 'device', 'text'].map((m) => `<label><input type="radio" name="vm" value="${m}" ${V.voiceMode() === m ? 'checked' : ''}><span>${tt({ auto: 'vmAuto', ai: 'vmAI', device: 'vmDevice', text: 'vmText' }[m])}</span></label>`).join('')}</div>
+        <p class="note" id="sVoiceNow" aria-live="polite"></p></div>
       <div class="statusrow"><span>${icon('cpu')}${tt('localSpeech')}</span><b id="sLocal">…</b><button class="chip" id="sLocalGet" hidden>${icon('download')}${tt('sDownloadable')}</button></div>
       <div class="statusrow"><span>${icon('cpu')}${tt('localAI')}</span><b id="sAI">…</b><button class="chip" id="sAIGet" hidden>${icon('download')}${tt('sDownloadable')}</button></div>
       ${tog('sSpeak', s.speak, tt('speakBack'))}${tog('sSound', s.sound !== false, tt('sound'))}${tog('sAuto', s.autoListen, tt('autoListen'))}${tog('sHands', s.handsFree, tt('handsFree'))}
@@ -475,7 +487,8 @@ function openSettings() {
       <button class="btn quiet" id="sDemo">${icon('play')}<span>${tt('demo')}</span></button><button class="btn quiet" id="sReset">${icon('refresh-ccw')}<span>${tt('reset')}</span></button></div>
       <button class="btn quiet danger" id="sWipe">${icon('trash-2')}<span>${tt('wipe')}</span></button></fieldset>
     <button class="btn ink" id="sDone">${icon('check')}<span>${tt('close')}</span></button></div>`);
-  paintStatuses();
+  paintStatuses(); paintVoiceNow();
+  $$('input[name=vm]').forEach((x) => (x.onchange = () => { V.setVoiceMode(x.value); persist(); paintVoiceNow(); }));
   $$('#sheet [data-say]').forEach((b) => (b.onclick = () => { $('#sheet').close(); V.stream(b.dataset.say); }));
   $('#sLocalGet').onclick = async () => { $('#sLocal').textContent = tt('sDownloading'); const ok = await OD.installLocalSpeech(STT_TAG[L()]); await V.refreshCaps(); if (!ok) toast(tt('sUnavailable')); paintStatuses(); };
   $('#sAIGet').onclick = async () => {
@@ -488,6 +501,7 @@ function openSettings() {
     s.stt = $$('input[name=stt]').find((x) => x.checked)?.value || 'auto';
     s.speak = $('#sSpeak').checked; s.sound = $('#sSound').checked; s.autoListen = $('#sAuto').checked; s.handsFree = $('#sHands').checked;
     s.touchSpeak = $('#sTouch').checked; s.awake = $('#sAwake').checked; s.ai = $('#sAI2').checked;
+    V.setVoiceMode($$('input[name=vm]').find((x) => x.checked)?.value || 'auto');
     const k = $('#sKey').value.trim(); if (k) STT.setBrowserKey(k);
     soundOn(s.sound !== false); persist(); OD.keepAwake(s.awake);
   };
@@ -512,6 +526,13 @@ function openSettings() {
     } catch { toast(tt('badBackup'), 4000); }
   };
   $('#sDemo').onclick = () => { $('#sheet').close(); runDemo(); };
+}
+/** Under the talk-back choice: what the next reply will use, and a hint when no natural voice exists. */
+function paintVoiceNow() {
+  const el = $('#sVoiceNow'); if (!el) return;
+  const v = V.voiceStatus(L());
+  const what = tt({ ai: 'vmAI', device: 'vmDevice', text: 'vmText' }[v.effective] || 'vmText');
+  el.textContent = `${tt('vmUsing')}: ${what}${v.effective === 'device' && v.deviceVoice ? ` (${v.deviceVoice})` : ''}` + (v.effective === 'text' && v.mode !== 'text' ? ` · ${tt('noGoodVoice')}` : '');
 }
 async function paintStatuses() {
   const show = (id, btn, s) => { const el = $(id); if (!el) return; el.textContent = tt(STATUS[s] || 'sUnsupported'); el.dataset.state = s; $(btn).hidden = s !== 'downloadable'; };
@@ -539,7 +560,7 @@ function startOnboarding() {
   mountGreeting(null);
   if (!d.open) d.showModal();
   d.focus(); // the dialog itself, so no control starts with a focus ring; Space still punches
-  try { obMorph = mountMorph($('#obGreet'), { phrases: GREETINGS }); } catch (e) { console.warn('morph', e); $('#obGreet').textContent = GREETINGS[0]?.text || ''; }
+  try { obMorph = mountMorph($('#obGreet'), { phrases: greetings() }); } catch (e) { console.warn('morph', e); $('#obGreet').textContent = greetings()[0]?.text || ''; }
 }
 function obTap() {
   SND.unlock();
@@ -648,22 +669,55 @@ function setMic(state) {
   paintMic(state === 'live');
   if (state !== 'live' && $('#stage').dataset.mode === 'live') { $('#stage').dataset.mode = 'say'; bubble(null, null); }
 }
+/** Every language in its own script; one tap switches the whole app (screens, replies, the listening language). */
+function openLangPicker() {
+  sheet(`<h2 class="sheet-h">${icon('languages')}${tt('language')}</h2>
+    <div class="langgrid">${LANG_LIST.map((l) => `<button data-lang="${l.code}" lang="${l.code}" aria-pressed="${l.code === L()}"><b>${esc(l.name)}</b>${l.code === 'en' ? '' : `<span lang="en">${esc(l.english)}</span>`}</button>`).join('')}</div>
+    <button class="btn quiet" data-close>${icon('x')}<span>${tt('close')}</span></button>`);
+  $$('#sheet [data-lang]').forEach((b) => (b.onclick = () => { $('#sheet').close(); setLang(b.dataset.lang); }));
+}
+/** Switches the app's language. The day-end receipt follows it. Returns true when it changed. */
+function setLang(code) {
+  if (!isLang(code) || code === L()) return false;
+  st.settings.lang = code; persist();
+  if (route().name === 'dayend' && route().a) history.replaceState(null, '', '#/dayend');
+  paintChrome(); render(); V.refreshCaps();
+  return true;
+}
+/**
+ * The app follows the language the shopkeeper speaks. A script of its own (Bengali, Tamil, ...) or the AI listener's
+ * detection (probability 0.6 or more) switches at once; Hindi / Marathi / English told apart by words switch after two
+ * sentences in a row, so one English word in a Hindi sentence does not flip the screen.
+ */
+let langRun = { lang: null, n: 0 };
+export function followSpeaker(text, wordLang, meta = {}) {
+  const heard = meta.lang && isLang(meta.lang) && (meta.prob == null || meta.prob >= 0.6) ? meta.lang : null;
+  const script = scriptLang(text);
+  const strong = heard || (script && script !== 'hi' && script !== 'en' ? script : null);
+  if (strong) { langRun = { lang: null, n: 0 }; return switchedTo(setLang(strong) && strong); }
+  if (!isLang(wordLang) || wordLang === L()) { langRun = { lang: null, n: 0 }; return false; }
+  langRun = langRun.lang === wordLang ? { lang: wordLang, n: langRun.n + 1 } : { lang: wordLang, n: 1 };
+  if (langRun.n < 2) return false;
+  langRun = { lang: null, n: 0 };
+  return switchedTo(setLang(wordLang) && wordLang);
+}
+function switchedTo(code) {
+  if (code) toast(`${tt('langSwitched')} ${LANG[code].name}`);
+  return !!code;
+}
 function paintChrome() {
   document.documentElement.lang = L();
   $('#shopName').textContent = shopLabel();
   $('#brand').setAttribute('aria-label', `${tt('home')} · ${shopLabel()}`);
-  $('#langs').innerHTML = Object.entries(LANGS).map(([k, v]) => `<button data-lang="${k}" aria-pressed="${k === L()}" lang="${k}">${v}</button>`).join('');
-  $$('#langs button').forEach((b) => (b.onclick = async () => {
-    st.settings.lang = b.dataset.lang; persist();
-    if (route().name === 'dayend' && route().a) history.replaceState(null, '', '#/dayend'); // the receipt follows the new language
-    paintChrome(); render(); await V.refreshCaps();
-  }));
+  const cur = LANG[L()] || LANG.hi;
+  $('#langs').innerHTML = `<button id="langBtn" lang="${cur.code}" aria-haspopup="dialog">${icon('languages')}<span>${esc(cur.short)}</span></button>`;
+  $('#langBtn').setAttribute('aria-label', `${tt('language')}: ${cur.name}`);
+  $('#langBtn').onclick = openLangPicker;
   $('#setBtn').innerHTML = icon('settings'); $('#kbBtn').innerHTML = icon('keyboard'); $('#sIc').innerHTML = icon('search'); $('#qGo').innerHTML = icon('arrow-right');
   $('#demoStop').innerHTML = icon('circle-stop') + `<span>${tt('stop')}</span>`; $('#demoText').textContent = tt('demoOn');
   $('#kbBtn').setAttribute('aria-label', tt('type')); $('#setBtn').setAttribute('aria-label', tt('settings'));
   $('#dock').setAttribute('aria-label', tt('home'));
   $('#q').placeholder = tt('search'); $('#q').setAttribute('aria-label', tt('type')); $('#qGo').setAttribute('aria-label', tt('type'));
-  $('#langs').setAttribute('aria-label', tt('language'));
   $$('[data-t]').forEach((el) => (el.textContent = tt(el.dataset.t)));
   $$('[data-ic]').forEach((el) => (el.innerHTML = icon(el.dataset.ic)));
   paintMic(V.isListening());
@@ -672,7 +726,8 @@ function paintChrome() {
 function init() {
   V.initVoice({
     onInterim,
-    onFinal: (text, via) => handleText(text, via),
+    onFinal: (text, via, heard) => handleText(text, via, null, null, heard ? { lang: heard.lang, prob: heard.prob, english: heard.english } : {}),
+    onVoiceStatus: () => paintVoiceNow(),
     onState: (s) => { if (s === 'live') { stage.sense = null; stage.row = ''; } setMic(s); },
     onSpeak: (text) => { if (!ob) bubble(null, text); },
     onError: (e) => {
@@ -733,11 +788,11 @@ init();
 
 // Test and demo hook: sends text through the same pipeline as the mic.
 window.bolkhata = {
-  hear: (txt) => handleText(txt, 'sim'),
+  hear: (txt, meta) => handleText(txt, 'sim', null, null, meta || {}),
   stream: (txt, wordMs = 60) => V.stream(txt, { wordMs }),
   sense: () => stage.sense,
   demo: (o) => runDemo(o),
-  state: () => st, go,
+  state: () => st, go, lang: (code) => setLang(code),
   interpret: (x) => interpret(x, st.customers, { uiLang: L() }),
   voice: () => ({ listening: V.isListening(), provider: V.providerId(), local: V.local() }),
   onboarding: () => (ob ? { step: ob.step, profile: { ...ob.profile } } : null),

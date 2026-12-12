@@ -5,11 +5,12 @@ import { st } from './store.js';
 import * as K from './ledger.js';
 import { CATEGORIES, CAT, catLabel, categorize } from './categories.js';
 import { EXAMPLES, t } from './i18n.js';
+import { LANG_LIST } from './langs.js';
 import { groupByDay, monthGrid, weekDays, sameDay } from './calendar.js';
 import { padHTML } from './cash.js';
 import { interpret } from './commands.js';
 import { KIND_ICON } from './stage.js';
-import { esc, tt, L, LOCALE, cust, bal, nameOf, altName, faceHTML, faceTile, entryRow, catBadge, cashHTML, icon, flowIcon, amtCls, tapArt, ticketNo, nextTicketNo } from './ui.js';
+import { esc, tt, L, LOCALE, DEVANAGARI, cust, bal, nameOf, altName, faceHTML, faceTile, entryRow, catBadge, cashHTML, icon, flowIcon, amtCls, tapArt, ticketNo, nextTicketNo } from './ui.js';
 
 const kindOf = (s) => { const c = interpret(s, st.customers, { uiLang: L() }); return c.intent === 'entry' ? c.type : c.intent === 'period' ? 'period' : c.intent; };
 const isDev = (s) => /[ऀ-ॿ]/.test(s || '');
@@ -224,7 +225,7 @@ export function viewRegister(d, pending) {
     </div>
     <div class="field"><label for="rName">${tt('name')}</label><input id="rName" value="${esc(d.nameDev || d.name)}" autocomplete="off"></div>
     <div class="field"><label for="rPhone">${tt('phone')}</label><input id="rPhone" type="tel" inputmode="tel" value="${esc(d.phone)}" autocomplete="off"></div>
-    <div class="field"><label for="rLang">${tt('replyLang')}</label><select id="rLang">${Object.entries({ hi: 'हिंदी', mr: 'मराठी', en: 'English' }).map(([k, v]) => `<option value="${k}" ${d.lang === k ? 'selected' : ''}>${v}</option>`).join('')}</select></div>
+    <div class="field"><label for="rLang">${tt('replyLang')}</label><select id="rLang">${LANG_LIST.map(({ code: k, name: v }) => `<option value="${k}" ${d.lang === k ? 'selected' : ''}>${v}</option>`).join('')}</select></div>
     <div class="btns big"><button class="btn no" id="rCancel">${icon('x')}<span>${tt('cancel')}</span></button><button class="btn yes" id="rOk">${icon('check')}<span>${tt('save')}</span></button></div>
   </div></div>`;
 }
@@ -244,7 +245,7 @@ export function viewDayEnd({ lang = L(), shop = '', printing = false } = {}) {
   const s = K.dayEnd(st.customers, st.entries, new Date());
   const w = K.dayEndWords(lang), T = (k) => t(k, lang);
   const nm = (p) => K.displayName(p, lang);
-  const face = (p, size) => faceHTML(lang === 'en' ? { ...p, nameDev: null } : { ...p, name: p.nameDev || p.name }, { size }); // initial in the receipt's language
+  const face = (p, size) => faceHTML(!DEVANAGARI.has(lang) ? { ...p, nameDev: null } : { ...p, name: p.nameDev || p.name }, { size }); // initial in the receipt's language
   const when = new Date(s.date + 'T12:00:00').toLocaleDateString(LOCALE[lang], { weekday: 'long', day: 'numeric', month: 'long' });
   const line = (kind, label, side, id) => {
     const say = `${label} ${K.inr(side.total)}, ${w.n(side.count)}`;

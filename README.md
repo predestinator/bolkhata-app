@@ -18,10 +18,10 @@ Live: **https://bolkhata-app.fly.dev** (open on a phone, then Share › Add to H
 | Moment | What happens |
 |---|---|
 | First open | A greeting rotates through 16 languages saying the app has no language. Between sentences the letters dissolve into light and shadow, gather into one letter of another script, and become the next sentence. Touch and speak: it asks your language, shop name, your name and UPI ID by voice, and you can skip any of them. |
-| Every day | One big Claude-orange button. Touch anywhere: a conductor's double punch and a tap you can feel. Speak in Hindi, Marathi, English or a mix. |
+| Every day | One big Claude-orange button. Touch anywhere: a conductor's double punch and a tap you can feel. Speak in any of 11 languages (Hindi, Bengali, Marathi, Telugu, Tamil, Gujarati, Kannada, Odia, Malayalam, Punjabi, English) or a mix: the screens, replies and listening language follow the language you speak. |
 | While speaking | The deal kind shows from the first words, before the verb: goods named, "ko", "ne" or "-ने". Red with goods moving to the customer is credit; green with notes moving to the shop is payment. Dashed while guessing, solid once "उधार" or "जमा" is heard. |
 | Check | Two halves, each a full half of the screen. Tap the ticket to edit it: tap notes and coins to change the amount, faces to pick the customer. |
-| Saved | A printed ticket with a stub, the day's ticket number and a torn edge. Replies are spoken and written. |
+| Saved | A printed ticket with a stub, the day's ticket number and a torn edge. Replies are written, and spoken by an AI voice (Sarvam, when the server has its key), else by a natural phone voice, else not spoken: never a robotic voice. |
 
 ## What you can say
 
@@ -40,16 +40,17 @@ Live: **https://bolkhata-app.fly.dev** (open on a phone, then Share › Add to H
 
 | Where | Speech | When the rules can't read a sentence | Feel |
 |---|---|---|---|
-| Web (Chrome, Android, iPhone Safari) | On-device Web Speech (`processLocally`, customer names as `SpeechRecognitionPhrase`), Wispr Flow with short-lived client tokens minted by the server, or the browser's recognizer | The browser's built-in model (Prompt API) rewrites it into a plain command, which the same parser reads and you still confirm | Web Audio punch sounds; vibration on Android, the switch haptic on iOS 18+ Safari |
-| iOS app | Apple `SpeechAnalyzer` + `SpeechTranscriber` on device, `SFSpeechRecognizer` fallback | Apple Intelligence (Foundation Models, `@Generable`) | Core Haptics, generated sounds, `AVSpeechSynthesizer` |
+| Web (Chrome, Android, iPhone Safari) | AI listening (Sarvam saaras:v4 through the server's `/api/listen`: detects which of 23 Indian languages was spoken and adds an English copy) alongside on-device Web Speech for the live ticket; on-device Web Speech alone offline (`processLocally`, customer names as `SpeechRecognitionPhrase`), Wispr Flow with short-lived client tokens minted by the server, or the browser's recognizer | The browser's built-in model (Prompt API) rewrites it into a plain command, which the same parser reads and you still confirm | Web Audio punch sounds; vibration on Android, the switch haptic on iOS 18+ Safari |
+| iOS app | Apple `SpeechAnalyzer` + `SpeechTranscriber` on device (`SFSpeechRecognizer` where it lacks a language), plus the same AI listening when online | Apple Intelligence (Foundation Models, `@Generable`) | Core Haptics, generated sounds, AI voice with an on-disk cache, else a premium or enhanced `AVSpeechSynthesizer` voice |
 
-The language engine (deal sensing, commands, numbers in Hindi and Marathi, notes and coins, replies) is the same code on both: the iOS app runs `src/` bundled into `ios/BolKhata/Resources/engine.js` with JavaScriptCore (`node scripts/bundle-engine.mjs`, which checks 1,258 results match).
+The language engine (deal sensing, commands, numbers and words in all 11 languages, any Indic script to Latin for names, notes and coins, replies) is the same code on both: the iOS app runs `src/` bundled into `ios/BolKhata/Resources/engine.js` with JavaScriptCore (`node scripts/bundle-engine.mjs`, which checks 2,336 results match).
 
 ## Run it
 
 ```bash
 node server.js                    # http://localhost:8080, no dependencies, no keys needed
 fly deploy                        # app bolkhata-app, Singapore; CI deploys every push to main after tests
+fly secrets set SARVAM_API_KEY=... # optional; AI voice and AI listening in 11 languages (server-side only)
 fly secrets set WISPR_API_KEY=... # optional; the key stays on the server, browsers get 1-hour tokens
 bash ios/install.sh               # on a Mac with Xcode signed in and an iPhone connected
 ```
@@ -64,7 +65,7 @@ and proxies Wispr as a fallback. Strict CSP, ETags, JSON access logs with reques
 
 | Suite | Command | Covers |
 |---|---|---|
-| Unit | `npm test` | Parser, numbers, commands, live deal sensing word by word in three languages, notes, sounds, morph, onboarding, on-device speech and model adapters, Wispr tokens, server headers, backups, demo lines |
+| Unit | `npm test` | Parser, numbers, commands, live deal sensing word by word, all 11 languages (every string, every command type), notes, sounds, morph, onboarding, on-device speech and model adapters, Wispr tokens, server headers, backups, demo lines |
 | End to end | `CHROME=<path> npm run e2e` | The real app in headless Chrome with a fake microphone and model: onboarding, the button, live ticket, halves, notes pad, photos, typing, register, undo, AI fallback, hands-free, calendar, reminder, backup, demo, offline, 320/390/1280 px, light and dark |
 | iOS | GitHub Actions on the Xcode 27 runner | Build plus Swift Testing: engine in JavaScriptCore, backup, onboarding, AI command form |
 

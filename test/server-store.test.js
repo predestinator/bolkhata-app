@@ -26,7 +26,7 @@ test('static files: strict headers, ETag and 304, HEAD, no directory escape', as
 
 test('API: health, config, and the speech proxy refuses cleanly without a key', async () => {
   assert.equal(await (await fetch(base + '/healthz')).text(), 'ok');
-  assert.deepEqual(await (await fetch(base + '/api/config')).json(), { server: true, wispr: false });
+  assert.deepEqual(await (await fetch(base + '/api/config')).json(), { server: true, wispr: false, ai: false });
   assert.equal((await fetch(base + '/api/stt')).status, 405);
   const r = await fetch(base + '/api/stt', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
   assert.equal(r.status, 503); assert.deepEqual(await r.json(), { detail: 'key not set' });

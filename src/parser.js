@@ -1,6 +1,7 @@
 // Rule-based parser for spoken kirana ledger sentences. No network, no keys.
-import { nameKey, looseKey, translit, hasDevanagari, devDigitsToAscii, similarity } from './translit.js';
+import { nameKey, looseKey, translit, hasDevanagari, hasIndic, indicScript, devDigitsToAscii, similarity } from './translit.js';
 import { lookupNumberWord, softNumber, combine } from './numbers.js';
+import { scriptLang } from './langs.js';
 import * as L from './lexicon.js';
 
 const keySet = (arr) => new Set(arr.map(looseKey));
@@ -8,8 +9,16 @@ const S = {
   currency: keySet(L.CURRENCY), currencyStrict: keySet(L.CURRENCY_STRICT), credit: keySet(L.CREDIT_WORDS),
   payment: keySet(L.PAYMENT_WORDS), gave: keySet(L.GAVE_WORDS), query: keySet(L.QUERY_WORDS), today: keySet(L.TODAY_WORDS),
   confirm: keySet(L.CONFIRM_WORDS), cancel: keySet(L.CANCEL_WORDS), honor: keySet(L.HONORIFICS), verbDo: keySet(L.VERBS_BEFORE_DO),
-  stop: keySet(L.STOP), toWords: keySet(['ko', 'को', 'la', 'ला', 'to']),
+  stop: keySet(L.STOP), toWords: keySet(['ko', 'को', 'la', 'ला', 'to', ...L.native('to')]),
 };
+// Telugu వెయ్యి / వేయి is both "1000" and "put (it down)": at the end of a sentence that already has a number it is the verb.
+const TAIL_VERB = keySet(['వెయ్యి', 'వేయి']);
+// Case endings fused onto a name in the eight languages, longest first: [ending, 'to' | 'by' | null].
+// 'to' marks the receiver (রমেশকে, ரமேஷுக்கு, રમેશને), 'by' the giver (Gujarati ઇમરાને, Punjabi ਰਮੇਸ਼ਨੇ).
+const NATIVE_SUFFIX = Object.fromEntries(L.NATIVE_LANGS.map((l) => {
+  const list = [...L.nativeOf(l, 'dative').map((x) => [x, 'to']), ...L.nativeOf(l, 'ergative').map((x) => [x, 'by']), ...L.nativeOf(l, 'suffix').map((x) => [x, null])];
+  return [l, list.sort((a, b) => b[0].length - a[0].length)];
+}));
 const UNIT_OF = new Map(); for (const [u, ws] of Object.entries(L.UNITS)) ws.forEach((w) => UNIT_OF.set(looseKey(w), u));
 const ITEM_OF = new Map(); for (const [k, v] of Object.entries(L.ITEMS)) v.w.forEach((w) => ITEM_OF.set(looseKey(w), k));
 const DAL_VERB_NEXT = keySet(['do', 'de', 'dena', 'diya', 'dijiye', 'दो', 'दे', 'देना', 'दिया', 'दीजिए']);
@@ -21,14 +30,21 @@ const HI_MARK = keySet(['है', 'कितना', 'कितने', 'लि�
 const EN_MARK = keySet(['how', 'much', 'owe', 'owes', 'balance', 'write', 'give', 'add', 'paid', 'rice', 'sugar', 'rupees', 'yes', 'no', 'kg', 'credit', 'the', 'for', 'to']);
 
 export function tokenize(text) {
-  let s = devDigitsToAscii(String(text || '')).toLowerCase();
+  // native digits of every Indic script -> ASCII; a zero-width joiner is part of a letter (Malayalam, Bengali), so it goes
+  let s = devDigitsToAscii(String(text || '')).replace(/\u200D/g, '').toLowerCase();
   s = s.replace(/(\d),(?=\d)/g, '$1').replace(/₹/g, ' ₹ ');
   s = s.replace(/[^\p{L}\p{M}\p{N}₹.]+/gu, ' ').replace(/(?<!\d)\.|\.(?!\d)/g, ' ');
   s = s.replace(/(\d)(?=[^\d.\s])/g, '$1 ').replace(/([^\d.\s])(?=\d)/g, '$1 ');
   return s.split(/\s+/).filter(Boolean);
 }
 
+/**
+ * The speaker's language: the script decides for Bengali, Tamil, Telugu, Gujarati, Kannada, Odia, Malayalam and
+ * Punjabi; Devanagari is Hindi or Marathi by its words; Latin is English, Hindi or Marathi by its words, else fallback.
+ */
 export function detectLang(text, tokens = tokenize(text), fallback = 'hi') {
+  const sl = scriptLang(text);
+  if (sl && sl !== 'hi' && sl !== 'en') return sl;
   let mr = 0, hi = 0, en = 0;
   for (const t of tokens) { const k = looseKey(t); if (MR_MARK.has(k)) mr++; if (HI_MARK.has(k)) hi++; if (EN_MARK.has(k)) en++; }
   if (hasDevanagari(text)) return mr > hi ? 'mr' : 'hi';
@@ -52,6 +68,7 @@ function classify(tokens) {
       const pk = prev ? looseKey(prev) : null;
       if (!next || (pk && S.verbDo.has(pk) && !numberish(next)) || (nk && (S.stop.has(nk) || S.credit.has(nk) || S.payment.has(nk)) && !S.currency.has(nk))) return { t, k, cls: 'stop' };
     }
+    if (TAIL_VERB.has(k) && !next && tokens.slice(0, i).some((w) => !!lookupNumberWord(w))) return { t, k, cls: 'stop' };
     const n = lookupNumberWord(t);
     if (n && !(S.stop.has(k) && k !== 'do')) return { t, k, cls: 'num', n };
     if (S.confirm.has(k) && tokens.length <= 3) return { t, k, cls: 'confirm' };
@@ -85,36 +102,76 @@ function stripSuffix(t) {
   return out;
 }
 
+// Tamil, Telugu, Kannada and Malayalam write a consonant-final name with a virama (ரமேஷ்); an ending that begins with a
+// vowel sign replaces it (ரமேஷுக்கு), so taking the ending off puts the virama back.
+const VIRAMA_AT = { ta: '\u0BCD', te: '\u0C4D', kn: '\u0CCD', ml: '\u0D4D' };
+const isSign = (ch) => { const c = ch.charCodeAt(0) & 0x7F; return c >= 0x3E && c <= 0x4C; };
+function unsuffix(t, s, sc) {
+  const v = t.slice(0, -s.length);
+  return VIRAMA_AT[sc] && isSign(s[0]) ? v + VIRAMA_AT[sc] : v;
+}
+/** A name token and the forms it may have under a case ending: [{ v, dir }]. Two endings deep for the eight languages. */
+function variants(t) {
+  const sc = indicScript(t);
+  if (!sc) return stripSuffix(t).map((v) => ({ v, dir: null }));
+  const out = [{ v: t, dir: null }], list = NATIVE_SUFFIX[sc] || [];
+  for (const [s, dir] of list) {
+    if (!(t.length > s.length + 2 && t.endsWith(s))) continue;
+    const v = unsuffix(t, s, sc);
+    out.push({ v, dir });
+    for (const [s2] of list) if (v.length > s2.length + 2 && v.endsWith(s2)) out.push({ v: unsuffix(v, s2, sc), dir });
+  }
+  return out;
+}
+/** The receiver ('to') or giver ('by') marked by the longest case ending on a word in one of the eight languages. */
+export function fusedDir(t, strict = false) {
+  for (const [s, dir] of NATIVE_SUFFIX[indicScript(t)] || []) {
+    if (!dir || (strict && s.length < 2)) continue;
+    if (t.length > s.length + 2 && t.endsWith(s)) return dir;
+  }
+  return null;
+}
+/** A word without its case ending (রমেশকে -> রমেশ); words not in the eight languages come back as they are. */
+export function nativeStem(t) {
+  const sc = indicScript(t);
+  for (const [s] of NATIVE_SUFFIX[sc] || []) if (t.length > s.length + 2 && t.endsWith(s)) return unsuffix(t, s, sc);
+  return t;
+}
+const dropA = (k) => k.replace(/(?<=[^aeiou])a(?=[^aeiou])/g, '');
+
 export function matchCustomer(cands, customers) {
   // cands: [{t, i}] unclaimed word tokens in order.
   let best = null, second = 0;
   for (const c of customers) {
     const { first, full } = customerKeys(c);
-    let score = 0, used = [];
+    let score = 0, used = [], dir = null;
     cands.forEach((w, j) => {
-      for (const v of stripSuffix(w.t)) {
+      // Bengali, Odia and Gurmukhi spell names with inherent vowels Latin leaves out (ਲਕਸ਼ਮੀ "lakashami"): compare without them too.
+      const nat = !!indicScript(w.t);
+      const sim2 = (a, b) => (nat ? Math.max(similarity(a, b), similarity(dropA(a), dropA(b))) : similarity(a, b));
+      for (const { v, dir: d } of variants(w.t)) {
         const k = nameKey(v);
         if (k.length < 2) continue;
         for (const f of first) {
           const isLast = f.endsWith('#last'), fk = f.replace('#last', '');
-          const sim = similarity(k, fk) - (isLast ? 0.08 : 0);
-          if (sim > score) { score = sim; used = [w.i]; }
+          const sim = sim2(k, fk) - (isLast ? 0.08 : 0);
+          if (sim > score) { score = sim; used = [w.i]; dir = d; }
         }
         const nx = cands[j + 1];
-        if (nx && nx.i === w.i + 1) for (const fu of full) {
-          const sim = similarity(k + nameKey(nx.t), fu) + 0.05;
-          if (sim > score) { score = sim; used = [w.i, nx.i]; }
+        if (nx && nx.i === w.i + 1) for (const nv of (indicScript(nx.t) ? variants(nx.t) : [{ v: nx.t, dir: null }])) for (const fu of full) {
+          const sim = similarity(k + nameKey(nv.v), fu) + 0.05;
+          if (sim > score) { score = sim; used = [w.i, nx.i]; dir = nv.dir; }
         }
       }
     });
-    if (!best || score > best.score) { second = best ? best.score : 0; best = { customer: c, score, used }; }
+    if (!best || score > best.score) { second = best ? best.score : 0; best = { customer: c, score, used, dir }; }
     else if (score > second) second = score;
   }
   if (!best || best.score < 0.72) return null;
   return { ...best, score: Math.min(1, best.score), ambiguous: best.score - second < 0.06 };
 }
 
-const cap = (s) => (hasDevanagari(s) ? s : s.charAt(0).toUpperCase() + s.slice(1));
+const cap = (s) => (hasIndic(s) ? s : s.charAt(0).toUpperCase() + s.slice(1));
 
 export function parseUtterance(text, customers = [], opts = {}) {
   const raw = String(text || '').trim();
@@ -154,7 +211,7 @@ export function parseUtterance(text, customers = [], opts = {}) {
     const def = L.ITEMS[c.item];
     items.push({ key: c.item, name: def[lang] || def.hi, qty: q ? q.value : null, unit: q ? q.unit : null });
   });
-  for (const g of groups) if (g.role === 'qty' && !claimed.has(g)) items.push({ key: 'saman', name: { hi: 'सामान', mr: 'सामान', en: 'goods' }[lang], qty: g.value, unit: g.unit });
+  for (const g of groups) if (g.role === 'qty' && !claimed.has(g)) items.push({ key: 'saman', name: L.GOODS[lang] || L.GOODS.hi, qty: g.value, unit: g.unit });
 
   const amountGroups = groups.filter((g) => g.role === 'amount');
   const loose = groups.filter((g) => !g.role);
@@ -166,14 +223,21 @@ export function parseUtterance(text, customers = [], opts = {}) {
   const words = C.map((c, i) => ({ ...c, i })).filter((c) => c.cls === 'word' || c.cls === 'curSoft');
   let customer = null;
   const m = matchCustomer(words, customers);
-  if (m) customer = { id: m.customer.id, name: m.customer.name, score: +m.score.toFixed(2), ambiguous: m.ambiguous, isNew: false };
-  else {
+  // Receiver or giver marked by a case ending on the name (Bengali -কে, Tamil -க்கு, Gujarati -ને / -ે, ...).
+  let dir = null;
+  if (m) {
+    customer = { id: m.customer.id, name: m.customer.name, score: +m.score.toFixed(2), ambiguous: m.ambiguous, isNew: false };
+    dir = m.dir;
+    const nx = C[Math.max(...m.used) + 1]; // the ending may sit on the surname: ரமேஷ் பாட்டீலுக்கு
+    if (!dir && nx && nx.cls === 'word') dir = fusedDir(nx.t);
+  } else {
     const w = words.filter((x) => x.cls === 'word');
     if (w.length) {
       const nameToks = [w[0]];
       if (w[1] && w[1].i === w[0].i + 1) nameToks.push(w[1]);
-      const name = nameToks.map((x) => cap(stripSuffix(x.t).slice(-1)[0])).join(' ');
+      const name = nameToks.map((x) => cap(indicScript(x.t) ? nativeStem(x.t) : stripSuffix(x.t).slice(-1)[0])).join(' ');
       customer = { id: null, name, score: 0, isNew: true };
+      dir = fusedDir(nameToks[nameToks.length - 1].t);
     }
   }
 
@@ -185,17 +249,18 @@ export function parseUtterance(text, customers = [], opts = {}) {
     }
     return { ...base, intent: 'balance', customer, missing: [] };
   }
+  const dirOut = dir ? { dir } : {};
 
   let type = 'credit';
-  const toSomeone = C.some((c) => S.toWords.has(c.k));
+  const toSomeone = C.some((c) => S.toWords.has(c.k)) || dir === 'to';
   if (has('pay')) type = 'payment';
   else if (has('gave') && !items.length && !toSomeone && !has('credit')) type = 'payment';
 
   const missing = [];
   if (!customer) missing.push('customer');
   if (amount == null) missing.push('amount');
-  if (!has('credit') && !has('pay') && !has('gave') && amount == null && !items.length) return { ...base, intent: 'unknown', customer, missing };
-  return { ...base, intent: 'entry', customer, items, amount, type, missing, date: opts.now || new Date().toISOString() };
+  if (!has('credit') && !has('pay') && !has('gave') && amount == null && !items.length) return { ...base, intent: 'unknown', customer, missing, ...dirOut };
+  return { ...base, intent: 'entry', customer, items, amount, type, missing, ...dirOut, date: opts.now || new Date().toISOString() };
 }
 
 export { translit };

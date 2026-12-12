@@ -7,17 +7,22 @@ import { cashHTML } from './cash.js';
 import { photoURL } from './photos.js';
 import { t } from './i18n.js';
 import { sameDay } from './calendar.js';
+import { LANG_LIST, scriptLang } from './langs.js';
 
 export const $ = (s, r = document) => r.querySelector(s);
 export const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-export const LOCALE = { hi: 'hi-IN', mr: 'mr-IN', en: 'en-IN' };
+export const LOCALE = Object.fromEntries(LANG_LIST.map((l) => [l.code, l.bcp47]));
+/** Languages written in Devanagari show a customer's Devanagari name; every other language shows the Latin one. */
+export const DEVANAGARI = new Set(['hi', 'mr']);
+/** A customer's native-script name is shown when it is in the script of the app's language (Devanagari for hi and mr). */
+const native = (c) => !!c.nameDev && scriptLang(c.nameDev) === (DEVANAGARI.has(L()) ? 'hi' : L());
 export const L = () => st.settings.lang || 'hi';
 export const tt = (k) => t(k, L());
 export const cust = (id) => st.customers.find((c) => c.id === id);
 export const bal = (id) => K.balanceOf(st.entries, id);
-export const nameOf = (c) => (L() === 'en' || !c.nameDev ? c.name : c.nameDev);
-export const altName = (c) => (L() === 'en' || !c.nameDev ? c.nameDev || '' : c.name);
+export const nameOf = (c) => (native(c) ? c.nameDev : c.name);
+export const altName = (c) => (native(c) ? c.name : c.nameDev || '');
 export const firstName = (c) => nameOf(c).split(/\s+/)[0];
 export const amtCls = (b) => (b > 0 ? 'out' : b < 0 ? 'in' : '');
 
@@ -34,7 +39,7 @@ export const initial = (s) => { const x = String(s || '?').trim(); if (!x) retur
 export function faceHTML(c, { size = 'm', ghost = false, numId = '' } = {}) {
   if (!c) return `<span class="face s-${size} ghost" aria-hidden="true"><span class="ini">?</span><span class="fno"${numId ? ` id="${numId}"` : ''}>?</span></span>`;
   const img = c.id && photoURL(c.id);
-  const letter = initial(L() === 'en' || !c.nameDev ? c.name : c.nameDev);
+  const letter = initial(native(c) ? c.nameDev : c.name);
   return `<span class="face s-${size}${ghost ? ' ghost' : ''}" style="--hue:${faceHue(c.no)}" aria-hidden="true">${img ? `<img src="${img}" alt="">` : `<span class="ini">${esc(letter)}</span>`}<span class="fno"${numId ? ` id="${numId}"` : ''}>${c.no ?? '?'}</span></span>`;
 }
 

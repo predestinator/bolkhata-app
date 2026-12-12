@@ -1,16 +1,64 @@
-// Speech in and out. One microphone loop for every source (mic, Wispr, the demo's scripted sentences), and a
+// Speech in and out. One microphone loop for every source (mic, AI, Wispr, the demo's scripted sentences), and a
 // speaker that pauses the microphone while the phone talks, so the app never hears its own voice.
+//
+// Talking back. A robotic voice is worse than none, so a reply is spoken by the AI voice (Sarvam, through our
+// server's POST api/tts), or by a natural device voice, or only written on screen. Voice modes (st.settings.voice):
+//   'auto'    default. AI voice when online and api/config says ai; else a natural device voice for the language
+//             (ondevice.js goodVoice); else text only. An AI failure, or no audio within 4 s, falls back the same way.
+//   'ai'      AI voice or text only, never a device voice.
+//   'device'  the device's speech engine only (the best voice it has, even a basic one); never the network.
+//   'text'    never speaks.
+// st.settings.speak === false still silences everything.
+//
+// API for app.js (existing exports keep their behaviour):
+//   initVoice(hooks)            hooks, all optional:
+//       onInterim(text)                    live words while listening
+//       onFinal(text, via, heard?)         via 'voice' | 'stream'; heard (AI listening only, else undefined):
+//                                          { text, lang, aiLang, prob, english, source: 'ai' | 'browser' }
+//                                          lang = our code of the language that was spoken (null if unknown or
+//                                          source 'browser'): switch the UI language from it; english = the same
+//                                          sentence in English (null when unavailable).
+//       onState('live' | 'idle', providerId)
+//       onError(code)                      'nomic' | 'nokey' | 'nolocal' | 'not-allowed' | 'audio-capture' | other
+//       onSpeak(text)                      a reply is being said (written on screen by the caller)
+//       onWorking(bool)                    new: true while a finished recording is with the AI (about 1-2 s)
+//       onVoiceStatus(status)              new: voiceStatus() changed (voices loaded, online/offline, AI fell back)
+//   listen(force?) / stopListening() / toggleMic() / stream(text, { wordMs }) / isListening() / isSpeaking() /
+//   providerId() ('ai' | 'local' | 'browser' | 'wispr' | 'script' | null) / local() / refreshCaps() / caps() /
+//   setLocalState(s) / spokenLog / LOCALES                                            unchanged
+//   speak(text, lang?, { quiet }) -> Promise   resolves when said (or at once when text only); a newer speak()
+//                                              cancels the one playing
+//   stopSpeaking()                             stops whatever is being said now
+//   setVoiceMode('auto' | 'ai' | 'device' | 'text') -> the mode now in force; writes st.settings.voice (caller saves)
+//   voiceMode() -> mode
+//   voiceStatus(lang?) -> { mode, effective: 'ai' | 'device' | 'text', deviceVoice: name | null, ai: bool,
+//                           last: 'ai' | 'device' | 'text' | null }   effective = what the next reply in lang would use;
+//                           ai = the AI voice can be used right now; last = what the previous reply actually used
+//   prefetchSpeech(text, lang?) -> Promise<bool>   warms the AI voice for a likely next reply (e.g. "कितने रुपये?"
+//                                                  while a ticket has no amount); no-op unless it would be AI
+//   unlockAudio()                              call from a tap if needed; done automatically on the first tap
+//   chooseVoice({...}) -> 'ai' | 'device' | 'text'   the pure decision, exported for tests
 import { st } from './store.js';
 import * as STT from './stt.js';
-import { STT_TAG } from './i18n.js';
-import { localSpeech } from './ondevice.js';
+import { LANG, LANG_LIST, isLang } from './langs.js';
+import { localSpeech, goodVoice, anyVoice } from './ondevice.js';
 
-const LOCALE = { hi: 'hi-IN', mr: 'mr-IN', en: 'en-IN' };
-const lang = () => st.settings.lang || 'hi';
+export const LOCALES = Object.fromEntries(LANG_LIST.map((l) => [l.code, l.bcp47]));
+export const VOICE_MODES = ['auto', 'ai', 'device', 'text'];
+/** Timings and limits of the AI voice (adjustable in tests). */
+export const AI_VOICE = { waitMs: 4000, fetchMs: 15000, backoffMs: 30000, noAiBackoffMs: 600000, maxChars: 1000, cacheEntries: 60, cacheBytes: 6e6 };
 
-let hooks = { onInterim() {}, onFinal() {}, onState() {}, onError() {}, onSpeak() {} };
+const code = (l) => (isLang(l) ? l : 'hi');
+const lang = () => code(st.settings.lang || 'hi');
+const tagOf = (l) => LOCALES[code(l)];
+const online = () => globalThis.navigator?.onLine !== false;
+const hasSynth = () => !!globalThis.speechSynthesis && typeof globalThis.SpeechSynthesisUtterance === 'function';
+const clean = (text) => String(text ?? '').replace(/\s+/g, ' ').trim();
+
+let hooks = { onInterim() {}, onFinal() {}, onState() {}, onError() {}, onSpeak() {}, onWorking() {}, onVoiceStatus() {} };
 let provider = null, listening = false, userStopped = false, speaking = false, resumeAfterSpeech = false, nextProvider = null;
-let localState = 'unsupported', cfg = { wispr: false, server: false };
+let localState = 'unsupported', cfg = { wispr: false, server: false, ai: false };
+let aiBlockedUntil = 0, lastVoice = null, speechSeq = 0, current = null, stopAudio = null, wired = false;
 
 export const spokenLog = (globalThis.__spoken = []);
 export const isListening = () => listening;
@@ -18,12 +66,24 @@ export const isSpeaking = () => speaking;
 export const providerId = () => provider?.id || null;
 export const local = () => localState;
 
-export function initVoice(h) { hooks = { ...hooks, ...h }; }
+export function initVoice(h) {
+  hooks = { ...hooks, ...h };
+  if (wired) return;
+  wired = true;
+  const g = globalThis;
+  g.speechSynthesis?.addEventListener?.('voiceschanged', emitStatus);
+  g.addEventListener?.('online', emitStatus);
+  g.addEventListener?.('offline', emitStatus);
+  for (const ev of ['pointerup', 'keydown']) g.document?.addEventListener?.(ev, () => { if (cfg.ai) unlockAudio(); }, { capture: true, passive: true });
+}
 
-/** Re-checks what the device can do: server Wispr key, on-device speech for the current language. */
+function emitStatus() { try { hooks.onVoiceStatus(voiceStatus()); } catch (e) { console.warn('voice status', e); } }
+
+/** Re-checks what the device can do: server keys (Wispr, AI), on-device speech for the current language. */
 export async function refreshCaps() {
-  cfg = await STT.serverConfig();
-  localState = await localSpeech(STT_TAG[lang()]);
+  cfg = { ai: false, ...(await STT.serverConfig()) };
+  localState = await localSpeech(tagOf(lang()));
+  emitStatus();
   return { cfg, localState };
 }
 export const caps = () => ({ cfg, localState });
@@ -38,13 +98,14 @@ export function listen(force) {
   provider = force || nextProvider || STT.pickProvider(st.settings.stt || 'auto', cfg, localState);
   nextProvider = null;
   if (['browser', 'local'].includes(provider.id) && !STT.browserSupported()) { hooks.onError('nomic'); return false; }
-  if (globalThis.speechSynthesis) speechSynthesis.cancel();
+  stopSpeaking();
   listening = true; state('live');
   const hints = st.customers.flatMap((c) => [c.name, c.nameDev, c.name.split(' ')[0]].filter(Boolean));
   provider.start({
-    lang: STT_TAG[lang()], hints,
+    lang: tagOf(lang()), hints, keyterms: STT.keytermsFrom(st.customers),
     onInterim: (t) => hooks.onInterim(t || ''),
-    onFinal: (t) => hooks.onFinal(t, provider?.id === 'script' ? 'stream' : 'voice'),
+    onFinal: (t, heard) => hooks.onFinal(t, provider?.id === 'script' ? 'stream' : 'voice', heard),
+    onWorking: (on) => hooks.onWorking(!!on),
     onError: (e) => {
       if (e === 'key not set') { nextProvider = STT.browserProvider(); return hooks.onError('nokey'); }
       if (provider?.id === 'local' && ['language-not-supported', 'service-not-allowed', 'not-allowed-local'].includes(e)) { localState = 'unavailable'; nextProvider = STT.browserProvider(); return hooks.onError('nolocal'); }
@@ -82,33 +143,200 @@ export function stream(text, { wordMs = 320 } = {}) {
   });
 }
 
-function pickVoice(tag) {
-  const vs = speechSynthesis.getVoices();
-  const ok = (v) => v.lang === tag || v.lang?.replace('_', '-') === tag;
-  return vs.find((v) => ok(v) && v.localService) || vs.find(ok) || vs.find((v) => v.lang?.startsWith(tag.slice(0, 2)))
-    || (tag === 'mr-IN' ? vs.find((v) => v.lang === 'hi-IN') : null) || null;
+// ---------- choosing a voice ----------
+/**
+ * The voice for one reply. mode: a VOICE_MODES value; speakOn: talk-back is on; ai: the AI voice can say this text now;
+ * good: a natural device voice exists for the language; synth: the device has a speech engine.
+ */
+export function chooseVoice({ mode = 'auto', speakOn = true, ai = false, good = false, synth = false } = {}) {
+  if (!speakOn || mode === 'text') return 'text';
+  if (mode === 'ai') return ai ? 'ai' : 'text';
+  if (mode === 'device') return synth ? 'device' : 'text';
+  return ai ? 'ai' : good && synth ? 'device' : 'text';
 }
 
-/** Says text aloud in lang. Resolves when finished (or after a timeout if the engine never reports). */
-export function speak(text, l = lang(), { quiet = false } = {}) {
-  const tag = LOCALE[l] || 'hi-IN';
-  spokenLog.push({ text, lang: tag });
-  if (!quiet) hooks.onSpeak(text);
-  return new Promise((done) => {
-    if (!st.settings.speak || !globalThis.speechSynthesis) return done();
-    if (listening && provider?.id !== 'script') { resumeAfterSpeech = true; userStopped = true; provider.stop(); }
-    const u = new SpeechSynthesisUtterance(text.replace(/₹/g, '₹ '));
-    u.lang = tag; u.rate = 0.95; u.voice = pickVoice(tag);
-    let finished = false;
-    const finish = () => {
-      if (finished) return; finished = true; speaking = false; done();
-      if (resumeAfterSpeech) { resumeAfterSpeech = false; if (st.settings.handsFree) setTimeout(() => listen(), 250); }
+export const voiceMode = () => (VOICE_MODES.includes(st.settings.voice) ? st.settings.voice : 'auto');
+
+/** Sets the talk-back mode (kept in st.settings.voice; the caller saves). Unknown modes are ignored. */
+export function setVoiceMode(m) {
+  if (!VOICE_MODES.includes(m)) return voiceMode();
+  st.settings.voice = m;
+  if (m === 'text') stopSpeaking();
+  emitStatus();
+  return m;
+}
+
+const aiUsable = () => !!cfg.ai && online() && Date.now() >= aiBlockedUntil && typeof globalThis.fetch === 'function'
+  && typeof globalThis.Audio === 'function' && typeof globalThis.URL?.createObjectURL === 'function';
+
+function plan(c, say = '') {
+  return chooseVoice({ mode: voiceMode(), speakOn: !!st.settings.speak, ai: aiUsable() && !!LANG[c]?.ai && say.length <= AI_VOICE.maxChars,
+    good: !!goodVoice(c), synth: hasSynth() });
+}
+
+export function voiceStatus(l = lang()) {
+  const c = code(l), mode = voiceMode();
+  const dv = mode === 'device' ? anyVoice(c) : goodVoice(c);
+  return { mode, effective: plan(c), deviceVoice: dv?.name || null, ai: aiUsable(), last: lastVoice };
+}
+
+// ---------- the AI voice ----------
+const clientCache = new Map(); // `${lang}\n${text}` -> Blob, so a repeated phrase plays at once
+let clientBytes = 0;
+const pendingTts = new Map();
+
+function remember(key, blob) {
+  if (clientCache.has(key)) clientBytes -= clientCache.get(key).size;
+  clientCache.set(key, blob); clientBytes += blob.size;
+  while (clientCache.size > AI_VOICE.cacheEntries || clientBytes > AI_VOICE.cacheBytes) {
+    const [k, b] = clientCache.entries().next().value; clientCache.delete(k); clientBytes -= b.size;
+  }
+}
+
+/** The spoken sentence as audio: from this tab's cache, an identical request in flight, or POST api/tts. */
+function ttsBlob(text, c) {
+  const key = `${c}\n${text}`;
+  const hit = clientCache.get(key);
+  if (hit) { clientCache.delete(key); clientCache.set(key, hit); return Promise.resolve(hit); }
+  if (pendingTts.has(key)) return pendingTts.get(key);
+  const ctrl = new AbortController(), t = setTimeout(() => ctrl.abort(), AI_VOICE.fetchMs);
+  const p = fetch('api/tts', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text, lang: c }), signal: ctrl.signal })
+    .then(async (r) => {
+      if (!r.ok) throw Object.assign(new Error('tts ' + r.status), { status: r.status, retryAfter: Number(r.headers?.get?.('retry-after')) || 0 });
+      const b = await r.blob();
+      if (!b.size) throw new Error('tts empty');
+      remember(key, b);
+      return b;
+    })
+    .finally(() => { clearTimeout(t); pendingTts.delete(key); });
+  p.catch(() => {}); // a speak() that stopped waiting must not leave an unhandled rejection
+  pendingTts.set(key, p);
+  return p;
+}
+
+function noteAiFailure(e) {
+  if (e?.status === 400 || e?.name === 'NotAllowedError') return; // this text was refused, or autoplay: not the AI's fault
+  if (e?.status === 503) aiBlockedUntil = Date.now() + AI_VOICE.noAiBackoffMs;
+  else if (e?.status === 429) aiBlockedUntil = Date.now() + Math.min(600, e.retryAfter || 60) * 1000;
+  else aiBlockedUntil = Date.now() + AI_VOICE.backoffMs;
+}
+
+let audioEl = null, unlocked = false;
+const audio = () => (audioEl ??= typeof globalThis.Audio === 'function' ? new globalThis.Audio() : null);
+let silent = null;
+const silentClip = () => (silent ??= 'data:audio/wav;base64,' + STT.toBase64(STT.encodeWav(new Float32Array(800), 8000)));
+
+/** Lets later replies play without a tap on browsers that need one (iOS): plays a short silence from a user gesture. */
+export function unlockAudio() {
+  const el = audio();
+  if (!el || unlocked || stopAudio) return;
+  unlocked = true;
+  try { el.src = silentClip(); el.play()?.catch?.(() => { unlocked = false; }); } catch { unlocked = false; }
+}
+
+const slowError = () => Object.assign(new Error('no audio in time'), { name: 'AbortError', slow: true });
+
+/** Plays a blob on the shared audio element. Rejects when it has not started within startWithin ms. */
+function playBlob(blob, startWithin, chars) {
+  const el = audio();
+  if (!el) return Promise.reject(new Error('no audio element'));
+  const url = URL.createObjectURL(blob);
+  return new Promise((resolve, reject) => {
+    let started = false, settled = false, safety = 0;
+    const end = (err) => {
+      if (settled) return; settled = true;
+      clearTimeout(startT); clearTimeout(safety);
+      el.onplaying = el.onended = el.onerror = null;
+      if (stopAudio === stop) stopAudio = null;
+      try { URL.revokeObjectURL(url); } catch { /* already revoked */ }
+      if (err) reject(err); else resolve();
     };
-    u.onend = u.onerror = finish;
-    speaking = true;
-    speechSynthesis.cancel(); speechSynthesis.speak(u);
-    setTimeout(finish, Math.min(20000, 2500 + text.length * 90));
+    const stop = () => { try { el.pause(); } catch { /* not playing */ } end(); };
+    stopAudio = stop;
+    const startT = setTimeout(() => { if (!started) { try { el.pause(); } catch {} end(slowError()); } }, startWithin);
+    el.onplaying = () => { if (started) return; started = true; clearTimeout(startT); safety = setTimeout(stop, Math.min(60000, 4000 + chars * 150)); };
+    el.onended = () => end();
+    el.onerror = () => end(started ? null : new Error('audio error'));
+    try { el.src = url; const pr = el.play(); pr?.catch?.((e) => end(started ? null : e)); } catch (e) { end(e); }
   });
 }
 
-export const LOCALES = LOCALE;
+/** Says text with the AI voice. Rejects (so the caller falls back) on any failure or when no audio starts in time. */
+async function playAI(text, c, isCurrent) {
+  const deadline = Date.now() + AI_VOICE.waitMs;
+  let timer;
+  const blob = await Promise.race([ttsBlob(text, c), new Promise((_, no) => { timer = setTimeout(() => no(slowError()), AI_VOICE.waitMs); })])
+    .finally(() => clearTimeout(timer));
+  if (!isCurrent()) return;
+  await playBlob(blob, Math.max(500, deadline - Date.now()), text.length);
+}
+
+/** Warms the AI voice (this tab and the server cache) for a sentence likely to be said next. */
+export function prefetchSpeech(text, l = lang()) {
+  const c = code(l), say = clean(text);
+  if (!say || plan(c, say) !== 'ai') return Promise.resolve(false);
+  return ttsBlob(say, c).then(() => true, (e) => { noteAiFailure(e); return false; });
+}
+
+// ---------- speaking ----------
+function speakDevice(text, tag, voice, finish) {
+  let safety = 0;
+  const end = () => { clearTimeout(safety); finish(); };
+  const u = new SpeechSynthesisUtterance(text.replace(/₹/g, '₹ '));
+  u.lang = tag; u.rate = 0.95; u.voice = voice || null;
+  u.onend = u.onerror = end;
+  try { speechSynthesis.cancel(); speechSynthesis.speak(u); } catch { return end(); }
+  safety = setTimeout(end, Math.min(20000, 2500 + text.length * 90)); // engines that never report the end
+}
+
+/** Stops whatever is being said now. */
+export function stopSpeaking() {
+  const c = current; current = null;
+  if (c) c.cancel(); else stopAudio?.();
+  try { globalThis.speechSynthesis?.cancel(); } catch { /* no engine */ }
+}
+
+/** Says text aloud in lang (see the voice modes above). Resolves when finished, or at once when it is text only. */
+export function speak(text, l = lang(), { quiet = false } = {}) {
+  const c = code(l), tag = tagOf(c), say = clean(text);
+  const via = say ? plan(c, say) : 'text';
+  spokenLog.push({ text, lang: tag, voice: via });
+  if (!quiet) hooks.onSpeak(text);
+  return new Promise((done) => {
+    if (via === 'text') { lastVoice = 'text'; return done(); }
+    if (listening && provider?.id !== 'script') { resumeAfterSpeech = true; userStopped = true; provider.stop(); }
+    const seq = ++speechSeq;
+    const prev = current; current = null; prev?.cancel();
+    let finished = false;
+    const mine = () => seq === speechSeq && !finished;
+    const finish = () => {
+      if (finished) return; finished = true; done();
+      if (seq !== speechSeq) return; // a newer reply took over: it owns `speaking` and the mic resume
+      speaking = false; current = null;
+      if (resumeAfterSpeech) { resumeAfterSpeech = false; if (st.settings.handsFree) setTimeout(() => listen(), 250); }
+    };
+    const viaDevice = (voice) => {
+      lastVoice = 'device';
+      current = { cancel: () => { try { speechSynthesis.cancel(); } catch {} finish(); } };
+      speakDevice(say, tag, voice, finish);
+    };
+    speaking = true;
+    if (via === 'device') return viaDevice(voiceMode() === 'device' ? anyVoice(c) : goodVoice(c));
+    current = { cancel: () => { stopAudio?.(); finish(); } };
+    playAI(say, c, mine).then(() => { if (mine()) lastVoice = 'ai'; finish(); }, (e) => {
+      if (!mine()) return finish();
+      noteAiFailure(e);
+      const fallback = voiceMode() === 'auto' && hasSynth() ? goodVoice(c) : null;
+      emitStatus();
+      if (fallback) return viaDevice(fallback);
+      lastVoice = 'text'; finish();
+    });
+  });
+}
+
+/** Test hook: forget caches, back-off and the server's answer. */
+export function _resetVoice({ ai } = {}) {
+  clientCache.clear(); clientBytes = 0; pendingTts.clear();
+  aiBlockedUntil = 0; lastVoice = null; unlocked = false; audioEl = null; stopAudio = null; current = null; speaking = false;
+  if (ai !== undefined) cfg = { ...cfg, ai: !!ai };
+}

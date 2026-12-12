@@ -8,18 +8,23 @@
 //   goods named              -> credit (goods leave the shop)
 //   "ko" / "la" after a name -> credit (given to someone)
 //   "ne" / "-ने" after a name -> payment (someone paid)
-// An explicit word (udhaar, likh, jama, bhare, paid ...) makes it firm.
+// The eight other languages mark the same with case endings: Bengali -কে, Tamil -க்கு, Telugu కి, Gujarati -ને, Kannada
+// -ಗೆ, Odia -କୁ, Malayalam -ന് / -ക്ക്, Punjabi ਨੂੰ (receiver); Punjabi ਨੇ, Gujarati -એ / -ે (giver).
+// An explicit word (udhaar, likh, jama, bhare, paid, ধার, கடன், జమ ...) makes it firm.
 import { interpret, W } from './commands.js';
-import { tokenize } from './parser.js';
+import { tokenize, fusedDir } from './parser.js';
 import { looseKey, hasDevanagari } from './translit.js';
 import * as L from './lexicon.js';
 
 const ks = (arr) => new Set(arr.map(looseKey));
-const CREDIT = ks(L.CREDIT_WORDS.filter((w) => !['baaki', 'बाकी', 'khate', 'khata', 'खाते', 'खाता'].includes(w)));
+const SOFT = new Set(L.SOFT_CREDIT);
+const CREDIT = ks(L.CREDIT_WORDS.filter((w) => !SOFT.has(w)));
 const PAYMENT = ks(L.PAYMENT_WORDS);
 const GAVE = ks(L.GAVE_WORDS);
-const TO = ks(['ko', 'को', 'la', 'ला', 'to']);
-const BY = ks(['ne', 'ने', 'नी', 'ni', 'from']);
+const TO = ks(['ko', 'को', 'la', 'ला', 'to', ...L.native('to')]);
+const BY = ks(['ne', 'ने', 'नी', 'ni', 'from', ...L.native('by')]);
+// Case endings count only on words before the first number: the name comes first in every one of these languages.
+const beforeNumber = (toks) => { const i = toks.findIndex((t) => /^\d/.test(t)); return i < 0 ? toks : toks.slice(0, i); };
 
 export const KINDS = ['credit', 'payment', 'register', 'balance', 'remind', 'undo', 'period', 'close', 'dues', 'open', 'confirm', 'cancel'];
 export const FIRM = 0.75;
@@ -34,8 +39,9 @@ export function cues(text) {
     credit: any(CREDIT),
     payment: any(PAYMENT),
     gave: any(GAVE),
-    to: any(TO) || toks.some((t) => hasDevanagari(t) && t.length > 2 && t.endsWith('ला')),
-    by: any(BY) || toks.some((t) => hasDevanagari(t) && t.length > 2 && /(ने|नी)$/.test(t) && !PAYMENT.has(looseKey(t))),
+    to: any(TO) || toks.some((t) => hasDevanagari(t) && t.length > 2 && t.endsWith('ला')) || beforeNumber(toks).some((t) => fusedDir(t) === 'to'),
+    by: any(BY) || toks.some((t) => hasDevanagari(t) && t.length > 2 && /(ने|नी)$/.test(t) && !PAYMENT.has(looseKey(t)))
+      || beforeNumber(toks).some((t) => fusedDir(t, true) === 'by' && !PAYMENT.has(looseKey(t))),
     fresh: any(W.newW) || any(W.cust),
   };
 }
@@ -45,6 +51,9 @@ export function senseDeal(text, customers = [], opts = {}) {
   if (!raw) return empty();
   const cmd = interpret(raw, customers, opts);
   const c = cues(raw);
+  // When the parser read the case ending on a known customer's name, that settles receiver vs giver
+  // (Gujarati ઇમરાને "Imran gave" vs ઇમરાનને "to Imran" end alike).
+  if (cmd.dir) Object.assign(c, { to: cmd.dir === 'to', by: cmd.dir === 'by' });
   const out = {
     ...empty(raw), cmd, intent: cmd.intent, lang: cmd.lang,
     customer: cmd.customer || null,

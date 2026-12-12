@@ -12,7 +12,7 @@ const PORT = process.env.PORT || 8099;
 const URL = process.env.URL || `http://localhost:${PORT}/`;
 const CHROME = process.env.CHROME || (process.platform === 'win32' ? 'C:/Program Files/Google/Chrome/Application/chrome.exe' : '/usr/bin/google-chrome');
 const shots = process.argv.includes('--shots') ? process.argv[process.argv.indexOf('--shots') + 1] : null;
-const srv = process.env.URL ? null : spawn(process.execPath, ['server.js'], { env: { ...process.env, PORT: String(PORT), WISPR_API_KEY: '' }, stdio: 'ignore' });
+const srv = process.env.URL ? null : spawn(process.execPath, ['server.js'], { env: { ...process.env, PORT: String(PORT), WISPR_API_KEY: '', SARVAM_API_KEY: '' }, stdio: 'ignore' });
 await new Promise((r) => setTimeout(r, 700));
 
 const FAKES = () => {
@@ -98,6 +98,7 @@ try {
   const shot = async (n, o = {}) => { if (!shots) return; await page.waitForTimeout(350); await page.screenshot({ path: `${shots}/${n}.png`, ...o }); };
   const hear = async (t) => { await page.evaluate((x) => window.bolkhata.hear(x), t); await page.waitForTimeout(150); };
   const spoken = () => page.evaluate(() => window.__spoken.at(-1)?.text);
+  const pickLang = async (code) => { await page.click('#langBtn'); await page.click(`#sheet [data-lang=${code}]`); await page.waitForFunction((c) => document.documentElement.lang === c, code); };
   const S = () => page.evaluate(() => window.bolkhata.state());
   const bal = (no) => page.evaluate((no) => { const s = window.bolkhata.state(); const c = s.customers.find((x) => x.no === no); return s.entries.filter((e) => e.customerId === c.id).reduce((a, e) => a + (e.type === 'credit' ? e.amount : -e.amount), 0); }, no);
   const stageKind = () => page.evaluate(() => ({ kind: document.querySelector('#stage').dataset.kind, firm: document.querySelector('#stage').dataset.firm, mode: document.querySelector('#stage').dataset.mode }));
@@ -266,9 +267,28 @@ try {
   await page.evaluate((w) => Object.assign(window.bolkhata.state().settings, w), was);
   await hear('sabka kitna baaki hai'); assert.match(await spoken(), /^कुल ₹[\d,]+ बाकी है, 8 ग्राहकों पर/);
   await hear('सुनीता ताईंचे किती बाकी आहे'); assert.match(await spoken(), /सुनीता जाधव यांचे ₹\d+ बाकी आहे/);
-  await page.click('#langs [data-lang=en]'); assert.equal(await page.textContent('[data-go=customers] span:last-child'), 'Customers');
+  await pickLang('en'); assert.equal(await page.textContent('[data-go=customers] span:last-child'), 'Customers');
   await hear('How much does Meena owe'); assert.match(await spoken(), /Meena Deshmukh owes ₹\d+/);
-  await page.click('#langs [data-lang=hi]'); step('calendar, reminder, dues, mr, en');
+  await pickLang('hi'); step('calendar, reminder, dues, mr, en');
+
+  // 13a. Languages: the app follows the speaker. A sentence in Tamil script switches the whole app to Tamil at once;
+  //      the AI listener's detection (Bengali, p 0.92) does the same, and its English copy lands a sentence the native
+  //      rules miss, with the reply in Bengali. The picker shows all 11 languages in their own scripts.
+  await page.click('#langBtn'); await page.waitForSelector('#sheet .langgrid');
+  assert.equal(await page.locator('#sheet .langgrid [data-lang]').count(), 11, 'all 11 languages in the picker');
+  await shot('21-language-picker');
+  await page.click('#sheet [data-close]'); await page.waitForFunction(() => !document.querySelector('#sheet').open);
+  await hear('ரமேஷ் எவ்வளவு பாக்கி');
+  await page.waitForFunction(() => document.documentElement.lang === 'ta');
+  assert.match(await page.textContent('#langBtn'), /த/);
+  assert.match(await page.textContent('[data-go=customers] span:last-child'), /[஀-௿]/, 'Tamil labels');
+  await shot('22-tamil-home');
+  await hear('ঝঝঝ', { lang: 'bn', prob: 0.92, english: 'Give Ramesh 200 rupees credit' });
+  await page.waitForFunction(() => document.documentElement.lang === 'bn');
+  assert.match(await spoken(), /[ঀ-৿]/, 'the reply is in Bengali');
+  await hear('no');
+  await pickLang('hi');
+  step('languages: follow the speaker, AI english fallback, picker');
 
   // 13b. Day end: two more payments, then "aaj ka hisaab band karo" prints today's receipt, spoken and written; nothing changes
   for (const t of ['Imran ne 500 jama kiye', 'Meena ne 100 jama kiye']) { await hear(t); await page.waitForSelector('#check.k-payment'); await hear('haan'); await page.waitForSelector('#custHero'); }
@@ -339,6 +359,17 @@ try {
     for (const r of ['', '#/customers', '#/calendar/week', '#/register', `#/customer/${ramesh}`, '#/dayend']) {
       await p.evaluate((h) => (location.hash = h), r); await p.waitForTimeout(200);
       assert.equal(await noSideways(p), 0, `no sideways scroll at ${w}px ${r || 'home'}`);
+    }
+    if (w !== 390) { // every language at the narrowest and the widest size: long words (Malayalam, Tamil) must wrap, not scroll
+      for (const lang of ['bn', 'mr', 'te', 'ta', 'gu', 'kn', 'or', 'ml', 'pa', 'en']) {
+        await p.evaluate((l) => window.bolkhata.lang(l), lang);
+        for (const r of ['', '#/customers', '#/calendar/week', '#/register', `#/customer/${ramesh}`, '#/dayend']) {
+          await p.evaluate((h) => (location.hash = h), r); await p.waitForTimeout(120);
+          assert.equal(await noSideways(p), 0, `no sideways scroll at ${w}px ${r || 'home'} in ${lang}`);
+        }
+        if (w === 1280 && lang === 'ta' && shots) { await p.evaluate(() => (location.hash = '')); await p.waitForTimeout(1600); await p.screenshot({ path: `${shots}/23-desktop-tamil.png` }); }
+      }
+      await p.evaluate(() => window.bolkhata.lang('hi'));
     }
     await p.evaluate(() => (location.hash = '')); await p.waitForSelector('#punch');
     if (reduced) assert.ok((await p.textContent('#greet')).trim().length > 0, 'reduced motion: the greeting is plain text');
