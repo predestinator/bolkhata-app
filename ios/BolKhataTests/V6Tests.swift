@@ -227,6 +227,19 @@ struct LanguageDecisionTests {
         #expect(live.note == LangNote(lang: .ta, confirmed: true))
     }
 
+    @Test func anUnsureProbeIsShownAndTheEndGivesTheDefault() {
+        let live = LiveSession(engine: engine, server: Server())
+        let host = FakeHost()
+        live.host = host
+        live.begin()
+        live.langHeard(.bn, prob: 0.6, ms: 2500)
+        #expect(live.note == LangNote(lang: .bn, confirmed: false))
+        #expect(host.switched.isEmpty)
+        // Still not confirmed when the sentence ends, with another language heard: the default language (English here).
+        live.finish(text: "Ramesh ko 200", wordLang: .hi, aiLang: nil, aiProb: nil)
+        #expect(host.switched == [FakeHost.Switch(lang: .en, midSentence: false)])
+    }
+
     @Test func aChipTapPinsAHintAndListeningGoesOn() throws {
         engine.setCustomers(engine.seedCustomers())
         engine.useBook(entries: engine.seedEntries(), menu: [])

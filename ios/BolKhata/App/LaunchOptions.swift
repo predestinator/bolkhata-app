@@ -218,10 +218,7 @@ extension AppModel {
                 }
             }
             // The language probe answers, unsure: the language being confirmed shows by the kind, nothing switches.
-            if let probe, self.listening == .listening {
-                try? await Task.sleep(for: .seconds(2))
-                self.live.langHeard(probe, prob: 0.6, ms: 2500)
-            }
+            if let probe, self.listening == .listening { self.live.langHeard(probe, prob: 0.6, ms: 2500) }
         }
     }
 
