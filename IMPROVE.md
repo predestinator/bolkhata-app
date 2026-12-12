@@ -8,7 +8,7 @@ that fits in about 45 minutes, ships it with tests, and moves it to Done with th
 | # | Item | Why | Blocked on |
 |---|---|---|---|
 | 3 | Keys: `SARVAM_API_KEY` (AI voice, AI listening) and `WISPR_API_KEY` as fly secrets; then hear every language's AI voice and check detection with real audio | The AI voice is off until the key is set | Grok Bot or the owner (brief in docs/GROK.md) |
-| 4 | Reinstall the iPhone app before it expires on 19 Dec 2026 (free Apple ID: 7-day profile); or a paid Apple Developer team for TestFlight and no expiry | The app stops opening after 7 days | The Mac session re-runs `ios/install.sh` |
+| 4 | Reinstall the iPhone app before 19 Dec 2026 (free team 6NX2882U2L, 7-day profile), or switch to the paid team and TestFlight once Apple activates the membership | The app stops opening after 7 days | Apple membership activation (#12) |
 | 5 | iPhone Safari pass on the PWA: audio unlock, switch haptic, mic permission prompt, safe areas, home-screen install | Real-device behaviour differs from headless Chrome | |
 | 8 | Native speaker check of the 8 new languages: UI strings, replies, reminders, parser words and number words (flagged lines are in the 12 Dec commit notes and docs/GROK.md lane 1), and the 16 greetings | Wrong wording in someone's own language breaks trust | A reviewer (Grok Bot does a first pass) |
 | 9 | Morph greeting performance on a low-end Android phone (target 45 fps or drop to crossfade) | Most shop phones are cheap | |
@@ -23,6 +23,7 @@ that fits in about 45 minutes, ships it with tests, and moves it to Done with th
 
 | Date | Item |
 |---|---|
+| 12 Dec 2026 | iOS v6 on the owner's iPhone 15 (build 08de99e, bundle com.sahilbhalerao.bolkhata, free team, over Wi-Fi): suggestions while speaking, menu and orders, early language switch with live AI listening, no transcript on screen, big keyboard key |
 | 12 Dec 2026 | WhatsApp Cloud API (3 utility templates, signed webhook, opt-outs, consent per customer, wa.me fallback); reminders link to a tappable https UPI pay page with QR; day-end receipt button on home (321 unit tests, 27-group e2e) |
 | 12 Dec 2026 | Personal accounts only: repo predestinator/bolkhata-app, fly app bolkhata-in, bundle ID com.sahilbhalerao.bolkhata, commits as predestinator; iOS polish merged (simulator screenshots on CI, no overlapping text); TestFlight lane |
 | 12 Dec 2026 | BolKhata 0.3.0 installed and launched on the owner's iPhone 15 (iOS 27.3) over Wi-Fi from 625fc58; FeedForward removed to free a slot |
