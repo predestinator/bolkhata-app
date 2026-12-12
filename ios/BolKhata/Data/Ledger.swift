@@ -8,7 +8,7 @@ final class Ledger {
     nonisolated static let maxNumber = 999
 
     let context: ModelContext
-    private let log = Logger(subsystem: "com.entermaya.bolkhata", category: "ledger")
+    private let log = Logger(subsystem: "com.sahilbhalerao.bolkhata", category: "ledger")
     /// Called after customers change, so the engine can match names against the new list.
     var onCustomersChanged: (() -> Void)?
 

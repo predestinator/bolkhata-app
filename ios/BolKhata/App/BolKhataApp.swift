@@ -9,7 +9,7 @@ struct BolKhataApp: App {
     private let startupError: String?
 
     init() {
-        let log = Logger(subsystem: "com.entermaya.bolkhata", category: "app")
+        let log = Logger(subsystem: "com.sahilbhalerao.bolkhata", category: "app")
         let schema = bolKhataSchema()
         let container: ModelContainer
         var storeProblem: String?

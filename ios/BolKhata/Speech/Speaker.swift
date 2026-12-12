@@ -124,7 +124,7 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
     private let server: Server
     private let network: NetworkMonitor
     private let cache: VoiceCache
-    private let log = Logger(subsystem: "com.entermaya.bolkhata", category: "voice")
+    private let log = Logger(subsystem: "com.sahilbhalerao.bolkhata", category: "voice")
     private var player: AVAudioPlayer?
     private var current: ObjectIdentifier?
     private var waiting: CheckedContinuation<Void, Never>?

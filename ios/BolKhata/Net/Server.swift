@@ -18,7 +18,7 @@ final class NetworkMonitor {
             let online = path.status == .satisfied
             Task { @MainActor [weak self] in self?.update(online) }
         }
-        monitor.start(queue: DispatchQueue(label: "com.entermaya.bolkhata.network", qos: .utility))
+        monitor.start(queue: DispatchQueue(label: "com.sahilbhalerao.bolkhata.network", qos: .utility))
     }
 
     private func update(_ online: Bool) {
@@ -111,7 +111,7 @@ final class Server {
     @ObservationIgnored private var configAt: Date?
     @ObservationIgnored private var refreshing: Task<Void, Never>?
     private let session: URLSession
-    private let log = Logger(subsystem: "com.entermaya.bolkhata", category: "server")
+    private let log = Logger(subsystem: "com.sahilbhalerao.bolkhata", category: "server")
 
     init() {
         let configuration = URLSessionConfiguration.default

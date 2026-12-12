@@ -1,0 +1,74 @@
+name: TestFlight
+
+# Archive the iOS app and upload it to TestFlight. Run it by hand (Actions > TestFlight > Run workflow).
+# Needs these repository secrets (docs/OPS.md): APPLE_TEAM_ID, ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_P8 (the
+# contents of the AuthKey_XXXXXXXXXX.p8 file from App Store Connect > Users and Access > Integrations).
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: testflight
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  upload:
+    runs-on: xcode-27
+    timeout-minutes: 60
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: '1'
+      HOMEBREW_NO_INSTALL_CLEANUP: '1'
+      APPLE_TEAM_ID: '${{ secrets.APPLE_TEAM_ID }}'
+      ASC_KEY_ID: '${{ secrets.ASC_KEY_ID }}'
+      ASC_ISSUER_ID: '${{ secrets.ASC_ISSUER_ID }}'
+      ASC_KEY_P8: '${{ secrets.ASC_KEY_P8 }}'
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Check the App Store Connect secrets
+        run: |
+          missing=""
+          for v in APPLE_TEAM_ID ASC_KEY_ID ASC_ISSUER_ID ASC_KEY_P8; do [ -n "${!v}" ] || missing="$missing $v"; done
+          if [ -n "$missing" ]; then echo "::error::Missing repository secrets:$missing (see docs/OPS.md)"; exit 1; fi
+
+      - name: Select the newest Xcode
+        run: |
+          set -euo pipefail
+          best=""; bestv="0"
+          for app in /Applications/Xcode*.app; do
+            v="$(defaults read "$app/Contents/Info" CFBundleShortVersionString 2>/dev/null || echo 0)"
+            if [ "$(printf '%s\n%s\n' "$bestv" "$v" | sort -V | tail -1)" = "$v" ] && [ "$v" != "$bestv" ]; then best="$app"; bestv="$v"; fi
+          done
+          [ -n "$best" ] || { echo "::error::no Xcode found"; exit 1; }
+          sudo xcode-select -s "$best/Contents/Developer"
+          xcodebuild -version
+
+      - uses: actions/setup-node@v5
+        with: { node-version: 22 }
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Write the API key to a temporary file
+        run: |
+          umask 077
+          printf '%s\n' "$ASC_KEY_P8" > "$RUNNER_TEMP/AuthKey_${ASC_KEY_ID}.p8"
+          echo "ASC_KEY_PATH=$RUNNER_TEMP/AuthKey_${ASC_KEY_ID}.p8" >> "$GITHUB_ENV"
+
+      - name: Archive and upload
+        env: { BUILD_NUMBER: '${{ github.run_number }}' }
+        run: bash ios/testflight.sh
+
+      - name: Keep the logs
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: testflight-logs
+          path: ios/build/testflight/*.log
+          if-no-files-found: ignore
+
+      - name: Remove the API key
+        if: always()
+        run: rm -f "$RUNNER_TEMP"/AuthKey_*.p8

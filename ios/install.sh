@@ -15,7 +15,7 @@ fail() { printf '\033[31merror:\033[0m %s\n' "$*" >&2; exit 1; }
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 IOS="$ROOT/ios"
 BUILD="$IOS/build"
-BUNDLE_ID="com.entermaya.bolkhata"
+BUNDLE_ID="com.sahilbhalerao.bolkhata"
 CONFIG="${CONFIGURATION:-Release}"
 
 [[ "$(uname -s)" == "Darwin" ]] || fail "run this on a Mac."

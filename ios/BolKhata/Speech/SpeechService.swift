@@ -43,7 +43,7 @@ final class SpeechService {
         case legacy
     }
 
-    private let log = Logger(subsystem: "com.entermaya.bolkhata", category: "speech")
+    private let log = Logger(subsystem: "com.sahilbhalerao.bolkhata", category: "speech")
     private let capture = AudioCapture()
     private var installing: Set<String> = []
 

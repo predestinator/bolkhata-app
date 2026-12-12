@@ -116,7 +116,7 @@ final class AppModel {
     @ObservationIgnored private var onceContinuation: CheckedContinuation<Spoken, Never>?
     /// Shown with the next reply (a language switch), then dropped.
     @ObservationIgnored private var pendingNote: String?
-    private let log = Logger(subsystem: "com.entermaya.bolkhata", category: "counter")
+    private let log = Logger(subsystem: "com.sahilbhalerao.bolkhata", category: "counter")
 
     init(container: ModelContainer, engine: Engine) {
         let ledger = Ledger(context: container.mainContext)

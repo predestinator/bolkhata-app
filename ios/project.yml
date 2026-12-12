@@ -2,7 +2,7 @@
 # The .xcodeproj is generated, not committed.
 name: BolKhata
 options:
-  bundleIdPrefix: com.entermaya
+  bundleIdPrefix: com.sahilbhalerao
   deploymentTarget:
     iOS: "26.0"
   createIntermediateGroups: true
@@ -32,7 +32,7 @@ targets:
     settings:
       base:
         PRODUCT_NAME: BolKhata
-        PRODUCT_BUNDLE_IDENTIFIER: com.entermaya.bolkhata
+        PRODUCT_BUNDLE_IDENTIFIER: com.sahilbhalerao.bolkhata
         TARGETED_DEVICE_FAMILY: "1"
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_CFBundleDisplayName: BolKhata
@@ -61,5 +61,5 @@ targets:
       - target: BolKhata
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.entermaya.bolkhata.tests
+        PRODUCT_BUNDLE_IDENTIFIER: com.sahilbhalerao.bolkhata.tests
         GENERATE_INFOPLIST_FILE: YES

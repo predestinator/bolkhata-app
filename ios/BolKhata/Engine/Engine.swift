@@ -30,7 +30,7 @@ final class Engine {
     private let useCustomersFn: JSValue
     private let valueFn: JSValue
     private let exceptions: ExceptionBox
-    private let log = Logger(subsystem: "com.entermaya.bolkhata", category: "engine")
+    private let log = Logger(subsystem: "com.sahilbhalerao.bolkhata", category: "engine")
 
     /// Source hash of the bundled modules.
     let version: String
