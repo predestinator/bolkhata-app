@@ -252,13 +252,18 @@ try {
   await hear('is mahine ka hisaab'); await page.waitForSelector('#calMonth'); assert.equal(await page.locator('#calMonth .day').count(), 42);
   await page.locator('#calMonth .day.today').click(); await page.waitForSelector('#dayList .row');
   await shot('08-calendar-month');
+  const was = await page.evaluate(() => { const s = window.bolkhata.state().settings; const w = { owner: s.owner, phone: s.phone }; s.owner = 'सुनील'; s.phone = '9876543210'; return w; });
   await hear('Ramesh ko yaad dilao'); await page.waitForSelector('#remText');
+  // signed by the owner, with the shop phone, on its own line in the sheet and in the WhatsApp text
+  assert.ok((await page.textContent('#remText')).endsWith('\n— सुनील, 98765 43210'), 'reminder signed by the owner');
+  assert.ok(decodeURIComponent((await page.getAttribute('#remWa', 'href')).split('text=')[1]).endsWith('\n— सुनील, 98765 43210'), 'WhatsApp text signed');
   assert.match(await page.textContent('#remText'), /नमस्कार रमेश पाटील/);
   assert.match(await page.textContent('#upiLink'), new RegExp(`^upi://pay\\?pa=shreeganesh%40upi&pn=Shree%20Ganesh%20Kirana&am=${r0 + 240}\\.00`));
   assert.match(await page.getAttribute('#remWa', 'href'), /^https:\/\/wa\.me\/919800000001\?text=/);
   assert.ok(await page.locator('#remShare').isVisible());
   await shot('09-reminder');
   await page.click('#sheet [data-close]');
+  await page.evaluate((w) => Object.assign(window.bolkhata.state().settings, w), was);
   await hear('sabka kitna baaki hai'); assert.match(await spoken(), /^कुल ₹[\d,]+ बाकी है, 8 ग्राहकों पर/);
   await hear('सुनीता ताईंचे किती बाकी आहे'); assert.match(await spoken(), /सुनीता जाधव यांचे ₹\d+ बाकी आहे/);
   await page.click('#langs [data-lang=en]'); assert.equal(await page.textContent('[data-go=customers] span:last-child'), 'Customers');

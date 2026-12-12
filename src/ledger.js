@@ -208,8 +208,26 @@ export function upiLink({ vpa, payee, amount, note = 'BolKhata udhaar' }) {
   const q = new URLSearchParams({ pa: vpa, pn: payee, am: Number(amount).toFixed(2), cu: 'INR', tn: note });
   return 'upi://pay?' + q.toString().replace(/\+/g, '%20');
 }
-/** Reminder in the customer's language. Without a UPI ID (link empty or with no payee) it asks them to pay at the shop. */
-export function reminderText(c, bal, shop, link) {
+/** An Indian mobile number (starts 6-9, optional +91 or 0) as people write it, "98765 43210"; anything else passes through trimmed. */
+export function prettyPhone(phone) {
+  const d = String(phone || '').replace(/\D/g, '');
+  const t = d.slice(-10);
+  if (/^[6-9]/.test(t) && (d.length === 10 || (d.length === 11 && d[0] === '0') || (d.length === 12 && d.startsWith('91')))) return `${t.slice(0, 5)} ${t.slice(5)}`;
+  return String(phone || '').trim();
+}
+/** The reminder's last line: who wrote it and the number to call back, so it reads as the shopkeeper's own message. */
+export function signOff({ owner = '', phone = '' } = {}) {
+  const parts = [String(owner || '').trim(), prettyPhone(phone)].filter(Boolean);
+  return parts.length ? `\n— ${parts.join(', ')}` : '';
+}
+/**
+ * Reminder in the customer's language. Without a UPI ID (link empty or with no payee) it asks them to pay at the shop.
+ * `from` ({ owner, phone }) signs it with the owner's name and the shop phone when they are known.
+ */
+export function reminderText(c, bal, shop, link, from = {}) {
+  return reminderBody(c, bal, shop, link) + signOff(from || {});
+}
+function reminderBody(c, bal, shop, link) {
   const lang = c.lang || 'hi';
   const upi = !!link && !/[?&]pa=(&|$)/.test(link);
   if (lang === 'mr') return `नमस्कार ${c.nameDev || c.name}, ${shop} मध्ये तुमचे ${inr(bal)} उधार बाकी आहे (ग्राहक नं. ${c.no}). ` + (upi ? `सोयीनुसार UPI ने भरा: ${link} धन्यवाद!` : 'सोयीनुसार दुकानात येऊन भरा. धन्यवाद!');

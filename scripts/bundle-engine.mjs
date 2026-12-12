@@ -284,6 +284,8 @@ async function verify(code, version) {
     const link = ledger.upiLink(args);
     for (const c of C.slice(0, 3)) {
       same(`reminderText ${c.id}`, ledger.reminderText(c, amount, payee, link), JSON.parse(E.call('reminderText', J([c, amount, payee, link]))));
+      const from = { owner: 'Sahil', phone: '+91 98765-43210' };
+      same(`reminderText signed ${c.id}`, ledger.reminderText(c, amount, payee, link, from), JSON.parse(E.call('reminderText', J([c, amount, payee, link, from]))));
       same(`whatsappLink ${c.id}`, ledger.whatsappLink(c.phone, payee), JSON.parse(E.call('whatsappLink', J([c.phone, payee]))));
     }
   }

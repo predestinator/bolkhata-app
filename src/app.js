@@ -424,7 +424,7 @@ function openReminder(c) {
   if (!c) return;
   const b = bal(c.id), shop = shopLabel(), vpa = st.settings.vpa;
   const link = vpa ? K.upiLink({ vpa, payee: shop, amount: Math.max(b, 0) }) : '';
-  const text = K.reminderText(c, b, shop, link);
+  const text = K.reminderText(c, b, shop, link, { owner: st.settings.owner, phone: st.settings.phone });
   sheet(`<h2 class="sheet-h">${icon('bell')}${esc(nameOf(c))}</h2>
     <div class="balbig out"><span class="bl">${tt('balance')}</span><b>${K.inr(b)}</b>${cashHTML(b)}</div>
     <p class="msg" id="remText">${esc(text)}</p>${link ? `<p class="note wrap">UPI: <code id="upiLink">${esc(link)}</code></p>` : ''}

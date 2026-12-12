@@ -563,7 +563,7 @@ body[data-view=home] .dock .mic { display: none }
 #sheetBody { padding: var(--s5) var(--s4) var(--s4) }
 .sheet-h { margin-top: 0; outline: none; color: var(--ink); font-size: var(--t-l); display: flex; align-items: center; gap: var(--s2) }
 .sheet-h .ic { width: 26px; height: 26px; color: var(--mute) }
-.msg { background: var(--paper); border-radius: var(--r-m); padding: var(--s4); font-size: 18px; line-height: 1.5; overflow-wrap: anywhere }
+.msg { background: var(--paper); border-radius: var(--r-m); padding: var(--s4); font-size: 18px; line-height: 1.5; overflow-wrap: anywhere; white-space: pre-line }
 .set fieldset { border: 0; padding: 0; margin: 0 0 var(--s6); display: flex; flex-direction: column; gap: var(--s3); min-width: 0 }
 .set legend { font-weight: 800; font-size: var(--t-m); margin-bottom: var(--s3); padding: 0 }
 .toggle { display: flex; align-items: center; gap: var(--s3); font-weight: 700; min-height: 50px }
