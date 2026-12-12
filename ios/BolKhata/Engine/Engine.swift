@@ -29,6 +29,10 @@ final class Engine {
     private let bridge: JSValue
     private let useCustomersFn: JSValue
     private let valueFn: JSValue
+    /// The book glue (BookGlue.source): holds the customers, entries and menu on the JavaScript side, so the calls made
+    /// on every interim transcript (suggest, parseOrder) pass them by name instead of sending them again.
+    private let bookCallFn: JSValue
+    private let bookUseFn: JSValue
     private let exceptions: ExceptionBox
     private let log = Logger(subsystem: "com.sahilbhalerao.bolkhata", category: "engine")
 
@@ -54,6 +58,14 @@ final class Engine {
               let use = api.objectForKeyedSubscript("useCustomers"), use.isObject,
               let value = api.objectForKeyedSubscript("value"), value.isObject
         else { throw EngineError.loadFailed("BolKhataEngine is not defined") }
+        context.evaluateScript(BookGlue.source, withSourceURL: URL(string: "bolkhata://book-glue.js"))
+        if let message = box.last { throw EngineError.loadFailed("book glue: \(message)") }
+        guard let book = context.objectForKeyedSubscript("BolKhataBook"), book.isObject,
+              let bookCall = book.objectForKeyedSubscript("call"), bookCall.isObject,
+              let bookUse = book.objectForKeyedSubscript("use"), bookUse.isObject
+        else { throw EngineError.loadFailed("BolKhataBook is not defined") }
+        self.bookCallFn = bookCall
+        self.bookUseFn = bookUse
         self.context = context
         self.bridge = call
         self.useCustomersFn = use
@@ -68,12 +80,14 @@ final class Engine {
 
     // MARK: - Bridge
 
-    /// Calls an engine function with JSON-compatible arguments and returns the JSON it produced.
-    func raw(_ name: String, _ args: [Any]) throws -> Data {
+    /// Calls an engine function with JSON-compatible arguments and returns the JSON it produced. With `book`, the call
+    /// goes through the book glue, where "$customers", "$entries" and "$menu" (as an argument, or as a value of an
+    /// object argument) stand for the lists last given to `setCustomers` and `useBook`.
+    func raw(_ name: String, _ args: [Any], book: Bool = false) throws -> Data {
         let argData = try JSONSerialization.data(withJSONObject: args, options: [.fragmentsAllowed])
         let argJSON = String(decoding: argData, as: UTF8.self)
         exceptions.last = nil
-        guard let out = bridge.call(withArguments: [name, argJSON]), !out.isUndefined, let text = out.toString() else {
+        guard let out = (book ? bookCallFn : bridge).call(withArguments: [name, argJSON]), !out.isUndefined, let text = out.toString() else {
             throw EngineError.call(name, exceptions.last ?? "no result")
         }
         if text.hasPrefix("{\"__error\"") {
@@ -84,8 +98,8 @@ final class Engine {
         return Data(text.utf8)
     }
 
-    func call<T: Decodable>(_ name: String, _ args: [Any], as type: T.Type = T.self) throws -> T {
-        let data = try raw(name, args)
+    func call<T: Decodable>(_ name: String, _ args: [Any], as type: T.Type = T.self, book: Bool = false) throws -> T {
+        let data = try raw(name, args, book: book)
         do { return try JSONDecoder().decode(T.self, from: data) } catch {
             throw EngineError.decode(name, String(describing: error))
         }
@@ -101,7 +115,15 @@ final class Engine {
     /// Gives the engine the customer list once; later calls pass "$customers" instead of the whole list.
     func setCustomers(_ customers: [EngineCustomer]) {
         guard let data = try? JSONEncoder().encode(customers) else { return }
-        useCustomersFn.call(withArguments: [String(decoding: data, as: UTF8.self)])
+        let json = String(decoding: data, as: UTF8.self)
+        useCustomersFn.call(withArguments: [json])
+        bookUseFn.call(withArguments: ["customers", json])
+    }
+
+    /// Gives the book glue one list, "entries" or "menu", as a JSON array. The glue keeps that same array until the next
+    /// call, so the engine's caches (keyed by the array) keep hitting while a sentence is spoken.
+    func useBook(_ part: String, json: Data) {
+        bookUseFn.call(withArguments: [part, String(decoding: json, as: UTF8.self)])
     }
 
     private func text(_ name: String, _ args: [Any]) -> String {

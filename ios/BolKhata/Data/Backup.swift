@@ -4,8 +4,12 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 /// Backups in exactly the web app's JSON shape (src/store.js backupBlob / parseBackup), so a backup made on the
-/// web restores on the iPhone and the other way round: { v, customers, entries, settings, photos, exportedAt, app }.
+/// web restores on the iPhone and the other way round: { v: 3, customers, entries, menu, orders, settings, photos,
+/// exportedAt, app }. Backups from v1 and v2 (no menu, no orders) are read too.
 enum Backup {
+    /// The version written; readers accept 1 to this.
+    static let version = 3
+
     struct Failure: LocalizedError {
         let reason: String
         var errorDescription: String? { reason }
@@ -16,6 +20,8 @@ enum Backup {
         var entries: [[String: Any]]
         var settings: [String: Any]
         var photos: [String: String]
+        var menu: [MenuItem] = []
+        var orders: [Order] = []
     }
 
     // MARK: - Export
@@ -32,8 +38,10 @@ enum Backup {
         let es: [[String: Any]] = ledger.entries().reversed().compactMap { e in
             guard let cid = e.customer?.id else { return nil }
             let items = (e.itemsJSON.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [Any]) ?? []
-            return ["id": e.id, "customerId": cid, "type": e.kind, "amount": e.amount, "items": items, "note": e.note, "raw": e.raw,
-                    "at": ISODate.string(e.at), "cat": e.cat]
+            var out: [String: Any] = ["id": e.id, "customerId": cid, "type": e.kind, "amount": e.amount, "items": items, "note": e.note, "raw": e.raw,
+                                      "at": ISODate.string(e.at), "cat": e.cat]
+            if let orderId = e.orderId, !orderId.isEmpty { out["orderId"] = orderId }
+            return out
         }
         var settings: [String: Any] = [:]
         if let extra = profile.extraSettings, let dict = try? JSONSerialization.jsonObject(with: extra) as? [String: Any] { settings = dict }
@@ -50,8 +58,9 @@ enum Backup {
         settings["onboarded"] = profile.onboarded
         settings["sound"] = profile.sound
         settings["haptics"] = profile.haptics
-        let root: [String: Any] = ["v": 2, "customers": cs, "entries": es, "settings": settings, "photos": photos,
-                                   "exportedAt": ISODate.string(.now), "app": "bolkhata"]
+        settings["business"] = profile.businessKind.rawValue
+        let root: [String: Any] = ["v": version, "customers": cs, "entries": es, "menu": ledger.menu().map(\.json), "orders": ledger.orders().map(\.json),
+                                   "settings": settings, "photos": photos, "exportedAt": ISODate.string(.now), "app": "bolkhata"]
         return try JSONSerialization.data(withJSONObject: root, options: [.prettyPrinted, .sortedKeys])
     }
 
@@ -76,6 +85,10 @@ enum Backup {
         guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let rawCustomers = obj["customers"] as? [Any], let rawEntries = obj["entries"] as? [Any]
         else { throw Failure(reason: "not a BolKhata backup") }
+        if let v = obj["v"], !(v is NSNull) {
+            let n = number(v)
+            guard n >= 1, n <= Double(version) else { throw Failure(reason: "backup from a newer BolKhata") }
+        }
         var nos = Set<Int>(), ids = Set<String>()
         var customers: [[String: Any]] = []
         for (i, any) in rawCustomers.enumerated() {
@@ -102,12 +115,16 @@ enum Backup {
             guard let type = string(e["type"]), ["credit", "payment"].contains(type) else { throw Failure(reason: "entry \(i + 1): bad type") }
             guard amount > 0, amount.isFinite else { throw Failure(reason: "entry \(i + 1): bad amount") }
             guard let atText = string(e["at"]), let at = ISODate.parse(atText) else { throw Failure(reason: "entry \(i + 1): bad date") }
-            entries.append([
+            var entry: [String: Any] = [
                 "id": e["id"] as? String ?? "", "customerId": cid, "type": type, "amount": (amount * 100).rounded() / 100,
                 "items": e["items"] as? [Any] ?? [], "note": String((e["note"].map { "\($0)" } ?? "").prefix(200)),
                 "raw": String((e["raw"].map { "\($0)" } ?? "").prefix(300)), "at": at, "cat": string(e["cat"]) ?? "other",
-            ])
+            ]
+            if let orderId = string(e["orderId"]), !orderId.isEmpty { entry["orderId"] = String(orderId.prefix(60)) }
+            entries.append(entry)
         }
+        let menu = try parseMenu(obj["menu"])
+        let orders = try parseOrders(obj["orders"], customerIds: ids)
         let settings = obj["settings"] as? [String: Any] ?? [:]
         var photos: [String: String] = [:]
         if let p = obj["photos"] as? [String: Any] {
@@ -116,7 +133,89 @@ enum Backup {
                 if s.range(of: "^data:image/(png|jpeg|webp);base64,", options: .regularExpression) != nil { photos[id] = s }
             }
         }
-        return Parsed(customers: customers, entries: entries, settings: settings, photos: photos)
+        return Parsed(customers: customers, entries: entries, settings: settings, photos: photos, menu: menu, orders: orders)
+    }
+
+    /// String(x ?? '').trim().slice(0, n), for ids and names.
+    private static func text(_ x: Any?, _ n: Int) -> String {
+        let s: String
+        switch x {
+        case let v as String: s = v
+        case let v as NSNumber: s = v.stringValue
+        default: s = ""
+        }
+        return String(s.trimmingCharacters(in: .whitespacesAndNewlines).prefix(n))
+    }
+
+    /// A price: a finite number of rupees, zero or more, rounded to paise; nil when it is not one.
+    private static func money(_ x: Any?) -> Double? {
+        guard x != nil, !(x is NSNull) else { return nil }
+        let n = number(x)
+        return n.isFinite && n >= 0 ? (n * 100).rounded() / 100 : nil
+    }
+
+    /// Menu items, with the rules of parseMenu in src/store.js.
+    private static func parseMenu(_ raw: Any?) throws -> [MenuItem] {
+        guard let raw, !(raw is NSNull) else { return [] }
+        guard let list = raw as? [Any] else { throw Failure(reason: "menu: not a list") }
+        var ids = Set<String>()
+        func words(_ a: Any?, _ n: Int) -> [String] {
+            ((a as? [Any]) ?? []).compactMap { $0 as? String }.filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+                .prefix(n).map { text($0, 80) }
+        }
+        var out: [MenuItem] = []
+        for (i, element) in list.enumerated() {
+            let m = element as? [String: Any] ?? [:]
+            let id = text(m["id"], 60)
+            guard !id.isEmpty, !ids.contains(id) else { throw Failure(reason: "menu item \(i + 1): bad id") }
+            var names: [String: String] = [:]
+            if let one = m["name"] as? String { names = ["en": one] }
+            else if let dict = m["name"] as? [String: Any] { for (l, v) in dict { if let s = v as? String { names[l] = s } } }
+            names = names.filter { Lang(rawValue: $0.key) != nil && !$0.value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }.mapValues { text($0, 80) }
+            guard !names.isEmpty else { throw Failure(reason: "menu item \(i + 1): no name") }
+            guard let price = money(m["price"]) else { throw Failure(reason: "menu item \(i + 1): bad price") }
+            ids.insert(id)
+            let course = m["course"] as? String ?? ""
+            out.append(MenuItem(id: id, name: names, aliases: words(m["aliases"], 60), price: price,
+                                course: MenuItem.courses.contains(course) ? course : "main", tags: words(m["tags"], 20)))
+        }
+        return out
+    }
+
+    /// Orders, with the rules of parseOrders in src/store.js: lines keep the price they were ordered at, and an order on
+    /// khata names a customer in the backup.
+    private static func parseOrders(_ raw: Any?, customerIds: Set<String>) throws -> [Order] {
+        guard let raw, !(raw is NSNull) else { return [] }
+        guard let list = raw as? [Any] else { throw Failure(reason: "orders: not a list") }
+        var ids = Set<String>()
+        var out: [Order] = []
+        for (i, element) in list.enumerated() {
+            let o = element as? [String: Any] ?? [:]
+            let id = text(o["id"], 60)
+            guard !id.isEmpty, !ids.contains(id) else { throw Failure(reason: "order \(i + 1): bad id") }
+            guard let atText = string(o["at"]), let at = ISODate.parse(atText) else { throw Failure(reason: "order \(i + 1): bad date") }
+            guard let statusText = string(o["status"]), let status = Order.Status(rawValue: statusText) else { throw Failure(reason: "order \(i + 1): bad status") }
+            let cid = text(o["customerId"], 200)
+            let customerId: String? = cid.isEmpty ? nil : cid
+            if let customerId, !customerIds.contains(customerId) { throw Failure(reason: "order \(i + 1): unknown customer") }
+            if status == .khata && customerId == nil { throw Failure(reason: "order \(i + 1): khata without a customer") }
+            var lines: [OrderLine] = []
+            for (j, rawLine) in ((o["lines"] as? [Any]) ?? []).enumerated() {
+                let l = rawLine as? [String: Any] ?? [:]
+                let qty = number(l["qty"]), itemId = text(l["itemId"], 60)
+                guard !itemId.isEmpty, qty > 0, qty.isFinite, let price = money(l["price"]) else { throw Failure(reason: "order \(i + 1): bad line \(j + 1)") }
+                lines.append(OrderLine(itemId: itemId, qty: (qty * 100).rounded() / 100, price: price))
+            }
+            let tableNumber = o["table"].map { number($0) } ?? .nan
+            let table = tableNumber.isFinite && tableNumber == tableNumber.rounded() && tableNumber > 0 && tableNumber < 1000 ? Int(tableNumber) : nil
+            ids.insert(id)
+            let paidAt = string(o["paidAt"]).flatMap { ISODate.parse($0) }
+            let paidBy = string(o["paidBy"]).map { text($0, 20) }
+            let entryId = string(o["entryId"]).flatMap { $0.isEmpty ? nil : text($0, 60) }
+            out.append(Order(id: id, at: at, table: table, lines: lines, total: OrderBook.linesTotal(lines), status: status, customerId: customerId,
+                             paidBy: paidBy, paidAt: paidAt, entryId: entryId))
+        }
+        return out
     }
 
     /// Replaces the whole book with a parsed backup.
@@ -142,10 +241,12 @@ enum Backup {
             } ?? []
             let entry = LedgerEntry(id: e["id"] as? String ?? Ledger.makeId("e"), kind: EntryKind(rawValue: e["type"] as? String ?? "") ?? .credit,
                                     amount: e["amount"] as? Double ?? 0, note: e["note"] as? String ?? "", raw: e["raw"] as? String ?? "",
-                                    cat: e["cat"] as? String ?? "other", at: e["at"] as? Date ?? .now, items: items)
+                                    cat: e["cat"] as? String ?? "other", at: e["at"] as? Date ?? .now, items: items, orderId: e["orderId"] as? String)
             ledger.context.insert(entry)
             entry.customer = c
         }
+        for (i, item) in p.menu.enumerated() { ledger.context.insert(MenuItemRecord(item, position: i)) }
+        for o in p.orders { ledger.context.insert(OrderRecord(o)) }
         // Settings this app knows; the rest is kept for the next export.
         let s = p.settings
         if let v = s["shop"] as? String { profile.shop = v }
@@ -161,7 +262,10 @@ enum Backup {
         if let v = s["ai"] as? Bool { profile.ai = v }
         if let v = s["sound"] as? Bool { profile.sound = v }
         if let v = s["haptics"] as? Bool { profile.haptics = v }
-        let known: Set<String> = ["shop", "vpa", "owner", "phone", "lang", "defaultLang", "speak", "voice", "autoListen", "ai", "onboarded", "sound", "haptics"]
+        // A backup from before v6 has no business: it was a kirana (DEFAULT_SETTINGS in src/ledger.js).
+        profile.businessKind = (s["business"] as? String).flatMap(Business.init(rawValue:)) ?? .kirana
+        let known: Set<String> = ["shop", "vpa", "owner", "phone", "lang", "defaultLang", "speak", "voice", "autoListen", "ai", "onboarded", "sound", "haptics",
+                                  "business"]
         let extra = s.filter { !known.contains($0.key) }
         profile.extraSettings = extra.isEmpty ? nil : try? JSONSerialization.data(withJSONObject: extra)
         profile.onboarded = true

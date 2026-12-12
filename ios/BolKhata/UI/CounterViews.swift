@@ -20,6 +20,8 @@ struct RootView: View {
                             case .calendar: CalendarView()
                             case .settings: SettingsView()
                             case .dayEnd(let lang): DayEndView(lang: lang)
+                            case .menu: MenuView()
+                            case .order(let id): OrderView(orderId: id)
                             }
                         }
                 }
@@ -88,6 +90,8 @@ struct HomeView: View {
         let today = entries.filter { $0.at >= start }
         let credit = today.filter { $0.entryKind == .credit }.reduce(0) { $0 + $1.amount }
         let paid = today.filter { $0.entryKind == .payment }.reduce(0) { $0 + $1.amount }
+        let restaurant = model.isRestaurant
+        let todayLine = restaurant ? ordersLine(lang) : String(format: L10n.t(.todayLine, lang), Money.inr(credit), Money.inr(paid))
         VStack(spacing: 0) {
             Button { model.punch() } label: {
                 VStack(spacing: 0) {
@@ -95,11 +99,12 @@ struct HomeView: View {
                         Text(verbatim: model.profile.shop.isEmpty ? "BolKhata" : model.profile.shop)
                             .font(.title2.weight(.bold))
                             .foregroundStyle(Theme.ink)
-                        Text(verbatim: String(format: L10n.t(.todayLine, lang), Money.inr(credit), Money.inr(paid)))
+                        Text(verbatim: todayLine)
                             .font(.headline)
                             .foregroundStyle(Theme.inkSoft)
+                            .multilineTextAlignment(.center)
                     }
-                    .padding(.top, 28)
+                    .padding(.top, restaurant ? 18 : 28)
                     .padding(.horizontal, 20)
                     MorphGreeting(startLang: lang.rawValue, paused: covered)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -116,7 +121,7 @@ struct HomeView: View {
                             .foregroundStyle(Theme.accent)
                             .multilineTextAlignment(.center)
                     }
-                    .padding(.bottom, 36)
+                    .padding(.bottom, restaurant ? 20 : 36)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(Theme.background)
@@ -124,7 +129,7 @@ struct HomeView: View {
             }
             .buttonStyle(PressStyle())
             .accessibilityLabel(Text(verbatim: L10n.t(.tapToSpeak, lang)))
-            .accessibilityHint(Text(verbatim: String(format: L10n.t(.todayLine, lang), Money.inr(credit), Money.inr(paid))))
+            .accessibilityHint(Text(verbatim: todayLine))
             // The last reply, where the greeting was; a tap on it plays it again, a tap anywhere else listens.
             .overlay {
                 ZStack {
@@ -135,9 +140,19 @@ struct HomeView: View {
                 .animation(.snappy(duration: 0.25), value: model.reply?.id)
             }
 
+            // A restaurant sees today's orders under the button, and keeps its menu one tap away (a kirana its calendar).
+            if restaurant {
+                TodayOrders()
+                    .containerRelativeFrame(.vertical) { h, _ in h * 0.42 }
+            }
+
             HStack(spacing: 0) {
                 navButton(.customers(byDue: false), symbol: "person.2.fill", label: L10n.t(.customers, lang))
-                navButton(.calendar, symbol: "calendar", label: L10n.t(.calendar, lang))
+                if restaurant {
+                    navButton(.menu, symbol: "menucard.fill", label: L10n.t(.menu, lang))
+                } else {
+                    navButton(.calendar, symbol: "calendar", label: L10n.t(.calendar, lang))
+                }
                 navButton(.settings, symbol: "gearshape.fill", label: L10n.t(.settings, lang))
             }
             .padding(.vertical, 6)
@@ -145,6 +160,13 @@ struct HomeView: View {
             .overlay(alignment: .top) { Rectangle().fill(Theme.line).frame(height: 1) }
         }
         .toolbar(.hidden, for: .navigationBar)
+    }
+
+    /// "Today's orders 8 · Paid today ₹1,560".
+    private func ordersLine(_ lang: Lang) -> String {
+        let list = model.todaysOrders()
+        let took = list.filter { $0.status == .paid }.reduce(0) { $0 + $1.total }
+        return "\(L10n.t(.todayOrders, lang)) \(list.count) · \(L10n.t(.paidToday, lang)) \(Money.inr(took))"
     }
 
     /// Something is over the greeting: the live stage, the check card, a ticket, a reply or another page.
@@ -171,8 +193,11 @@ struct HomeView: View {
 
 // MARK: - The live stage while speaking
 
-/// Shop on the left, customer on the right. Credit sends goods right, payment brings notes left; the amount
-/// shows as notes and coins. Dashed while the kind is a guess, solid once a deal word is heard.
+/// While the owner speaks: what kind of deal it is (and the language being confirmed), the suggestion rail, and the live
+/// ticket, a picture of what was understood so far. The words themselves are never shown: only what they were read as,
+/// and a calm waveform until there is something. Every region has its room from the start, so nothing jumps while the
+/// sentence comes in. A chip pins a hint and listening goes on; the ticket takes what it shows now; anywhere else ends
+/// the sentence.
 struct StageView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -183,38 +208,51 @@ struct StageView: View {
     var body: some View {
         let lang = model.lang
         let sense = model.sense
-        let kind = sense?.kind
+        let order = model.liveOrder
+        let kind: DealKind? = order != nil ? .order : sense?.kind
         let thinking = model.listening == .thinking
-        Button { model.punch() } label: {
-            // Fixed places, top to bottom: the kind, the scene, the amount, then the words. A region that fills in
-            // while the sentence comes in already has its room, so nothing above the words moves.
-            VStack(spacing: 18) {
-                KindChip(kind: thinking && kind == nil ? nil : kind, firm: sense?.firm ?? false, lang: lang)
-                    .fixedSize()
-                    .frame(height: 56)
-                    .padding(.top, 32)
-                scene(sense: sense, lang: lang)
-                    .frame(height: 150)
-                amount(shownAmount, kind: kind)
-                    .frame(height: 150, alignment: .top)
-                    .task(id: sense?.amount) {
-                        let heard = model.sense?.amount
-                        // The sentence is over: show what it settled on straight away.
-                        if thinking { shownAmount = heard; return }
-                        try? await Task.sleep(for: .milliseconds(400))
-                        if !Task.isCancelled { shownAmount = model.sense?.amount }
-                    }
+        let heardAmount = order?.total ?? sense?.amount
+        ZStack {
+            // Anywhere that is not a chip or the ticket: the sentence is over.
+            Button { model.punch() } label: {
+                background(kind)
+                    .ignoresSafeArea()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(Text(verbatim: KindChip.word(kind, lang)))
+            .accessibilityHint(Text(verbatim: model.t(.tapWhenDone)))
+
+            VStack(spacing: 12) {
+                HStack(spacing: 12) {
+                    KindChip(kind: thinking && kind == nil ? nil : kind, firm: order != nil || (sense?.firm ?? false), lang: lang)
+                        .fixedSize()
+                    Spacer(minLength: 0)
+                    LangNoteView(note: model.live.note)
+                }
+                .frame(height: 52)
+                .padding(.horizontal, 16)
+                .padding(.top, 10)
+                .allowsHitTesting(false)
+
+                SuggestionRail()
+
                 Spacer(minLength: 0)
-                Text(verbatim: model.liveText.isEmpty ? (thinking ? model.t(.thinking) : model.t(.listening)) : model.liveText)
-                    .font(.title.weight(.semibold))
-                    .foregroundStyle(Theme.ink)
-                    .multilineTextAlignment(.center)
-                    .lineSpacing(lang.extraLineSpacing)
-                    .lineLimit(5)
-                    .truncationMode(.head)
-                    .padding(.horizontal, 24)
-                    .frame(maxWidth: .infinity)
-                    .animation(nil, value: model.liveText)
+                    .allowsHitTesting(false)
+
+                LiveTicket(sense: sense, order: order, amount: shownAmount, kind: kind, thinking: thinking, reduceMotion: reduceMotion)
+                    .frame(height: 292)
+                    .padding(.horizontal, 16)
+                    .task(id: heardAmount) {
+                        // The sentence is over, or an order's total (a sum of prices, never a misheard number): at once.
+                        if thinking || order != nil { shownAmount = heardAmount; return }
+                        try? await Task.sleep(for: .milliseconds(400))
+                        if !Task.isCancelled { shownAmount = model.liveOrder?.total ?? model.sense?.amount }
+                    }
+
+                Spacer(minLength: 0)
+                    .allowsHitTesting(false)
+
                 HStack(spacing: 10) {
                     if thinking {
                         ProgressView()
@@ -225,34 +263,13 @@ struct StageView: View {
                 }
                 .font(.headline)
                 .foregroundStyle(Theme.accent)
-                .padding(.bottom, 40)
+                .multilineTextAlignment(.center)
+                .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+                .frame(height: 64)
+                .padding(.horizontal, 20)
+                .padding(.bottom, 20)
+                .allowsHitTesting(false)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(background(kind).ignoresSafeArea())
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(Text(verbatim: model.liveText.isEmpty ? model.t(.listening) : model.liveText))
-        .accessibilityHint(Text(verbatim: model.t(.tapWhenDone)))
-    }
-
-    /// The amount heard so far, in large digits and as notes and coins; empty room until one is heard.
-    @ViewBuilder
-    private func amount(_ amount: Double?, kind: DealKind?) -> some View {
-        if let amount, amount > 0 {
-            VStack(spacing: 10) {
-                Text(verbatim: Money.inr(amount))
-                    .font(.system(size: 56, weight: .heavy, design: .rounded))
-                    .monospacedDigit()
-                    .foregroundStyle(kind == .payment ? Theme.payment : Theme.credit)
-                    .contentTransition(.numericText())
-                    .lineLimit(1)
-                CashView(split: model.engine.split(amount))
-            }
-            .padding(.horizontal, 16)
-            .frame(maxWidth: .infinity)
-        } else {
-            Color.clear
         }
     }
 
@@ -263,40 +280,160 @@ struct StageView: View {
         default: Theme.background
         }
     }
+}
+
+/// The language being confirmed, quietly, in its own name; with a tick once the app has switched to it.
+struct LangNoteView: View {
+    let note: LangNote?
+
+    var body: some View {
+        ZStack(alignment: .trailing) {
+            if let note {
+                HStack(spacing: 6) {
+                    if note.confirmed { Image(systemName: "checkmark") }
+                    Text(verbatim: note.confirmed ? note.lang.nativeName : note.lang.nativeName + "…")
+                        .lineLimit(1)
+                }
+                .font(.headline)
+                .foregroundStyle(note.confirmed ? Theme.accent : Theme.inkSoft)
+                .transition(.opacity)
+                .id(note)
+            }
+        }
+        .animation(.easeOut(duration: 0.2), value: note)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// The live ticket: the picture of the sentence so far (a deal between shop and customer, or the dishes of an order) and
+/// the amount. A tap takes what it shows now, without waiting for the end of the sentence.
+private struct LiveTicket: View {
+    @Environment(AppModel.self) private var model
+    let sense: Sense?
+    let order: LiveOrder?
+    let amount: Double?
+    let kind: DealKind?
+    let thinking: Bool
+    let reduceMotion: Bool
+
+    var body: some View {
+        let lang = model.lang
+        Button { Task { await model.acceptEarly() } } label: {
+            VStack(spacing: 8) {
+                Group {
+                    if let order { dishes(order, lang: lang) }
+                    else if understood { scene(lang: lang) }
+                    else { calm }
+                }
+                .frame(height: 124)
+                Dashes().padding(.horizontal, 4)
+                money
+                    .frame(height: 92, alignment: .top)
+                    .clipped()
+                Text(verbatim: model.t(.useNow))
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(Theme.inkSoft)
+                    .lineLimit(1)
+                    .frame(height: 18)
+                    .opacity(kind == nil || thinking ? 0 : 1)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 12)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(TicketShape().fill(Theme.paper).shadow(color: .black.opacity(0.14), radius: 8, y: 3))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(PressStyle())
+        .disabled(thinking)
+        .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+        .accessibilityLabel(Text(verbatim: [KindChip.word(kind, lang), amount.map(Money.inr)].compactMap { $0 }.joined(separator: ", ")))
+        .accessibilityHint(Text(verbatim: model.t(.useNow)))
+    }
+
+    /// Something was understood: a kind, a customer or a name, or an amount.
+    private var understood: Bool {
+        sense?.kind != nil || sense?.customer != nil || !(sense?.guessName ?? "").isEmpty || (amount ?? 0) > 0
+    }
+
+    /// Nothing understood yet: a quiet waveform, never half-heard words.
+    private var calm: some View {
+        Image(systemName: "waveform")
+            .font(.system(size: 64, weight: .semibold))
+            .foregroundStyle(Theme.accent.opacity(0.75))
+            .symbolEffect(.variableColor.iterative, options: .repeating, isActive: !reduceMotion && !thinking)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .accessibilityHidden(true)
+    }
+
+    /// The amount in large digits and as notes and coins; empty room until one is heard.
+    @ViewBuilder
+    private var money: some View {
+        if let amount, amount > 0 {
+            VStack(spacing: 6) {
+                Text(verbatim: Money.inr(amount))
+                    .font(.system(size: 48, weight: .heavy, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundStyle(kind == .payment ? Theme.payment : kind == .order ? Theme.ink : Theme.credit)
+                    .contentTransition(.numericText())
+                    .lineLimit(1)
+                CashView(split: model.engine.split(amount), scale: 0.62)
+            }
+            .frame(maxWidth: .infinity)
+        } else {
+            Color.clear
+        }
+    }
 
     @ViewBuilder
-    private func scene(sense: Sense?, lang: Lang) -> some View {
+    private func scene(lang: Lang) -> some View {
         let kind = sense?.kind
         HStack(spacing: 0) {
-            node {
-                Image(systemName: "storefront.fill").font(.system(size: 46)).foregroundStyle(Theme.ink)
-            }
+            node { Image(systemName: "storefront.fill").font(.system(size: 44)).foregroundStyle(Theme.ink) }
             if kind == .credit || kind == .payment {
                 Track(kind: kind == .credit ? .credit : .payment, firm: sense?.firm ?? false, items: sense?.items ?? [], engine: model.engine, reduceMotion: reduceMotion)
             } else {
                 Image(systemName: Symbols.kind(kind))
-                    .font(.system(size: 54, weight: .bold))
+                    .font(.system(size: 50, weight: .bold))
                     .foregroundStyle(Theme.inkSoft)
                     .frame(maxWidth: .infinity)
             }
-            node { who(sense: sense, lang: lang) }
+            node { who(lang: lang) }
         }
-        .padding(.horizontal, 16)
     }
 
     private func node<C: View>(@ViewBuilder _ content: () -> C) -> some View {
-        content().frame(width: 104, height: 104)
+        content().frame(width: 96, height: 96)
     }
 
     @ViewBuilder
-    private func who(sense: Sense?, lang: Lang) -> some View {
+    private func who(lang: Lang) -> some View {
         if let id = sense?.customer?.id, let c = model.ledger.customer(id: id) {
-            FaceView(customer: c, lang: lang, size: 96)
+            FaceView(customer: c, lang: lang, size: 88)
         } else if let name = sense?.guessName, !name.isEmpty {
-            FaceView(name: name, no: model.ledger.nextNumber(), size: 96, ghost: true)
+            FaceView(name: name, no: model.ledger.nextNumber(), size: 88, ghost: true)
         } else {
-            FaceView(name: "?", no: nil, size: 96, ghost: true)
+            FaceView(name: "?", no: nil, size: 88, ghost: true)
         }
+    }
+
+    /// The order taking shape: up to three dishes with their counts, then how many more.
+    private func dishes(_ order: LiveOrder, lang: Lang) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ForEach(Array(order.lines.prefix(3).enumerated()), id: \.offset) { _, line in
+                HStack(spacing: 10) {
+                    VegMark(veg: model.menuItem(line.itemId)?.isVeg ?? true)
+                    Text(verbatim: Money.plain(line.qty)).font(.title3.weight(.heavy)).monospacedDigit()
+                    Text(verbatim: model.dishName(line.itemId)).font(.title3.weight(.semibold)).lineLimit(1)
+                    Spacer(minLength: 0)
+                }
+            }
+            if order.lines.count > 3 {
+                Text(verbatim: "+\(order.lines.count - 3)").font(.headline).foregroundStyle(Theme.inkSoft)
+            }
+        }
+        .foregroundStyle(Theme.ink)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        .padding(.horizontal, 6)
     }
 }
 

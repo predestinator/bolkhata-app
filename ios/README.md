@@ -27,15 +27,15 @@ To work in Xcode instead: `cd ios && xcodegen generate && open BolKhata.xcodepro
 | Path | What |
 |---|---|
 | `project.yml` | XcodeGen spec (app + unit tests). The `.xcodeproj` is generated, not committed. |
-| `BolKhata/Engine/` | `Engine`: JavaScriptCore wrapper around `Resources/engine.js` with typed `Codable` results. |
+| `BolKhata/Engine/` | `Engine`: JavaScriptCore wrapper around `Resources/engine.js` with typed `Codable` results. A small book glue keeps customers, entries and the menu on the JavaScript side, so `suggest` and `parseOrder` run on every interim transcript without re-sending the book. |
 | `BolKhata/Speech/` | `SpeechAnalyzer` + `SpeechTranscriber` / `DictationTranscriber` with live volatile text; `SFSpeechRecognizer` fallback. When online, each sentence is also recorded (16 kHz WAV, 28 s cap) for AI listening, which can switch the app language. Replies: AI voice (cached in Caches/tts), else a premium/enhanced iPhone voice, else text only. |
-| `BolKhata/Net/` | `Server`: `/api/config`, `/api/tts`, `/api/listen` on `https://bolkhata-in.fly.dev` (Info.plist `BKServerURL` overrides, https only); `NetworkMonitor`. |
+| `BolKhata/Net/` | `Server`: `/api/config`, `/api/tts`, `/api/listen`, `/api/understand` (early picks while speaking) and `/api/lang` (the language probe) on `https://bolkhata-in.fly.dev` (Info.plist `BKServerURL` overrides, https only); `NetworkMonitor`. |
 | `BolKhata/Intelligence/` | Foundation Models fallback for sentences the engine can't read; it rewrites them into command form for the engine. |
 | `BolKhata/Feel/` | Core Haptics "katta-katta" punch and tick; punch, tick, chime and thud synthesized with `AVAudioEngine`. |
-| `BolKhata/Data/` | SwiftData models (customers 1–999, entries, shop profile), demo seed on request, backups in the web app's JSON shape. |
+| `BolKhata/Data/` | SwiftData models (customers 1–999, entries, shop profile, menu, orders), demo kirana and demo restaurant on request, backups v3 in the web app's JSON shape (reads v1 to v3). |
 | `BolKhata/UI/Strings/` | Every label in 11 languages (hi bn mr te ta gu kn or ml pa en), one file each; tests check every key. |
-| `BolKhata/UI/` | Counter, live stage, confirm halves, printed ticket, faces, ledger, calendar, settings, voice onboarding, morph greeting. |
-| `BolKhataTests/` | Swift Testing: the engine in JavaScriptCore, backups, onboarding parsing, AI command form, languages and strings, voice choice, language switching, WAV and multipart. |
+| `BolKhata/UI/` | Counter, live stage with the suggestion rail and the live ticket, confirm halves, printed ticket, faces, ledger, calendar, settings, voice onboarding, morph greeting; restaurant menu, order ticket and today's orders. |
+| `BolKhataTests/` | Swift Testing: the engine in JavaScriptCore, backups (v3 round trip), onboarding parsing, AI command form, languages and strings, voice choice, language switching and confirmation, hints and the rail, order totals, WAV and multipart. |
 | `scripts/make-icon.mjs` | Makes the 1024 px app icon from `icons/icon-512.png`. |
 
 ## CI
@@ -48,9 +48,9 @@ The app takes these launch arguments for it (`App/LaunchOptions.swift`); without
 
 | Argument | Effect |
 |---|---|
-| `-BKScreen onboarding\|home\|live\|check\|customer\|settings\|dayend` | Opens on that screen. `live` streams a sample sentence onto the live stage, `check` shows it on the card waiting for "yes"; neither opens the microphone. Nothing is spoken aloud. |
+| `-BKScreen onboarding\|home\|live\|check\|customer\|settings\|dayend\|live-rail\|live-lang\|live-order\|order\|menu` | Opens on that screen. `live` streams a sample sentence onto the live stage with its suggestions, `live-rail` also pins the first one, `live-lang` shows the language probe unsure whether it heard Bengali, `check` shows it on the card waiting for "yes"; `live-order` streams a spoken order (restaurant demo), `order` shows it on its ticket with the card for its vague ask, `menu` opens the menu. None opens the microphone. Nothing is spoken aloud and nothing is sent to the server. |
 | `-BKLang <code>` | The app's language and the default language (`hi`, `ta`, `od-IN` ...). |
-| `-BKDemo kirana` | Replaces the book with the demo shop. |
+| `-BKDemo kirana\|restaurant` | Replaces the book with the demo shop or the demo restaurant. |
 | `-BKReset 1` | Start fresh first: book, shop details and settings erased. |
 | `-BKStep shop\|owner\|upi\|done` | Set-up opens on that question. |
 | `-BKReply 1` | Shows a reply as after a save. |

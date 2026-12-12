@@ -56,8 +56,11 @@ final class SpeechService {
     private var legacyRequest: RequestBox?
     private var legacyFinal: CheckedContinuation<Void, Never>?
     private var legacyDone = false
+    /// Words heard before the recognizer was restarted in another language mid-sentence; they stay in front.
+    private var carry = ""
     private var finalized = ""
     private var volatile = ""
+    private var restartTask: Task<Bool, Never>?
     private var onText: TextHandler?
     private var recorder: UtteranceRecorder?
     private(set) var isListening = false
@@ -66,10 +69,19 @@ final class SpeechService {
     /// Which engine the current or last session used, for Settings.
     private(set) var lastEngine = ""
 
-    var transcript: String { (finalized + volatile).trimmingCharacters(in: .whitespacesAndNewlines) }
+    var transcript: String {
+        let now = (finalized + volatile).trimmingCharacters(in: .whitespacesAndNewlines)
+        return [carry, now].filter { !$0.isEmpty }.joined(separator: " ")
+    }
 
     /// The recording's length and pauses, while recording; nil otherwise.
     var activity: UtteranceRecorder.Activity? { recorder?.activity }
+
+    /// The start of the speech so far, for the language probe; nil when not recording or before any speech.
+    func languageSample() -> Data? { recorder?.snapshot() }
+
+    /// The whole sentence so far as WAV, for progressive AI listening; nil when not recording or before any speech.
+    func recordingSoFar() -> Data? { recorder?.wav() }
 
     // MARK: - Permissions
 
@@ -99,6 +111,7 @@ final class SpeechService {
     /// sentence for AI listening too, and lets listening go on with no recognizer on the phone for `lang`.
     func start(lang: Lang, contextual: [String], record: Bool, onText: @escaping TextHandler) async throws {
         await cancel()
+        carry = ""
         finalized = ""
         volatile = ""
         self.onText = onText
@@ -156,8 +169,50 @@ final class SpeechService {
         }
     }
 
+    /// The owner switched language mid-sentence: the recognizer on the phone starts again in `lang` for the rest of the
+    /// sentence, the words heard so far stay in front, and the recording (for AI listening) goes on. False when nothing
+    /// is listening, or no recognizer on the phone knows `lang` (recording then goes on alone).
+    @discardableResult
+    func restart(in lang: Lang, contextual: [String]) async -> Bool {
+        guard isListening, restartTask == nil else { return false }
+        let task = Task { [weak self] () -> Bool in
+            guard let self else { return false }
+            return await self.performRestart(lang: lang, contextual: contextual)
+        }
+        restartTask = task
+        let ok = await task.value
+        restartTask = nil
+        return ok
+    }
+
+    private func performRestart(lang: Lang, contextual: [String]) async -> Bool {
+        let heard = transcript
+        await teardown()
+        carry = heard
+        finalized = ""
+        volatile = ""
+        guard isListening else { return false }
+        do {
+            try await startRecognizer(lang: lang, contextual: contextual, recorder: recorder)
+            hasLiveText = true
+            // Stopped while the new recognizer was starting: let nothing run on.
+            if !isListening { await teardown(); return false }
+            log.info("recognizer restarted in \(lang.rawValue, privacy: .public)")
+            return true
+        } catch {
+            await teardown()
+            hasLiveText = false
+            if isListening, let recorder {
+                log.info("no recognizer for \(lang.rawValue, privacy: .public) mid-sentence; recording only")
+                try? capture.start(target: nil, recorder: recorder, onBuffer: nil)
+            }
+            return false
+        }
+    }
+
     /// Stops listening and returns the whole sentence once the recognizer has finished it, with the recording.
     func stop() async -> Utterance {
+        if let restartTask { _ = await restartTask.value }
         guard isListening else { return Utterance(text: transcript, audio: nil) }
         isListening = false
         capture.stop()
@@ -196,10 +251,11 @@ final class SpeechService {
     func cancel() async {
         let wasListening = isListening
         isListening = false
+        if let restartTask { _ = await restartTask.value }
         await teardown()
         recorder = nil
         onText = nil
-        if wasListening { finalized = ""; volatile = "" }
+        if wasListening { carry = ""; finalized = ""; volatile = "" }
     }
 
     /// Stops the microphone and every recognizer, keeping the handler and the recorder.

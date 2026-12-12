@@ -18,7 +18,7 @@ jobs:
   build-and-test:
     # GitHub's Xcode-27 image (macOS 27, Apple silicon) carries the newest Xcode releases.
     runs-on: xcode-27
-    timeout-minutes: 45
+    timeout-minutes: 70
     env:
       HOMEBREW_NO_AUTO_UPDATE: '1'
       HOMEBREW_NO_INSTALL_CLEANUP: '1'
@@ -109,7 +109,7 @@ jobs:
       # Shot even when a unit test fails: the screenshots are how the UI is reviewed without a Mac.
       - name: Screenshots (every screen in every language, largest text, jitter bursts)
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        timeout-minutes: 25
+        timeout-minutes: 40
         run: |
           ls -d build/Build/Products/Debug-iphonesimulator/BolKhata.app
           bash ios/scripts/screenshots.sh build/Build/Products/Debug-iphonesimulator/BolKhata.app screenshots

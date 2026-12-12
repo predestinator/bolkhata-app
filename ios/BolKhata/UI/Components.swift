@@ -291,7 +291,10 @@ struct KindChip: View {
         }
     }
 
-    private var label: String {
+    private var label: String { Self.word(kind, lang) }
+
+    /// One word for the kind, as on the chip; "Listening…" before one is heard.
+    static func word(_ kind: DealKind?, _ lang: Lang) -> String {
         switch kind {
         case .credit: L10n.t(.creditShort, lang)
         case .payment: L10n.t(.paymentShort, lang)
@@ -305,6 +308,7 @@ struct KindChip: View {
         case .open: L10n.t(.kOpen, lang)
         case .confirm: L10n.t(.kConfirm, lang)
         case .cancel: L10n.t(.kCancel, lang)
+        case .order: L10n.t(.kOrder, lang)
         case nil: L10n.t(.listening, lang)
         }
     }

@@ -24,7 +24,8 @@ struct ConfirmView: View {
                 .padding(.bottom, 12)
             }
             .scrollBounceBehavior(.basedOnSize)
-            // What was just heard, or what to do: always in view above the halves, never scrolled under them.
+            // Listening, or what to do: always in view above the halves, never scrolled under them. The words heard are
+            // never shown; the card above shows what they were read as.
             status
                 .padding(.horizontal, 18)
                 .padding(.vertical, 10)
@@ -49,12 +50,9 @@ struct ConfirmView: View {
         if model.listening == .listening {
             HStack(spacing: 10) {
                 Image(systemName: "waveform").symbolEffect(.variableColor.iterative, options: .repeating)
-                Text(verbatim: model.liveText.isEmpty ? model.t(.listening) : model.liveText)
-                    .lineLimit(3)
-                    .truncationMode(.head)
+                Text(verbatim: model.t(.listening))
                     .lineSpacing(lang.extraLineSpacing)
                     .fixedSize(horizontal: false, vertical: true)
-                    .animation(nil, value: model.liveText)
             }
             .font(.title3.weight(.semibold))
             .foregroundStyle(Theme.accent)
