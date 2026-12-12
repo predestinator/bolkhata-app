@@ -331,3 +331,61 @@ test('voice.js hands the heard language to the app with the final text', async (
   const sent = JSON.parse(f.calls[0].init.body.get('keyterms'));
   assert.ok(sent.includes('Ramesh Patil') && sent.length <= 50, 'the shop\'s customer names go along');
 });
+
+// ---------- partial transcripts (partial=1) ----------
+test('listen partial=1: one Sarvam call (transcribe, language auto), never a translation, same limits, no content in logs', async () => {
+  const r = await rig();
+  try {
+    const res = await r.post({ lang: 'auto', partial: '1', english: '1', keyterms: JSON.stringify(['Ramesh Patil']) });
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get('cache-control'), 'no-store');
+    const j = await res.json();
+    assert.deepEqual(j, { text: TA, lang: 'ta', aiLang: 'ta-IN', prob: 0.93 }, 'no english, even when asked');
+    assert.equal(r.up.calls.length, 1, 'one upstream call');
+    assert.equal(r.up.calls[0].mode, 'transcribe'); assert.equal(r.up.calls[0].language_code, 'unknown', 'the language is still detected');
+    assert.deepEqual(JSON.parse(r.up.calls[0].keyterms), ['Ramesh Patil']);
+    const big = Buffer.concat([WEBM, Buffer.alloc(2 * 1024 * 1024)]);
+    assert.equal((await r.post({ partial: '1' }, { audio: big })).status, 413, 'same size limit');
+    assert.equal((await r.post({ partial: '1' }, { audio: Buffer.from('hello, this is not audio at all') })).status, 415, 'same type check');
+    assert.equal(r.up.calls.length, 1);
+    const log = JSON.parse(r.lines.find((l) => l.includes('/api/listen')));
+    assert.equal(log.partial, true); assert.equal(log.english, false); assert.equal(log.status, 200); assert.equal(log.textChars, TA.length);
+    for (const l of r.lines) { assert.doesNotMatch(l, /SECRET/); assert.doesNotMatch(l, /ரமேஷ|Ramesh/, 'no text or names in logs'); }
+  } finally { r.close(); }
+});
+
+test('listen partial=1 has its own, larger per-IP bucket: partials never spend the final requests', async () => {
+  const r = await rig({ quiet: true, listenLimit: 1, listenPartialLimit: 3 });
+  try {
+    for (let i = 0; i < 3; i++) assert.equal((await r.post({ partial: '1' })).status, 200, `partial ${i + 1}`);
+    const limited = await r.post({ partial: '1' });
+    assert.equal(limited.status, 429); assert.ok(Number(limited.headers.get('retry-after')) > 0);
+    assert.equal((await r.post({ english: '1' })).status, 200, 'the final request still goes through');
+    assert.equal((await r.post({ english: '1' })).status, 429, 'the final bucket is its own');
+    assert.equal(r.up.calls.length, 3 + 2, 'three partials, then one final (transcribe + translate)');
+  } finally { r.close(); }
+});
+
+test('listen partial=1 through Gemini: the transcript without English, the language check still runs', async () => {
+  const calls = [];
+  const up = http.createServer(async (req, res) => {
+    const parts = []; for await (const c of req) parts.push(c);
+    const body = JSON.parse(Buffer.concat(parts).toString('utf8') || '{}');
+    calls.push({ url: req.url, body });
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    if (req.url === '/v1beta/decisions') return res.end(JSON.stringify({ answers: { lang: { type: 'choice', choice: 'ta', probabilities: { ta: 0.9, hi: 0.1 } } } }));
+    res.end(JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify({ transcript: TA }) }] } }] }));
+  });
+  const srv = createServer({ quiet: true, key: '', sarvamKey: '', geminiKey: 'g-key', geminiBase: await listen(up) });
+  const base = await listen(srv);
+  try {
+    const fd = new FormData(); fd.append('audio', new Blob([WEBM]), 'a.webm'); fd.append('partial', '1'); fd.append('english', '1');
+    const res = await fetch(base + '/api/listen', { method: 'POST', body: fd });
+    assert.equal(res.status, 200);
+    assert.deepEqual(await res.json(), { text: TA, lang: 'ta', aiLang: 'ta-IN', prob: 0.9 });
+    const gen = calls.find((c) => c.url.includes(':generateContent'));
+    assert.deepEqual(Object.keys(gen.body.generationConfig.responseSchema.properties), ['transcript'], 'no English asked for');
+    assert.doesNotMatch(gen.body.contents[0].parts[1].text, /^english:/m);
+    assert.equal(calls.filter((c) => c.url === '/v1beta/decisions').length, 1, 'the language check');
+  } finally { srv.close(); up.close(); }
+});

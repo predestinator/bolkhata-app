@@ -1,8 +1,12 @@
 // Speech-to-text providers behind one interface.
 //   start({ lang, hints, keyterms, onInterim, onFinal, onError, onEnd, onWorking })  ->  stop()
+//   onInterim(text, meta?) meta comes from the AI provider only: { lang: our code | null, prob: 0..1 | null,
+//                          source: 'browser' | 'ai-partial' }  'browser' = the live recognizer's words (lang = the language
+//                          it listens in); 'ai-partial' = the AI's transcript of the recording so far (see Partials below).
 //   onFinal(text, heard?)  heard is extra detail some providers add (the AI provider always does):
 //                          { text, lang: our code | null, aiLang: 'ta-IN' | null, prob: 0..1 | null, english: string | null,
-//                            source: 'ai' | 'browser' }   source 'browser' = the AI was skipped or failed, text is the live recognizer's.
+//                            source: 'ai' | 'browser' | 'ai-partial' }   'browser' = the AI was skipped or failed, text is the
+//                          live recognizer's; 'ai-partial' = the same, with no recognizer text: the last partial transcript.
 // 0. 'ai'      Sarvam or Gemini via our server (POST api/listen): records the sentence with MediaRecorder while the browser /
 //              on-device recognizer keeps writing the live ticket, then sends the recording once with lang "auto" so the
 //              server says which Indian language was spoken (and an English translation). Audio leaves the phone for our
@@ -19,11 +23,18 @@
 // restartIn(tag)  providers with a live recognizer ('ai', 'local', 'browser') can switch its language mid-sentence: the
 //                 words heard so far stay in front of the new recognizer's, and the AI recording keeps running, so the
 //                 final AI transcript still covers the whole sentence. Wispr only changes the language of its upload.
-// Language probe  the 'ai' provider, started with { langProbe: true, current, onLangHeard }, posts the first ~2.5 s of
-//                 speech to api/lang (Gemini Decisions) and, when the answer is below 0.75, the first ~5 s once more.
-//                 onLangHeard({ lang, prob, ms, probabilities }) gets each answer; ms = speech covered by the sample.
+// Partials        the 'ai' provider, started with { partials: true } (voice.js: when api/config says ai), posts the
+//                 recording so far to api/listen with partial=1 once ~1.2 s of speech is in, then every ~1.5 s (one in
+//                 flight; a newer one aborts the stale one), until 28 s, offline, or the sentence ends. Each transcript goes
+//                 to onInterim with source 'ai-partial'. While the live recognizer writes words they are shown instead (they
+//                 come faster), unless the AI hears another language than the recognizer listens in: then the AI's text.
+// Language probe  the 'ai' provider, started with { langProbe: true, current, onLangHeard }, posts the first ~1.2 s of
+//                 speech to api/lang (Gemini Decisions), then ~2.5 s and ~4 s while unsure. The language of each partial
+//                 transcript is evidence too. onLangHeard({ lang, prob, ms, probabilities, source: 'probe' | 'partial',
+//                 sure }) gets each answer; ms = speech covered by the sample; sure = see langSure(). No more probes once
+//                 sure, and no reports after restartIn() or onFinal.
 import { makeLocal, biasPhrases } from './ondevice.js';
-import { isLang } from './langs.js';
+import { isLang, fromAiTag } from './langs.js';
 
 export const WISPR_BASE = 'https://platform-api.wisprflow.ai/api/v1/dash';
 export const WISPR_REST = WISPR_BASE + '/api';          // API-key auth (a key pasted in this browser)
@@ -100,10 +111,11 @@ const join = (a, b) => [a, b].filter(Boolean).join(' ');
 
 /**
  * Web Speech. local: true asks for on-device recognition; hints are boosted as phrases where supported.
- * restartIn(tag) aborts the recognizer and opens a new one in tag; the words heard so far are kept in front.
+ * restartIn(tag, { carry }?) aborts the recognizer and opens a new one in tag; the words heard so far are kept in front,
+ * or carry instead when given (the AI provider passes the AI's text when the old recognizer heard the wrong language).
  */
 export function browserProvider({ local = false } = {}) {
-  let rec = null, stopped = false, restart = null;
+  let rec = null, stopped = false, restart = null, restartCarry = null;
   const p = {
     id: local ? 'local' : 'browser',
     local: false, phrases: 0,
@@ -129,8 +141,8 @@ export function browserProvider({ local = false } = {}) {
         };
         r.onend = () => {
           if (rec === r) rec = null;
-          const next = restart; restart = null;
-          if (next && !stopped) { carry = join(carry, shown); return open(next); }
+          const next = restart, keep = restartCarry; restart = null; restartCarry = null;
+          if (next && !stopped) { carry = keep ?? join(carry, shown); return open(next); }
           if (retry && !stopped) return open(tag);
           const t = join(carry, finalText.trim());
           if (t) onFinal?.(t);
@@ -141,10 +153,10 @@ export function browserProvider({ local = false } = {}) {
       open(lang);
     },
     stop() { stopped = true; restart = null; try { rec?.stop(); } catch {} },
-    restartIn(tag) {
+    restartIn(tag, { carry } = {}) {
       if (!rec || stopped || !tag) return false;
-      restart = tag;
-      try { if (typeof rec.abort === 'function') rec.abort(); else rec.stop(); } catch { restart = null; return false; }
+      restart = tag; restartCarry = typeof carry === 'string' ? carry.trim() : null;
+      try { if (typeof rec.abort === 'function') rec.abort(); else rec.stop(); } catch { restart = null; restartCarry = null; return false; }
       return true;
     },
   };
@@ -235,8 +247,26 @@ export const AI_LISTEN = {
   backoffMs: 60000,    // after a failed upload, the next minute uses the live recognizer alone
   vadLevel: 0.015,     // RMS above this counts as speech
 };
-let aiListenDownUntil = 0;
-export function _resetAiListen() { aiListenDownUntil = 0; }
+/** Partial transcripts while the owner talks (api/listen with partial=1). */
+export const AI_PARTIAL = {
+  firstMs: 1200,       // speech in the recording before the first partial
+  everyMs: 1500,       // then one every this often; a reply still out when the next is due is aborted as stale
+  maxMs: 28000,        // none after this much recording (cost guard)
+  timeoutMs: 8000,
+  backoffMs: 60000,    // after a failed partial (not a stale abort), the next minute has none
+  maxSlowdown: 3,      // each stale abort in a row stretches the gap by everyMs (at most x3), so a slow network gets replies
+  slowAfterMs: 6000,   // cost guard: each partial resends the whole recording, so after 6 s of speech the gap doubles
+  slowEveryMs: 3000,
+  maxCount: 6,         // and a sentence gets at most this many partials (the final request still covers all of it)
+};
+let aiListenDownUntil = 0, partialDownUntil = 0;
+export function _resetAiListen() { aiListenDownUntil = 0; partialDownUntil = 0; }
+export const partialsReady = (now = Date.now()) => globalThis.navigator?.onLine !== false && now >= partialDownUntil;
+function notePartialFailure(e, now = Date.now()) {
+  if (e?.name === 'AbortError') return; // stale, timed out, or the sentence ended: not the server's fault
+  if ([400, 413, 415].includes(e?.status)) return;
+  partialDownUntil = now + (e?.status === 429 ? Math.min(600, e.retryAfter || 60) * 1000 : AI_PARTIAL.backoffMs);
+}
 
 /** True when AI listening can run: online, the server has the AI key, and the browser can record. */
 export function aiListenReady(cfg, now = Date.now()) {
@@ -264,34 +294,52 @@ export function keytermsFrom(customers = [], max = 50) {
   return out;
 }
 
-/** Sends one recording to api/listen (lang auto, English too). Resolves the heard detail; throws { status } on failure. */
-export async function postListen(blob, { keyterms = [], fetchImpl = globalThis.fetch, timeoutMs = AI_LISTEN.uploadMs } = {}) {
+/**
+ * Sends one recording to api/listen (lang auto). Final (default): English too. partial: true sends partial=1 (transcript
+ * and language only, faster). Resolves the heard detail; throws { status, retryAfter } on failure, AbortError when
+ * aborted through signal or timed out.
+ */
+export async function postListen(blob, { keyterms = [], fetchImpl = globalThis.fetch, timeoutMs = AI_LISTEN.uploadMs, partial = false, signal } = {}) {
   const fd = new FormData();
   fd.append('audio', blob, 'speech.' + extFor(blob.type || ''));
   fd.append('lang', 'auto');
   if (keyterms.length) fd.append('keyterms', JSON.stringify(keyterms.slice(0, 50)));
-  fd.append('english', '1');
+  fd.append(partial ? 'partial' : 'english', '1');
   const ctrl = new AbortController(), t = setTimeout(() => ctrl.abort(), timeoutMs);
+  const cancel = () => ctrl.abort();
+  if (signal?.aborted) ctrl.abort(); else signal?.addEventListener?.('abort', cancel);
   try {
     const r = await fetchImpl('api/listen', { method: 'POST', body: fd, signal: ctrl.signal });
-    if (!r.ok) throw Object.assign(new Error('listen ' + r.status), { status: r.status });
+    if (!r.ok) throw Object.assign(new Error('listen ' + r.status), { status: r.status, retryAfter: Number(r.headers?.get?.('retry-after')) || 0 });
     const j = await r.json();
     return { text: String(j?.text || '').trim(), lang: isLang(j?.lang) ? j.lang : null, aiLang: typeof j?.aiLang === 'string' ? j.aiLang : null,
-      prob: typeof j?.prob === 'number' ? j.prob : null, english: typeof j?.english === 'string' ? j.english : null, source: 'ai' };
-  } finally { clearTimeout(t); }
+      prob: typeof j?.prob === 'number' ? j.prob : null, english: typeof j?.english === 'string' ? j.english : null, source: partial ? 'ai-partial' : 'ai' };
+  } finally { clearTimeout(t); signal?.removeEventListener?.('abort', cancel); }
 }
 
 // ---------- language probe (Gemini Decisions through api/lang) ----------
 export const LANG_PROBE = {
-  firstMs: 2500,       // speech in the first sample
-  secondMs: 5000,      // ... and in the second, sent only when the first answer was below sureProb
-  sureProb: 0.75,
-  sliceMs: 250,        // MediaRecorder timeslice while probing (1 s otherwise)
+  firstMs: 1200,       // speech in the first sample
+  secondMs: 2500,      // ... in the second, sent only while not sure
+  thirdMs: 4000,       // ... and in the third (the last)
+  sureProb: 0.85,      // one answer this confident is sure
+  agreeProb: 0.7,      // ... and so are the last two answers when they agree at this or more
+  sliceMs: 250,        // MediaRecorder timeslice while probing or taking partials (1 s otherwise)
   timeoutMs: 4000,     // waiting for api/lang (the server gives Gemini 2.5 s)
   maxBytes: 1024 * 1024,
   backoffMs: 60000,    // after a failed probe, the next minute skips it
   noAiBackoffMs: 600000, // after a 503 (no Gemini key), ten minutes
 };
+/**
+ * Whether the newest language reading settles the sentence's language. readings: [{ lang, prob }], newest last, from the
+ * probes and the partial transcripts alike. Sure: the newest at >= sureProb, or the newest two agree at >= agreeProb.
+ */
+export function langSure(readings, { sureProb = LANG_PROBE.sureProb, agreeProb = LANG_PROBE.agreeProb } = {}) {
+  const [a, b] = [readings?.at?.(-2), readings?.at?.(-1)];
+  if (!b || !isLang(b.lang) || !(b.prob >= 0)) return false;
+  return b.prob >= sureProb || (!!a && a.lang === b.lang && a.prob >= agreeProb && b.prob >= agreeProb);
+}
+
 let langDownUntil = 0;
 export function _resetLangProbe() { langDownUntil = 0; }
 export const langProbeReady = (now = Date.now()) => globalThis.navigator?.onLine !== false && now >= langDownUntil;
@@ -350,7 +398,9 @@ const within = (p, ms) => { let t; return Promise.race([p, new Promise((r) => { 
 /**
  * Records the sentence for the AI (Sarvam or Gemini behind api/listen) while the browser recognizer (on-device when local)
  * writes the live ticket. The sentence ends when the recognizer ends, or (no recognizer) on silence, or at 28 s, or on stop().
- * Final text: the AI transcript with its language; the live recognizer's text when the AI fails or there was no voice.
+ * Final text: the AI transcript with its language; the live recognizer's text when the AI fails or there was no voice
+ * (else the last partial transcript).
+ * partials: also post the recording so far while the owner talks and show those transcripts (see AI_PARTIAL).
  * langProbe: also post the first seconds to api/lang and report each answer to onLangHeard (see LANG_PROBE).
  * restartIn(tag): the live recognizer continues in another language; the recording is untouched.
  */
@@ -358,7 +408,7 @@ export function aiProvider({ local = false, fetchImpl } = {}) {
   let endFn = null, restartFn = null, stopped = false;
   const p = {
     id: 'ai', local: false,
-    async start({ lang, hints = [], keyterms = [], onInterim, onFinal, onError, onEnd, onWorking, langProbe = false, current = null, onLangHeard }) {
+    async start({ lang, hints = [], keyterms = [], onInterim, onFinal, onError, onEnd, onWorking, langProbe = false, current = null, onLangHeard, partials = false }) {
       const g = globalThis;
       let stream;
       try { stream = await g.navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } }); }
@@ -378,30 +428,96 @@ export function aiProvider({ local = false, fetchImpl } = {}) {
       const recStopped = new Promise((r) => { rec.onstop = r; });
       const vad = startVad(stream);
       const mime = () => rec.mimeType || type || 'audio/webm';
-      // The language probe: stage 0 = nothing sent, 1 = first sample sent, 2 = second sent; done = no more samples.
-      const probe = { on: !!langProbe && typeof onLangHeard === 'function' && langProbeReady(), stage: 0, busy: false, done: false, ctrl: new AbortController() };
-      let t0 = Date.now(), finalSent = false;
+      const post = () => fetchImpl || g.fetch;
+      let t0 = Date.now(), finalSent = false, settled = false;
       const speechSince = () => (vad?.ok() ? vad.heardAt : t0); // with no working level meter, from the start of the recording
+
+      // Language evidence (probes and partial transcripts) -> onLangHeard, with the sure rule over the readings so far.
+      const readings = [];
+      const heardLang = (r, source, ms) => {
+        if (typeof onLangHeard !== 'function' || settled || finalSent || !isLang(r?.lang) || typeof r.prob !== 'number') return;
+        readings.push({ lang: r.lang, prob: r.prob });
+        const sure = langSure(readings);
+        if (sure) probe.done = true;
+        onLangHeard({ lang: r.lang, prob: r.prob, ms, probabilities: r.probabilities || { [r.lang]: r.prob }, source, sure });
+      };
+
+      // The language probe: stage = samples sent so far (at most 3); done = no more samples.
+      const probe = { on: !!langProbe && typeof onLangHeard === 'function' && langProbeReady(), stage: 0, busy: false, done: false, ctrl: new AbortController() };
       const maybeProbe = () => {
         if (!probe.on || probe.done || probe.busy || finished) return;
         const since = speechSince();
         if (since == null) return;
+        const at = [LANG_PROBE.firstMs, LANG_PROBE.secondMs, LANG_PROBE.thirdMs];
+        if (probe.stage >= at.length) { probe.done = true; return; }
         const ms = Date.now() - since;
-        if (ms < (probe.stage === 0 ? LANG_PROBE.firstMs : LANG_PROBE.secondMs)) return;
+        if (ms < at[probe.stage]) return;
         const blob = new Blob(chunks, { type: mime() });
         if (!blob.size || blob.size > LANG_PROBE.maxBytes) { probe.done = true; return; }
         probe.stage++; probe.busy = true;
-        postLang(blob, { current, fetchImpl: fetchImpl || g.fetch, signal: probe.ctrl.signal }).then((r) => {
+        postLang(blob, { current, fetchImpl: post(), signal: probe.ctrl.signal }).then((r) => {
           probe.busy = false;
-          if (r.prob >= LANG_PROBE.sureProb || probe.stage >= 2) probe.done = true;
-          if (!finalSent) onLangHeard({ lang: r.lang, prob: r.prob, ms, probabilities: r.probabilities });
+          if (probe.stage >= at.length) probe.done = true;
+          heardLang(r, 'probe', ms);
         }, (e) => { probe.busy = false; probe.done = true; noteLangFailure(e); });
       };
+
+      // What the ticket shows: the live recognizer's words (fastest) unless the AI hears another language than the
+      // recognizer listens in, or the recognizer writes nothing (failed, not started, restarted and silent so far).
+      let recText = '', recTag = lang, recFresh = false, lastAi = null, aiShown = false, lastOut = null;
+      const emit = (text, meta) => {
+        const key = meta.source + '\n' + text;
+        if (key === lastOut) return;
+        lastOut = key; onInterim?.(text, meta);
+      };
+      const showInterim = () => {
+        const rl = fromAiTag(recTag);
+        const recLive = innerOn && !innerFailed && recFresh && !!recText;
+        const wrong = !!(lastAi?.lang && rl && lastAi.lang !== rl);
+        if (lastAi?.text && (!recLive || wrong)) { aiShown = true; return emit(lastAi.text, { lang: lastAi.lang, prob: lastAi.prob, source: 'ai-partial' }); }
+        aiShown = false;
+        emit(recText, { lang: rl, prob: null, source: 'browser' });
+      };
+
+      // Partials: the recording so far to api/listen (partial=1), one in flight, the stale one aborted.
+      const part = { on: !!partials && partialsReady(), ctrl: null, n: 0, sentAt: 0, stale: 0 };
+      const stopPartials = () => { part.on = false; part.ctrl?.abort(); part.ctrl = null; };
+      const maybePartial = () => {
+        if (!part.on || finished) return;
+        const now = Date.now();
+        if (g.navigator?.onLine === false || now - t0 >= AI_PARTIAL.maxMs) return stopPartials();
+        const since = speechSince();
+        if (since == null) return;
+        const ms = now - since;
+        if (part.n >= AI_PARTIAL.maxCount) return stopPartials();
+        const gap = ms > AI_PARTIAL.slowAfterMs ? AI_PARTIAL.slowEveryMs : AI_PARTIAL.everyMs;
+        if (part.n === 0 ? ms < AI_PARTIAL.firstMs : now - part.sentAt < gap * Math.min(AI_PARTIAL.maxSlowdown, 1 + part.stale)) return;
+        const blob = new Blob(chunks, { type: mime() });
+        if (!blob.size) return;
+        if (blob.size > AI_LISTEN.maxBytes) return stopPartials();
+        if (part.ctrl) { part.ctrl.abort(); part.stale++; }
+        const ctrl = part.ctrl = new AbortController();
+        part.n++; part.sentAt = Date.now();
+        postListen(blob, { keyterms, partial: true, signal: ctrl.signal, timeoutMs: AI_PARTIAL.timeoutMs, fetchImpl: post() }).then((r) => {
+          if (part.ctrl !== ctrl || finished) return; // superseded, or the sentence is over
+          part.ctrl = null; part.stale = 0;
+          if (!r.text) return;
+          lastAi = { text: r.text, lang: r.lang, prob: r.prob };
+          showInterim();
+          heardLang(r.lang && r.prob != null ? { lang: r.lang, prob: r.prob } : null, 'partial', ms);
+        }, (e) => {
+          if (part.ctrl === ctrl) part.ctrl = null;
+          if (e?.name === 'AbortError') return;
+          notePartialFailure(e); stopPartials();
+        });
+      };
+
       let finished = false; // set before any work: stopping the recognizer can call finish() again synchronously
       const finish = () => { if (!finished) { finished = true; finishing = wrapUp(); } return finishing; };
       const final = (text, heard) => { finalSent = true; onFinal?.(text, heard); };
       const wrapUp = async () => {
         clearInterval(tick);
+        stopPartials();
         try { if (rec.state !== 'inactive') rec.stop(); } catch { /* already stopped */ }
         if (innerOn) inner?.stop();
         await within(recStopped, 1500);
@@ -409,13 +525,16 @@ export function aiProvider({ local = false, fetchImpl } = {}) {
         const voiced = vad ? vad.heard || !vad.ok() : true;
         vad?.stop();
         await within(innerDone, AI_LISTEN.innerGraceMs);
-        const fallback = () => { if (browserText) final(browserText, { text: browserText, lang: null, aiLang: null, prob: null, english: null, source: 'browser' }); };
+        const fallback = () => {
+          if (browserText) final(browserText, { text: browserText, lang: null, aiLang: null, prob: null, english: null, source: 'browser' });
+          else if (lastAi?.text) final(lastAi.text, { text: lastAi.text, lang: lastAi.lang, aiLang: null, prob: lastAi.prob, english: null, source: 'ai-partial' });
+        };
         const done = () => { probe.ctrl.abort(); onEnd?.(); };
         const blob = chunks.length ? new Blob(chunks, { type: mime() }) : null;
         if (!blob?.size || !voiced || blob.size > AI_LISTEN.maxBytes) { fallback(); return done(); }
         onWorking?.(true);
         try {
-          const heard = await postListen(blob, { keyterms, fetchImpl: fetchImpl || g.fetch });
+          const heard = await postListen(blob, { keyterms, fetchImpl: post() });
           if (heard.text) final(heard.text, heard); else fallback();
         } catch (e) {
           if (![400, 413, 415].includes(e?.status)) aiListenDownUntil = Date.now() + AI_LISTEN.backoffMs;
@@ -427,23 +546,28 @@ export function aiProvider({ local = false, fetchImpl } = {}) {
       endFn = finish;
       restartFn = (tag) => {
         if (finished) return false;
-        probe.done = true; // the app has settled the language for this sentence
-        if (innerOn && inner?.restartIn) inner.restartIn(tag);
+        probe.done = true; settled = true; // the app has settled the language for this sentence
+        // The old recognizer heard the wrong language and the AI's text was on the ticket: the new one continues from that.
+        const carry = aiShown && lastAi?.text && lastAi.lang === fromAiTag(tag) ? lastAi.text : null;
+        recTag = tag; recFresh = false;
+        if (carry) recText = carry;
+        if (innerOn && inner?.restartIn) inner.restartIn(tag, carry ? { carry } : undefined);
         return true;
       };
       rec.ondataavailable = (e) => {
         if (e.data?.size) { chunks.push(e.data); bytes += e.data.size; if (bytes > AI_LISTEN.maxBytes) return finish(); }
         maybeProbe();
+        maybePartial();
       };
-      try { rec.start(probe.on ? LANG_PROBE.sliceMs : 1000); } catch { release(); vad?.stop(); onError?.('audio-capture'); onEnd?.(); return; }
+      try { rec.start(probe.on || part.on ? LANG_PROBE.sliceMs : 1000); } catch { release(); vad?.stop(); onError?.('audio-capture'); onEnd?.(); return; }
       t0 = Date.now();
       if (browserSupported()) {
         innerOn = true;
         inner = browserProvider({ local });
         inner.start({ lang, hints,
-          onInterim: (t) => onInterim?.(t),
+          onInterim: (t) => { recText = t; recFresh = true; showInterim(); },
           onFinal: (t) => { browserText = t; },
-          onError: () => { innerFailed = true; }, // e.g. the recognizer cannot share the mic: the AI carries on alone
+          onError: () => { innerFailed = true; if (lastAi?.text) showInterim(); }, // e.g. the recognizer cannot share the mic: the AI carries on alone
           onEnd: () => { innerOn = false; innerEnded(); if (!innerFailed) finish(); } });
         p.local = inner.local;
       } else innerEnded();
@@ -451,7 +575,7 @@ export function aiProvider({ local = false, fetchImpl } = {}) {
         const ms = Date.now() - t0;
         if (ms >= AI_LISTEN.maxMs) return finish();
         if (innerOn || !vad?.ok()) return; // the live recognizer decides when the sentence is over
-        if (shown !== vad.heard) { shown = vad.heard; onInterim?.(vad.heard ? '…' : ''); }
+        if (shown !== vad.heard) { shown = vad.heard; if (!lastAi?.text) onInterim?.(vad.heard ? '…' : ''); }
         if (vad.heard ? vad.quietMs() > AI_LISTEN.silenceMs : ms > AI_LISTEN.noSpeechMs) finish();
       }, 100);
       if (stopped) finish();

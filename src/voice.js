@@ -12,9 +12,15 @@
 //
 // API for app.js (existing exports keep their behaviour):
 //   initVoice(hooks)            hooks, all optional:
-//       onInterim(text)                    live words while listening
+//       onInterim(text, meta?)             live words while listening. meta (AI listening only, else undefined):
+//                                          { lang, prob, source: 'browser' | 'ai-partial' }. 'ai-partial' = the AI's
+//                                          transcript of the recording so far (about every 1.5 s once 1.2 s of speech is
+//                                          in; lang = the language it heard, prob its confidence). 'browser' = the live
+//                                          recognizer's words (lang = the language it listens in, prob null). The text is
+//                                          already chosen: the recognizer's while it writes and agrees with the AI on the
+//                                          language, else the AI's. Fill the ticket from text either way.
 //       onFinal(text, via, heard?)         via 'voice' | 'stream'; heard (AI listening only, else undefined):
-//                                          { text, lang, aiLang, prob, english, source: 'ai' | 'browser' }
+//                                          { text, lang, aiLang, prob, english, source: 'ai' | 'browser' | 'ai-partial' }
 //                                          lang = our code of the language that was spoken (null if unknown or
 //                                          source 'browser'): switch the UI language from it; english = the same
 //                                          sentence in English (null when unavailable).
@@ -23,13 +29,16 @@
 //       onSpeak(text)                      a reply is being said (written on screen by the caller)
 //       onWorking(bool)                    new: true while a finished recording is with the AI (about 1-2 s)
 //       onVoiceStatus(status)              new: voiceStatus() changed (voices loaded, online/offline, AI fell back)
-//       onLangHeard({ lang, prob, ms, probabilities })   v6: which language the sentence is in, while it is still
-//                                          being said. From POST api/lang (Gemini Decisions) on the first ~2.5 s of speech,
-//                                          and once more on the first ~5 s when prob < 0.75. ms = speech in the sample;
-//                                          probabilities = { code: p } over the 11 languages. Only while the AI provider
-//                                          listens, api/config says gemini and this hook is set. Feed it to langDecision
-//                                          (source 'ai'); on a confirmed switch, switch the app and call restartIn(lang).
-//                                          Never called after that sentence's onFinal.
+//       onLangHeard({ lang, prob, ms, probabilities, source, sure })   which language the sentence is in, while it is
+//                                          still being said. source 'probe': POST api/lang (Gemini Decisions, when
+//                                          api/config says gemini) on the first ~1.2 s of speech, then ~2.5 s and ~4 s while
+//                                          not sure; probabilities = { code: p } over the 11 languages. source 'partial':
+//                                          the language of a partial transcript (when api/config says ai); probabilities =
+//                                          { lang: prob }. ms = speech in the sample. sure = true when this answer is at
+//                                          >= 0.85, or it and the answer before agree at >= 0.7: switch the app now (and
+//                                          call restartIn(lang)) even though ms may be under 2 s. Only while the AI provider
+//                                          listens and this hook is set. Never called after restartIn() or that sentence's
+//                                          onFinal.
 //   listen(force?) / stopListening() / toggleMic() / stream(text, { wordMs }) / isListening() / isSpeaking() /
 //   providerId() ('ai' | 'local' | 'browser' | 'wispr' | 'script' | null) / local() / refreshCaps() / caps() /
 //   setLocalState(s) / spokenLog / LOCALES                                            unchanged
@@ -118,9 +127,10 @@ export function listen(force) {
   const hints = st.customers.flatMap((c) => [c.name, c.nameDev, c.name.split(' ')[0]].filter(Boolean));
   provider.start({
     lang: tagOf(lang()), hints, keyterms: STT.keytermsFrom(st.customers),
-    onInterim: (t) => hooks.onInterim(t || ''),
+    onInterim: (t, meta) => hooks.onInterim(t || '', meta),
     onFinal: (t, heard) => hooks.onFinal(t, provider?.id === 'script' ? 'stream' : 'voice', heard),
     onWorking: (on) => hooks.onWorking(!!on),
+    partials: !!cfg.ai,
     langProbe: !!cfg.gemini && typeof hooks.onLangHeard === 'function', current: lang(),
     onLangHeard: (heard) => { try { hooks.onLangHeard?.(heard); } catch (e) { console.warn('lang heard', e); } },
     onError: (e) => {

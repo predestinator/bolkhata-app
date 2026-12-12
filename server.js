@@ -7,6 +7,8 @@
 //                       502/504 upstream.
 //     POST /api/listen  multipart: audio (file <= 2 MB), lang ("auto" | our code), keyterms (JSON array, <= 50),
 //                       english ("1" adds an English translation)  -> 200 { text, lang, aiLang, prob, english? };
+//                       partial ("1": the recording so far, sent every ~1.5 s while the owner talks): transcript and
+//                       language only, never English (Sarvam: one call), and a larger per-IP limit of its own.
 //                       400 bad field; 413 too big; 415 not audio; 429; 503 {error:"no-ai"}; 502/504 upstream.
 //                       Provider: Sarvam when SARVAM_API_KEY, else Gemini (below), else 503.
 //   Gemini       (GEMINI_API_KEY)  Decisions API (closed-set answers with probabilities) and transcription:
@@ -597,7 +599,7 @@ function whatsappService(o) {
 export function createServer({ key = process.env.WISPR_API_KEY || '', wisprUrl = process.env.WISPR_API_URL || `${WISPR_HOST}/api/v1/dash/api`,
   tokenUrl = process.env.WISPR_TOKEN_URL || `${WISPR_HOST}/api/v1/dash/generate_access_token`, quiet = false, tokenLimit = 30,
   sarvamKey = String(process.env.SARVAM_API_KEY || '').trim(), sarvamBase = process.env.SARVAM_API_URL || SARVAM_HOST,
-  ttsSpeaker = process.env.SARVAM_SPEAKER, ttsLimit = 120, listenLimit = 120, aiWindowMs = 600000,
+  ttsSpeaker = process.env.SARVAM_SPEAKER, ttsLimit = 120, listenLimit = 120, listenPartialLimit = 600, aiWindowMs = 600000,
   ttsCacheEntries = 300, ttsCacheBytes = 20e6, sarvamTimeoutMs = null, logger = log,
   geminiKey = String(process.env.GEMINI_API_KEY || '').trim(), geminiBase = process.env.GEMINI_API_URL || GEMINI_HOST,
   langLimit = 240, understandLimit = 600, decideTimeoutMs = 2500, geminiTimeoutMs = 15000,
@@ -617,7 +619,9 @@ export function createServer({ key = process.env.WISPR_API_KEY || '', wisprUrl =
   const mintTake = rateLimiter(tokenLimit, 600000);
   // Sarvam costs per call: synthesis (cache misses only) and transcription are limited per client IP.
   const ttsTake = rateLimiter(ttsLimit, aiWindowMs), listenTake = rateLimiter(listenLimit, aiWindowMs);
-  // Gemini Decisions are cheap but still per call: a sentence makes up to 2 language checks and a few understand calls.
+  // Partial transcripts come every ~1.5 s while the owner talks (at most 28 s a sentence): their own, larger bucket.
+  const partialTake = rateLimiter(listenPartialLimit, aiWindowMs);
+  // Gemini Decisions are cheap but still per call: a sentence makes up to 3 language checks and a few understand calls.
   const langTake = rateLimiter(langLimit, aiWindowMs), understandTake = rateLimiter(understandLimit, aiWindowMs);
   const speaker = pickSpeaker(ttsSpeaker);
   const ttsCache = lruCache(ttsCacheEntries, ttsCacheBytes);
@@ -836,10 +840,11 @@ export function createServer({ key = process.env.WISPR_API_KEY || '', wisprUrl =
           try { keyterms = cleanKeyterms(JSON.parse(String(kt))); } catch { keyterms = null; }
           if (!keyterms) return send(400, JSON.stringify({ error: 'keyterms must be a JSON array of strings' }));
         }
-        const english = String(form.get('english') ?? '') === '1';
+        const partial = String(form.get('partial') ?? '') === '1';
+        const english = !partial && String(form.get('english') ?? '') === '1'; // a partial is transcribed only
         const provider = sarvamKey ? 'sarvam' : 'gemini';
-        Object.assign(meta, { provider, audioBytes: bytes.length, audioType: kind.type, lang: want, keyterms: keyterms.length, english });
-        const wait = listenTake(clientIp(req));
+        Object.assign(meta, { provider, ...(partial ? { partial } : {}), audioBytes: bytes.length, audioType: kind.type, lang: want, keyterms: keyterms.length, english });
+        const wait = (partial ? partialTake : listenTake)(clientIp(req));
         if (wait) return send(429, JSON.stringify({ error: 'rate-limited' }), JSON_T, { 'Retry-After': String(wait) });
         if (provider === 'gemini') {
           // Transcription (with the English copy in the same answer) and, when the language was not given, a Decisions
