@@ -715,6 +715,19 @@ export function createServer({ key = process.env.WISPR_API_KEY || '', wisprUrl =
     etags.set(file, info);
     return info;
   }
+  // The service worker's cache name is a hash of the app shell it lists, so any change to those files reaches installed
+  // phones on their next open without anyone remembering to bump it.
+  let swBuilt = null;
+  async function swInfo() {
+    const sw = await fileInfo(path.join(ROOT, 'sw.js'));
+    const src = sw.buf.toString('utf8');
+    const list = [...(src.match(/const SHELL = \[([\s\S]*?)\];/)?.[1] ?? '').matchAll(/'([^']+)'/g)].map((m) => m[1]).filter((f) => f !== './');
+    const h = crypto.createHash('sha256').update(sw.buf);
+    for (const f of list) { try { h.update((await fileInfo(path.join(ROOT, f))).buf); } catch { h.update(`missing:${f}`); } }
+    const ver = h.digest('base64url').slice(0, 12);
+    if (swBuilt?.ver !== ver) swBuilt = { ver, info: { buf: Buffer.from(src.replace(/const C = '[^']*';/, `const C = 'bolkhata-${ver}';`)), etag: `"sw-${ver}"` } };
+    return swBuilt.info;
+  }
   return http.createServer(async (req, res) => {
     const id = String(req.headers['x-request-id'] || crypto.randomUUID()).slice(0, 64);
     const t0 = performance.now();
@@ -882,7 +895,7 @@ export function createServer({ key = process.env.WISPR_API_KEY || '', wisprUrl =
       // /pay is the customer-facing UPI pay page that reminders link to (pay.html).
       const file = path.join(ROOT, url.pathname === '/' ? 'index.html' : url.pathname === '/pay' ? 'pay.html' : url.pathname);
       let info;
-      try { info = await fileInfo(file); } catch { return send(404, 'not found', 'text/plain; charset=utf-8'); }
+      try { info = url.pathname === '/sw.js' ? await swInfo() : await fileInfo(file); } catch { return send(404, 'not found', 'text/plain; charset=utf-8'); }
       // HTML and the service worker revalidate every time so updates land; everything else is versioned by the SW cache.
       const cache = /\.(html|js|webmanifest)$/.test(file) || url.pathname === '/' ? 'no-cache' : 'public, max-age=86400';
       const headers = { ETag: info.etag, 'Cache-Control': cache };
