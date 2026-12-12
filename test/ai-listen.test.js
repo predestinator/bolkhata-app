@@ -37,7 +37,7 @@ function fakeSarvam() {
 async function rig(opts = {}) {
   const up = fakeSarvam(), upBase = await listen(up);
   const lines = [];
-  const srv = createServer({ key: '', sarvamKey: KEY, sarvamBase: upBase, logger: (o) => lines.push(JSON.stringify(o)), ...opts });
+  const srv = createServer({ key: '', geminiKey: '', sarvamKey: KEY, sarvamBase: upBase, logger: (o) => lines.push(JSON.stringify(o)), ...opts });
   const base = await listen(srv);
   const post = (fields = {}, { audio = WEBM, type = 'audio/webm', name = 'speech.webm', headers = {} } = {}) => {
     const fd = new FormData();
@@ -107,7 +107,7 @@ test('listen: 400 bad fields, 405, 413 too big, 415 not audio or not multipart, 
     assert.equal((await r.post({}, { audio: huge })).status, 413);
     assert.equal(r.up.calls.length, 0, 'nothing reached Sarvam');
   } finally { r.close(); }
-  const keyless = createServer({ quiet: true, sarvamKey: '' }); const kb = await listen(keyless);
+  const keyless = createServer({ quiet: true, sarvamKey: '', geminiKey: '' }); const kb = await listen(keyless);
   try {
     const fd = new FormData(); fd.append('audio', new Blob([WEBM]), 'a.webm');
     const x = await fetch(kb + '/api/listen', { method: 'POST', body: fd });

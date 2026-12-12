@@ -23,6 +23,13 @@
 //       onSpeak(text)                      a reply is being said (written on screen by the caller)
 //       onWorking(bool)                    new: true while a finished recording is with the AI (about 1-2 s)
 //       onVoiceStatus(status)              new: voiceStatus() changed (voices loaded, online/offline, AI fell back)
+//       onLangHeard({ lang, prob, ms, probabilities })   v6: which language the sentence is in, while it is still
+//                                          being said. From POST api/lang (Gemini Decisions) on the first ~2.5 s of speech,
+//                                          and once more on the first ~5 s when prob < 0.75. ms = speech in the sample;
+//                                          probabilities = { code: p } over the 11 languages. Only while the AI provider
+//                                          listens, api/config says gemini and this hook is set. Feed it to langDecision
+//                                          (source 'ai'); on a confirmed switch, switch the app and call restartIn(lang).
+//                                          Never called after that sentence's onFinal.
 //   listen(force?) / stopListening() / toggleMic() / stream(text, { wordMs }) / isListening() / isSpeaking() /
 //   providerId() ('ai' | 'local' | 'browser' | 'wispr' | 'script' | null) / local() / refreshCaps() / caps() /
 //   setLocalState(s) / spokenLog / LOCALES                                            unchanged
@@ -38,6 +45,11 @@
 //                                                  while a ticket has no amount); no-op unless it would be AI
 //   unlockAudio()                              call from a tap if needed; done automatically on the first tap
 //   chooseVoice({...}) -> 'ai' | 'device' | 'text'   the pure decision, exported for tests
+//   restartIn(lang) -> bool   v6: restarts the live recognizer in another language (our code) mid-sentence and keeps
+//                             listening. The words heard so far stay in front; the AI recording is not interrupted, so
+//                             the final AI transcript covers the whole sentence. false when not listening or the
+//                             source cannot switch (the demo's scripted sentences).
+// The AI voice needs api/config tts (Sarvam); servers that predate it are read by ai.
 import { st } from './store.js';
 import * as STT from './stt.js';
 import { LANG, LANG_LIST, isLang } from './langs.js';
@@ -55,7 +67,7 @@ const online = () => globalThis.navigator?.onLine !== false;
 const hasSynth = () => !!globalThis.speechSynthesis && typeof globalThis.SpeechSynthesisUtterance === 'function';
 const clean = (text) => String(text ?? '').replace(/\s+/g, ' ').trim();
 
-let hooks = { onInterim() {}, onFinal() {}, onState() {}, onError() {}, onSpeak() {}, onWorking() {}, onVoiceStatus() {} };
+let hooks = { onInterim() {}, onFinal() {}, onState() {}, onError() {}, onSpeak() {}, onWorking() {}, onVoiceStatus() {}, onLangHeard: null };
 let provider = null, listening = false, userStopped = false, speaking = false, resumeAfterSpeech = false, nextProvider = null;
 let localState = 'unsupported', cfg = { wispr: false, server: false, ai: false };
 let aiBlockedUntil = 0, lastVoice = null, speechSeq = 0, current = null, stopAudio = null, wired = false;
@@ -74,8 +86,11 @@ export function initVoice(h) {
   g.speechSynthesis?.addEventListener?.('voiceschanged', emitStatus);
   g.addEventListener?.('online', emitStatus);
   g.addEventListener?.('offline', emitStatus);
-  for (const ev of ['pointerup', 'keydown']) g.document?.addEventListener?.(ev, () => { if (cfg.ai) unlockAudio(); }, { capture: true, passive: true });
+  for (const ev of ['pointerup', 'keydown']) g.document?.addEventListener?.(ev, () => { if (ttsOn()) unlockAudio(); }, { capture: true, passive: true });
 }
+
+/** The server can speak with the AI voice (Sarvam). Older servers had only 'ai', which then meant the same. */
+const ttsOn = () => !!(cfg.tts ?? cfg.ai);
 
 function emitStatus() { try { hooks.onVoiceStatus(voiceStatus()); } catch (e) { console.warn('voice status', e); } }
 
@@ -106,6 +121,8 @@ export function listen(force) {
     onInterim: (t) => hooks.onInterim(t || ''),
     onFinal: (t, heard) => hooks.onFinal(t, provider?.id === 'script' ? 'stream' : 'voice', heard),
     onWorking: (on) => hooks.onWorking(!!on),
+    langProbe: !!cfg.gemini && typeof hooks.onLangHeard === 'function', current: lang(),
+    onLangHeard: (heard) => { try { hooks.onLangHeard?.(heard); } catch (e) { console.warn('lang heard', e); } },
     onError: (e) => {
       if (e === 'key not set') { nextProvider = STT.browserProvider(); return hooks.onError('nokey'); }
       if (provider?.id === 'local' && ['language-not-supported', 'service-not-allowed', 'not-allowed-local'].includes(e)) { localState = 'unavailable'; nextProvider = STT.browserProvider(); return hooks.onError('nolocal'); }
@@ -119,6 +136,15 @@ export function listen(force) {
     },
   });
   return true;
+}
+
+/**
+ * Restarts the live recognizer in another language (our code) without ending the sentence: the app switches language
+ * and keeps listening. The AI recording keeps running. Returns false when not listening or the source cannot switch.
+ */
+export function restartIn(l) {
+  if (!listening || !isLang(l) || typeof provider?.restartIn !== 'function') return false;
+  return provider.restartIn(tagOf(l)) !== false;
 }
 
 /** Stops listening and the hands-free loop until the next tap or question. */
@@ -166,7 +192,7 @@ export function setVoiceMode(m) {
   return m;
 }
 
-const aiUsable = () => !!cfg.ai && online() && Date.now() >= aiBlockedUntil && typeof globalThis.fetch === 'function'
+const aiUsable = () => ttsOn() && online() && Date.now() >= aiBlockedUntil && typeof globalThis.fetch === 'function'
   && typeof globalThis.Audio === 'function' && typeof globalThis.URL?.createObjectURL === 'function';
 
 function plan(c, say = '') {
@@ -338,5 +364,5 @@ export function speak(text, l = lang(), { quiet = false } = {}) {
 export function _resetVoice({ ai } = {}) {
   clientCache.clear(); clientBytes = 0; pendingTts.clear();
   aiBlockedUntil = 0; lastVoice = null; unlocked = false; audioEl = null; stopAudio = null; current = null; speaking = false;
-  if (ai !== undefined) cfg = { ...cfg, ai: !!ai };
+  if (ai !== undefined) cfg = { ...cfg, ai: !!ai, tts: !!ai };
 }

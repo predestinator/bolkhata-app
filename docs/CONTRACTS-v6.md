@@ -61,7 +61,7 @@ State additions (web localStorage and iOS SwiftData + backups, backup `v: 3`, re
 | `POST /api/lang` | multipart: `audio` (first 2-6 s of speech, ≤ 1 MB), `current` (code) | `{ lang, prob, probabilities: { code: p } }` via a Decisions `choice` over the 11 languages; 503 `{error:'no-ai'}` without `GEMINI_API_KEY` |
 | `POST /api/understand` | JSON `{ text, lang, people: [{ id, name }] ≤ 100, items: [{ id, name }] ≤ 200, kinds: [..] }` | `{ kind: { choice, probabilities }, customer: { choice, prob } or null, items: { id: p } }` via Decisions (`choice` for kind and customer with a `none` option, `noul` per item); 503 without key |
 | `POST /api/listen` | unchanged | unchanged; provider Sarvam when `SARVAM_API_KEY`, else Gemini (`gemini-flash-latest` generateContent transcribes the audio and gives an English copy; Decisions gives the language) when `GEMINI_API_KEY`, else 503 |
-| `GET /api/config` | | adds `gemini: bool`; `ai` is true when either Sarvam or Gemini can listen |
+| `GET /api/config` | | `{ server, wispr, ai, gemini, tts }`: `ai` = Sarvam or Gemini can listen; `tts` = the AI voice can speak (Sarvam only). Clients use `tts ?? ai` for the voice |
 
 Per-IP rate limits like the existing ones; no text or audio in logs; keys never in responses. CI copies GitHub secrets `GEMINI_API_KEY`, `SARVAM_API_KEY`, `WISPR_API_KEY` into fly secrets on deploy.
 

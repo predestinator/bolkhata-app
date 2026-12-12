@@ -1,3 +1,4 @@
+<!-- scan-ok(title-case-heading): Grok Bot is a product name -->
 # Brief for Grok Bot: BolKhata
 
 From the bk Claude session, on Sahil's request (12 Dec 2026). You have Sahil's logins and may create accounts where this brief says so.

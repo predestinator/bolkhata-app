@@ -8,7 +8,18 @@
 //     POST /api/listen  multipart: audio (file <= 2 MB), lang ("auto" | our code), keyterms (JSON array, <= 50),
 //                       english ("1" adds an English translation)  -> 200 { text, lang, aiLang, prob, english? };
 //                       400 bad field; 413 too big; 415 not audio; 429; 503 {error:"no-ai"}; 502/504 upstream.
-//     GET  /api/config  { server: true, wispr: bool, ai: bool }
+//                       Provider: Sarvam when SARVAM_API_KEY, else Gemini (below), else 503.
+//   Gemini       (GEMINI_API_KEY)  Decisions API (closed-set answers with probabilities) and transcription:
+//     POST /api/lang       multipart: audio (first 2-6 s of speech, <= 1 MB), current (our code, optional)
+//                          -> 200 { lang, prob, probabilities: { code: p } }   one Decisions `choice` over our 11 languages.
+//     POST /api/understand JSON { text <= 500 chars, lang?, people: [{ id, name }] <= 100, items: [{ id, name }] <= 200,
+//                          kinds: [credit|payment|balance|remind|order|register|close] }
+//                          -> 200 { kind: { choice, probabilities }, customer: { choice: id, prob } | null, items: { id: p } }
+//                          The questions are written here from the candidates; nothing the client sends becomes an instruction.
+//     /api/listen via Gemini: gemini-flash-latest transcribes (native script) and translates; a Decisions `choice`
+//                          in parallel says the language. Both: 400 bad field; 413; 415; 429; 503 {error:"no-ai"}; 502/504.
+//     GET  /api/config  { server: true, wispr: bool, ai: bool, gemini: bool, tts: bool }
+//                       ai = some provider can listen (Sarvam or Gemini); tts = the AI voice (Sarvam) can speak.
 // Starts fine with no .env: the app works, Wispr shows "key not set" and the AI voice is simply off.
 // Logs are one JSON line per request with lengths, languages, status and timings; never text, audio, names or keys.
 import http from 'node:http';
@@ -16,13 +27,14 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { LANG, isLang, fromAiTag } from './src/langs.js';
+import { LANG, LANG_LIST, isLang, fromAiTag } from './src/langs.js';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.txt': 'text/plain; charset=utf-8' };
 const PUBLIC = /^\/(index\.html|styles\.css|manifest\.webmanifest|sw\.js|icon\.svg|icons\/[\w.-]+\.png|src\/[\w.-]+\.js|docs\/screenshots\/[\w.-]+\.png)?$/;
 const WISPR_HOST = 'https://platform-api.wisprflow.ai';
 const SARVAM_HOST = 'https://api.sarvam.ai';
+const GEMINI_HOST = 'https://generativelanguage.googleapis.com';
 const CSP = [
   "default-src 'self'", "script-src 'self'", "style-src 'self' 'unsafe-inline'", "img-src 'self' blob: data:",
   `connect-src 'self' data: ${WISPR_HOST} wss://platform-api.wisprflow.ai`, "media-src 'self' blob: data:", "worker-src 'self'", "manifest-src 'self'",
@@ -47,6 +59,136 @@ export const STT_MODEL = 'saaras:v4';
 export const MAX_TTS_CHARS = 1000;
 export const MAX_AUDIO_BYTES = 2 * 1024 * 1024;
 const MAX_KEYTERMS = 50, MAX_KEYTERM_CHARS = 64;
+
+// Gemini: models and the caps of the two Decisions endpoints.
+export const DECISION_MODEL = 'gemini-decision-1';
+export const GEMINI_STT_MODEL = 'gemini-flash-latest';
+export const MAX_LANG_AUDIO_BYTES = 1024 * 1024;
+export const UNDERSTAND_CAPS = { textChars: 500, people: 100, items: 200, nameChars: 64, idChars: 64, bodyBytes: 65536 };
+/** What each action means, as the Decisions API reads it. Clients pick which of these to ask about, never the wording. */
+export const KINDS = {
+  credit: 'Goods or money given to a customer on credit, to be paid later (udhaar, khata mein likho, baaki).',
+  payment: 'A customer paid money, back or now (jama, diye, paid, received).',
+  balance: 'Asks how much a customer owes or how their account stands (kitna baaki, hisaab batao).',
+  remind: 'Send a customer a reminder to pay (yaad dilao, reminder bhejo).',
+  order: 'Taking an order of menu items or goods, for example at a restaurant table (do masala dosa, ek chai).',
+  register: 'Add a new customer to the book (naya grahak, new customer).',
+  close: 'Close the day or see the day-end summary (dukaan band, aaj ka hisaab).',
+};
+/** Sniffed container -> the audio MIME type Gemini accepts. */
+const GEMINI_AUDIO = { 'audio/webm': 'audio/webm', 'audio/ogg': 'audio/ogg', 'audio/wav': 'audio/wav', 'audio/mp4': 'audio/mp4', 'audio/mpeg': 'audio/mp3', 'audio/aac': 'audio/aac' };
+const r4 = (p) => Math.round(Math.min(1, Math.max(0, p)) * 1e4) / 1e4;
+const plain = (s, max) => String(s).replace(/[\u0000-\u001f\u007f"“”«»]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
+
+/** The Decisions question "which language is this?": one option per language code. current (our code) breaks near ties. */
+export function langQuestion(current = null) {
+  const name = isLang(current) ? LANG[current].english : null;
+  return {
+    type: 'choice',
+    instructions: 'Which language is the shopkeeper speaking in this recording? Judge the language of the sentence as a whole, '
+      + 'by its grammar and everyday words. Hindi and Marathi share the Devanagari script and many words: tell them apart by '
+      + 'verbs and endings (Marathi: आहे, नाही, दिले, झाले, -ला, -ना; Hindi: है, नहीं, दिया, हुआ, को, ने). '
+      + 'English words for money, numbers and goods (rupees, credit, cash, packet, paid) are normal inside every Indian language '
+      + 'and do not make a sentence English; choose English only when the sentence itself is English.'
+      + (name ? ` If the recording is too short or unclear to tell, prefer ${name}.` : ''),
+    criteria: Object.fromEntries(LANG_LIST.map((l) => [l.code, l.code === 'hi' || l.code === 'mr'
+      ? `${l.english} (${l.name}), written in Devanagari` : `${l.english} (${l.name})`])),
+  };
+}
+
+/** A Decisions `choice` answer restricted to ids: { choice, prob, probabilities } or null when it answered something else. */
+export function readChoice(a, ids) {
+  if (a?.type !== 'choice' || !ids.includes(a.choice)) return null;
+  const probabilities = {};
+  for (const id of ids) { const p = Number(a.probabilities?.[id]); probabilities[id] = Number.isFinite(p) ? r4(p) : 0; }
+  const own = Number(a.probabilities?.[a.choice]);
+  return { choice: a.choice, prob: Number.isFinite(own) ? r4(own) : r4(Number(a.confidence) || 0), probabilities };
+}
+
+const badRequest = (error) => ({ error });
+/** Checks a /api/understand body. Returns { text, lang, people, items, kinds } (cleaned) or { error }. */
+export function cleanUnderstand(body) {
+  const C = UNDERSTAND_CAPS;
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return badRequest('body must be a JSON object');
+  const text = typeof body.text === 'string' ? plain(body.text, C.textChars + 1) : '';
+  if (!text || text.length > C.textChars) return badRequest(`text must be 1-${C.textChars} characters`);
+  if (body.lang != null && body.lang !== '' && !isLang(body.lang)) return badRequest('unsupported lang');
+  const list = (v, max, what) => {
+    if (v == null) return [];
+    if (!Array.isArray(v)) return badRequest(`${what} must be an array`);
+    if (v.length > max) return badRequest(`at most ${max} ${what}`);
+    const out = [], seen = new Set();
+    for (const x of v) {
+      const id = x?.id, okId = (typeof id === 'string' && id.length >= 1 && id.length <= C.idChars) || Number.isSafeInteger(id);
+      const name = typeof x?.name === 'string' ? plain(x.name, C.nameChars) : '';
+      if (!okId || !name) return badRequest(`${what} must be [{ id, name }]`);
+      if (!seen.has(String(id))) { seen.add(String(id)); out.push({ id, name }); }
+    }
+    return out;
+  };
+  const people = list(body.people, C.people, 'people'); if (people.error) return people;
+  const items = list(body.items, C.items, 'items'); if (items.error) return items;
+  let kinds = Object.keys(KINDS);
+  if (body.kinds != null) {
+    if (!Array.isArray(body.kinds) || body.kinds.some((k) => !Object.hasOwn(KINDS, k))) return badRequest(`kinds must be from ${kinds.join(', ')}`);
+    if (body.kinds.length) kinds = kinds.filter((k) => body.kinds.includes(k));
+  }
+  return { text, lang: isLang(body.lang) ? body.lang : null, people, items, kinds };
+}
+
+/**
+ * The Decisions request for a partial sentence: `kind` (choice + none), `customer` (choice over p0..pN + none, only with
+ * people), and one `noul` per item (i0..iN). Option ids are ours, so client ids of any shape map back safely.
+ */
+export function understandRequest({ text, lang, people, items, kinds }) {
+  const said = lang ? ` (the app expects ${LANG[lang].english})` : '';
+  const input = { type: 'text', text: `A shopkeeper in India is talking to a voice ledger app. What has been said so far${said}, possibly cut off `
+    + `mid-sentence and possibly mixing English words into an Indian language:\n«${text}»` };
+  const questions = {
+    kind: { type: 'choice', instructions: 'Which action does the shopkeeper want the app to take? Judge from what has been said so far.',
+      criteria: { ...Object.fromEntries(kinds.map((k) => [k, KINDS[k]])), none: 'None of these, or too little has been said to tell.' } },
+  };
+  if (people.length) questions.customer = { type: 'choice',
+    instructions: 'Which customer from this shop\'s list is the shopkeeper talking about? A name may be said in any script or spelling, '
+      + 'only the first name, or with ji, bhai, tai or seth. Choose none when no customer from the list is meant.',
+    criteria: { ...Object.fromEntries(people.map((p, i) => [`p${i}`, `The customer “${p.name}”`])), none: 'No customer from the list is meant, or none has been named yet.' } };
+  items.forEach((it, i) => { questions[`i${i}`] = { type: 'noul', instructions: `Does the shopkeeper mention, order or ask for “${it.name}” (in any language, spelling or quantity)?` }; });
+  return { model: DECISION_MODEL, input, questions };
+}
+
+/** Decisions answers -> the /api/understand reply, with the client's own ids. null when the kind went unanswered. */
+export function understandReply(answers, { people, items, kinds }) {
+  const kind = readChoice(answers?.kind, [...kinds, 'none']);
+  if (!kind) return null;
+  const who = people.length ? readChoice(answers?.customer, [...people.map((_, i) => `p${i}`), 'none']) : null;
+  const out = { kind: { choice: kind.choice, probabilities: kind.probabilities },
+    customer: who && who.choice !== 'none' ? { choice: people[Number(who.choice.slice(1))].id, prob: who.prob } : null, items: {} };
+  items.forEach((it, i) => { const a = answers?.[`i${i}`], p = Number(a?.noul); if (a?.type === 'noul' && Number.isFinite(p)) out.items[it.id] = r4(p); });
+  return out;
+}
+
+/** The instruction for Gemini transcription: native script, digits, optional English copy, names to spell right. */
+export function transcribePrompt({ lang = null, keyterms = [], english = false } = {}) {
+  return [
+    'A shopkeeper in India is speaking to a voice ledger app (credit, payments, orders, customer names, amounts in rupees).',
+    'transcript: exactly what was said, word for word, in the script of the language spoken (Devanagari for Hindi and Marathi, '
+      + 'Bengali script for Bengali, Tamil script for Tamil, and so on), English words inside such a sentence included. '
+      + 'A sentence in English is written in Latin letters. Write amounts and numbers as digits. Do not translate, correct or add anything.',
+    english ? 'english: the same sentence translated into plain English.' : null,
+    isLang(lang) ? `The speaker is expected to use ${LANG[lang].english}; still write what was actually said.` : null,
+    keyterms.length ? `Customer names that may be said; use these spellings when you hear them: ${JSON.stringify(keyterms)}` : null,
+    'If nothing intelligible was said, return empty strings.',
+  ].filter(Boolean).join('\n');
+}
+
+/** generateContent body for one recording. Structured output: { transcript, english? }. */
+export function transcribeRequest(b64, mime, opts = {}) {
+  const props = { transcript: { type: 'STRING' }, ...(opts.english ? { english: { type: 'STRING' } } : {}) };
+  return {
+    contents: [{ parts: [{ inline_data: { mime_type: mime, data: b64 } }, { text: transcribePrompt(opts) }] }],
+    generationConfig: { responseMimeType: 'application/json', responseSchema: { type: 'OBJECT', properties: props, required: Object.keys(props), propertyOrdering: Object.keys(props) } },
+  };
+}
 
 /** The configured speaker when Sarvam knows it, else its default voice. */
 export const pickSpeaker = (s) => { const v = String(s ?? 'ishita').trim().toLowerCase() || 'ishita'; return SPEAKERS.has(v) ? v : 'shubh'; };
@@ -124,24 +266,81 @@ function readBody(req, max) {
 }
 
 class UpstreamError extends Error {
-  constructor(status, body) { super('upstream ' + status); this.upstream = status; this.code = String(body?.error?.code || '').slice(0, 40) || undefined; }
+  constructor(status, body) { super('upstream ' + status); this.upstream = status; this.code = String(body?.error?.status || body?.error?.code || '').slice(0, 40) || undefined; }
 }
 
 export function createServer({ key = process.env.WISPR_API_KEY || '', wisprUrl = process.env.WISPR_API_URL || `${WISPR_HOST}/api/v1/dash/api`,
   tokenUrl = process.env.WISPR_TOKEN_URL || `${WISPR_HOST}/api/v1/dash/generate_access_token`, quiet = false, tokenLimit = 30,
   sarvamKey = String(process.env.SARVAM_API_KEY || '').trim(), sarvamBase = process.env.SARVAM_API_URL || SARVAM_HOST,
   ttsSpeaker = process.env.SARVAM_SPEAKER, ttsLimit = 120, listenLimit = 120, aiWindowMs = 600000,
-  ttsCacheEntries = 300, ttsCacheBytes = 20e6, sarvamTimeoutMs = null, logger = log } = {}) {
+  ttsCacheEntries = 300, ttsCacheBytes = 20e6, sarvamTimeoutMs = null, logger = log,
+  geminiKey = String(process.env.GEMINI_API_KEY || '').trim(), geminiBase = process.env.GEMINI_API_URL || GEMINI_HOST,
+  langLimit = 240, understandLimit = 600, decideTimeoutMs = 2500, geminiTimeoutMs = 15000 } = {}) {
   const etags = new Map(); // path -> { mtimeMs, size, etag }
   // Minted Wispr client tokens cost money if abused: at most tokenLimit per client IP per 10 minutes.
   const mintTake = rateLimiter(tokenLimit, 600000);
   // Sarvam costs per call: synthesis (cache misses only) and transcription are limited per client IP.
   const ttsTake = rateLimiter(ttsLimit, aiWindowMs), listenTake = rateLimiter(listenLimit, aiWindowMs);
+  // Gemini Decisions are cheap but still per call: a sentence makes up to 2 language checks and a few understand calls.
+  const langTake = rateLimiter(langLimit, aiWindowMs), understandTake = rateLimiter(understandLimit, aiWindowMs);
   const speaker = pickSpeaker(ttsSpeaker);
   const ttsCache = lruCache(ttsCacheEntries, ttsCacheBytes);
   const inflight = new Map(); // cache key -> Promise, so a prefetch and the real request pay once
-  const timeouts = { tts: sarvamTimeoutMs ?? 10000, stt: sarvamTimeoutMs ?? 20000 };
+  const timeouts = { tts: sarvamTimeoutMs ?? 10000, stt: sarvamTimeoutMs ?? 20000, decide: decideTimeoutMs, gemini: geminiTimeoutMs };
   const clientIp = (req) => String(req.headers['fly-client-ip'] || req.socket.remoteAddress || '?');
+  const canListen = () => !!(sarvamKey || geminiKey);
+
+  async function gemini(pathname, body, ms) {
+    const t = performance.now();
+    const r = await fetch(geminiBase + pathname, { method: 'POST', headers: { 'Content-Type': JSON_T, 'x-goog-api-key': geminiKey },
+      body: JSON.stringify(body), signal: AbortSignal.timeout(ms) });
+    const j = await r.json().catch(() => null);
+    if (!r.ok) throw new UpstreamError(r.status, j);
+    return { j, ms: Math.round(performance.now() - t) };
+  }
+
+  /** One Decisions call. Resolves { answers, ms }; a blocked prompt or a reply without answers is an upstream error. */
+  async function decide(request) {
+    const { j, ms } = await gemini('/v1beta/decisions', request, timeouts.decide);
+    if (j?.prompt_feedback?.block_reason) throw new UpstreamError(200, { error: { code: 'blocked' } });
+    if (!j?.answers || typeof j.answers !== 'object') throw new UpstreamError(200, { error: { code: 'no-answers' } });
+    return { answers: j.answers, ms };
+  }
+
+  /** The language of a recording: { lang, prob, probabilities, ms }. */
+  async function detectLang(bytes, kind, current) {
+    const input = [{ type: 'text', text: 'A recording of a shopkeeper in India talking to a voice ledger app.\n' },
+      { type: 'audio', data: bytes.toString('base64'), mime_type: GEMINI_AUDIO[kind.type] }];
+    const { answers, ms } = await decide({ model: DECISION_MODEL, input, questions: { lang: langQuestion(current) } });
+    const c = readChoice(answers.lang, LANG_LIST.map((l) => l.code));
+    if (!c) throw new UpstreamError(200, { error: { code: 'no-answers' } });
+    return { lang: c.choice, prob: c.prob, probabilities: c.probabilities, ms };
+  }
+
+  /** Gemini transcription: { transcript, english, ms }. */
+  async function geminiTranscribe(bytes, kind, opts) {
+    const { j, ms } = await gemini(`/v1beta/models/${GEMINI_STT_MODEL}:generateContent`, transcribeRequest(bytes.toString('base64'), GEMINI_AUDIO[kind.type], opts), timeouts.gemini);
+    if (j?.promptFeedback?.blockReason) throw new UpstreamError(200, { error: { code: 'blocked' } });
+    const raw = (j?.candidates?.[0]?.content?.parts || []).map((p) => (typeof p?.text === 'string' ? p.text : '')).join('');
+    let out; try { out = JSON.parse(raw); } catch { throw new UpstreamError(200, { error: { code: 'bad-output' } }); }
+    return { transcript: typeof out?.transcript === 'string' ? out.transcript.trim() : '', english: typeof out?.english === 'string' ? out.english.trim() : null, ms };
+  }
+
+  /** Reads a multipart upload with an `audio` file of at most max bytes: { form, bytes, kind } or { status, error }. */
+  async function readAudioForm(req, max) {
+    const ct = String(req.headers['content-type'] || '');
+    if (!/^multipart\/form-data;.*boundary=/i.test(ct)) return { status: 415, error: 'multipart/form-data only' };
+    const buf = await readBody(req, max + 65536);
+    if (!buf) return { status: 413, error: 'audio too large' };
+    let form; try { form = await new Response(buf, { headers: { 'Content-Type': ct } }).formData(); } catch { return { status: 400, error: 'bad form' }; }
+    const file = form.get('audio');
+    if (!file || typeof file === 'string') return { status: 400, error: 'audio missing' };
+    if (file.size > max) return { status: 413, error: 'audio too large' };
+    const bytes = Buffer.from(await file.arrayBuffer());
+    const kind = sniffAudio(bytes);
+    if (!kind) return { status: 415, error: 'not audio' };
+    return { form, bytes, kind };
+  }
 
   async function sarvam(pathname, init, ms) {
     const t = performance.now();
@@ -194,7 +393,39 @@ export function createServer({ key = process.env.WISPR_API_KEY || '', wisprUrl =
     };
     try {
       if (url.pathname === '/healthz') return send(200, 'ok', 'text/plain; charset=utf-8', NO_STORE);
-      if (url.pathname === '/api/config') return send(200, JSON.stringify({ server: true, wispr: !!key, ai: !!sarvamKey }), JSON_T, NO_STORE);
+      if (url.pathname === '/api/config') return send(200, JSON.stringify({ server: true, wispr: !!key, ai: canListen(), gemini: !!geminiKey, tts: !!sarvamKey }), JSON_T, NO_STORE);
+      if (url.pathname === '/api/lang') {
+        if (req.method !== 'POST') return send(405, JSON.stringify({ error: 'POST only' }), JSON_T, { Allow: 'POST' });
+        if (!geminiKey) return send(503, JSON.stringify({ error: 'no-ai' }), JSON_T, NO_STORE);
+        const up = await readAudioForm(req, MAX_LANG_AUDIO_BYTES);
+        if (up.error) return send(up.status, JSON.stringify({ error: up.error }));
+        const current = String(up.form.get('current') ?? '').trim();
+        if (current && !isLang(current)) return send(400, JSON.stringify({ error: 'unsupported lang' }));
+        Object.assign(meta, { audioBytes: up.bytes.length, audioType: up.kind.type, current: current || null });
+        const wait = langTake(clientIp(req));
+        if (wait) return send(429, JSON.stringify({ error: 'rate-limited' }), JSON_T, { 'Retry-After': String(wait) });
+        let heard; try { heard = await detectLang(up.bytes, up.kind, current || null); } catch (e) { return fail(e); }
+        Object.assign(meta, { heardLang: heard.lang, prob: heard.prob, upstreamMs: heard.ms });
+        return send(200, JSON.stringify({ lang: heard.lang, prob: heard.prob, probabilities: heard.probabilities }), JSON_T, NO_STORE);
+      }
+      if (url.pathname === '/api/understand') {
+        if (req.method !== 'POST') return send(405, JSON.stringify({ error: 'POST only' }), JSON_T, { Allow: 'POST' });
+        if (!geminiKey) return send(503, JSON.stringify({ error: 'no-ai' }), JSON_T, NO_STORE);
+        if (!String(req.headers['content-type'] || '').startsWith(JSON_T)) return send(415, JSON.stringify({ error: 'JSON only' }));
+        const buf = await readBody(req, UNDERSTAND_CAPS.bodyBytes);
+        if (!buf) return send(413, JSON.stringify({ error: 'too large' }));
+        let body; try { body = JSON.parse(buf.toString('utf8')); } catch { return send(400, JSON.stringify({ error: 'bad JSON' })); }
+        const ask = cleanUnderstand(body);
+        if (ask.error) return send(400, JSON.stringify({ error: ask.error }));
+        Object.assign(meta, { chars: ask.text.length, lang: ask.lang, people: ask.people.length, items: ask.items.length, kinds: ask.kinds.length });
+        const wait = understandTake(clientIp(req));
+        if (wait) return send(429, JSON.stringify({ error: 'rate-limited' }), JSON_T, { 'Retry-After': String(wait) });
+        let got; try { got = await decide(understandRequest(ask)); } catch (e) { return fail(e); }
+        const out = understandReply(got.answers, ask);
+        if (!out) return fail(new UpstreamError(200, { error: { code: 'no-answers' } }));
+        Object.assign(meta, { kind: out.kind.choice, customer: !!out.customer, upstreamMs: got.ms });
+        return send(200, JSON.stringify(out), JSON_T, NO_STORE);
+      }
       if (url.pathname === '/api/wispr-token') {
         // Short-lived Wispr client token (JWT) so the browser talks to Wispr directly without ever holding the API key.
         if (req.method !== 'POST') return send(405, JSON.stringify({ detail: 'POST only' }), JSON_T, { Allow: 'POST' });
@@ -255,18 +486,10 @@ export function createServer({ key = process.env.WISPR_API_KEY || '', wisprUrl =
       }
       if (url.pathname === '/api/listen') {
         if (req.method !== 'POST') return send(405, JSON.stringify({ error: 'POST only' }), JSON_T, { Allow: 'POST' });
-        if (!sarvamKey) return send(503, JSON.stringify({ error: 'no-ai' }), JSON_T, NO_STORE);
-        const ct = String(req.headers['content-type'] || '');
-        if (!/^multipart\/form-data;.*boundary=/i.test(ct)) return send(415, JSON.stringify({ error: 'multipart/form-data only' }));
-        const buf = await readBody(req, MAX_AUDIO_BYTES + 65536);
-        if (!buf) return send(413, JSON.stringify({ error: 'audio too large' }));
-        let form; try { form = await new Response(buf, { headers: { 'Content-Type': ct } }).formData(); } catch { return send(400, JSON.stringify({ error: 'bad form' })); }
-        const file = form.get('audio');
-        if (!file || typeof file === 'string') return send(400, JSON.stringify({ error: 'audio missing' }));
-        if (file.size > MAX_AUDIO_BYTES) return send(413, JSON.stringify({ error: 'audio too large' }));
-        const bytes = Buffer.from(await file.arrayBuffer());
-        const kind = sniffAudio(bytes);
-        if (!kind) return send(415, JSON.stringify({ error: 'not audio' }));
+        if (!canListen()) return send(503, JSON.stringify({ error: 'no-ai' }), JSON_T, NO_STORE);
+        const up = await readAudioForm(req, MAX_AUDIO_BYTES);
+        if (up.error) return send(up.status, JSON.stringify({ error: up.error }));
+        const { form, bytes, kind } = up;
         const want = String(form.get('lang') ?? 'auto').trim() || 'auto';
         const aiLang = want === 'auto' ? 'unknown' : isLang(want) ? LANG[want].ai : null;
         if (!aiLang) return send(400, JSON.stringify({ error: 'unsupported lang' }));
@@ -277,9 +500,27 @@ export function createServer({ key = process.env.WISPR_API_KEY || '', wisprUrl =
           if (!keyterms) return send(400, JSON.stringify({ error: 'keyterms must be a JSON array of strings' }));
         }
         const english = String(form.get('english') ?? '') === '1';
-        Object.assign(meta, { audioBytes: bytes.length, audioType: kind.type, lang: want, keyterms: keyterms.length, english });
+        const provider = sarvamKey ? 'sarvam' : 'gemini';
+        Object.assign(meta, { provider, audioBytes: bytes.length, audioType: kind.type, lang: want, keyterms: keyterms.length, english });
         const wait = listenTake(clientIp(req));
         if (wait) return send(429, JSON.stringify({ error: 'rate-limited' }), JSON_T, { 'Retry-After': String(wait) });
+        if (provider === 'gemini') {
+          // Transcription (with the English copy in the same answer) and, when the language was not given, a Decisions
+          // language check run side by side. A failed language check still returns the transcript, with lang null.
+          const [tr, dl] = await Promise.allSettled([
+            geminiTranscribe(bytes, kind, { lang: want === 'auto' ? null : want, keyterms, english }),
+            want === 'auto' ? detectLang(bytes, kind, null) : Promise.resolve(null),
+          ]);
+          if (tr.status === 'rejected') return fail(tr.reason);
+          const heard = dl.status === 'fulfilled' ? dl.value : null;
+          const code = want === 'auto' ? heard?.lang ?? null : want;
+          const out = { text: tr.value.transcript, lang: code, aiLang: code ? LANG[code].ai : null, prob: want === 'auto' ? heard?.prob ?? null : null };
+          if (english) out.english = tr.value.english || null;
+          Object.assign(meta, { heardLang: out.aiLang, textChars: out.text.length, upstreamMs: tr.value.ms,
+            ...(want === 'auto' ? { langMs: heard?.ms ?? null, ...(dl.status === 'rejected' ? { langUpstream: dl.reason?.upstream ?? null, langError: dl.reason?.name === 'TimeoutError' ? 'timeout' : dl.reason?.code ?? 'error' } : {}) } : {}),
+            ...(english ? { englishChars: out.english?.length ?? null } : {}) });
+          return send(200, JSON.stringify(out), JSON_T, NO_STORE);
+        }
         const [tr, en] = await Promise.allSettled([
           transcribe(bytes, kind, aiLang, keyterms, 'transcribe'),
           english ? transcribe(bytes, kind, aiLang, keyterms, 'translate') : Promise.resolve(null),
@@ -316,7 +557,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] || '').href) {
   const port = Number(process.env.PORT || 8080);
   const server = createServer();
   server.listen(port, () => log({ msg: `BolKhata on http://localhost:${port}`, wispr: process.env.WISPR_API_KEY ? 'set' : 'not set',
-    ai: process.env.SARVAM_API_KEY ? 'set' : 'not set', speaker: pickSpeaker(process.env.SARVAM_SPEAKER) }));
+    ai: process.env.SARVAM_API_KEY ? 'set' : 'not set', gemini: String(process.env.GEMINI_API_KEY || '').trim() ? 'set' : 'not set', speaker: pickSpeaker(process.env.SARVAM_SPEAKER) }));
   const stop = (sig) => { log({ msg: 'shutting down', sig }); server.close(() => process.exit(0)); setTimeout(() => process.exit(0), 5000).unref(); };
   process.on('SIGTERM', stop); process.on('SIGINT', stop);
 }

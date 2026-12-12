@@ -3,10 +3,11 @@
 //   onFinal(text, heard?)  heard is extra detail some providers add (the AI provider always does):
 //                          { text, lang: our code | null, aiLang: 'ta-IN' | null, prob: 0..1 | null, english: string | null,
 //                            source: 'ai' | 'browser' }   source 'browser' = the AI was skipped or failed, text is the live recognizer's.
-// 0. 'ai'      Sarvam AI via our server (POST api/listen): records the sentence with MediaRecorder while the browser /
+// 0. 'ai'      Sarvam or Gemini via our server (POST api/listen): records the sentence with MediaRecorder while the browser /
 //              on-device recognizer keeps writing the live ticket, then sends the recording once with lang "auto" so the
 //              server says which Indian language was spoken (and an English translation). Audio leaves the phone for our
-//              server and Sarvam. Used only online, when api/config says ai, and falls back to the live recognizer's text.
+//              server and the AI service (Sarvam, else Google Gemini). Used only online, when api/config says ai, and falls
+//              back to the live recognizer's text.
 // 1. 'local'   Web Speech API with processLocally: audio never leaves the phone and it works offline. Needs the
 //              browser's on-device model for the language (ondevice.js checks and installs it).
 // 2. 'wispr'   Wispr Flow REST API (https://api-docs.wisprflow.ai). Needs a key: either WISPR_API_KEY on the
@@ -14,6 +15,13 @@
 //              (kept only in this browser's localStorage, sent straight to Wispr). Without a key it reports "key not set".
 // 3. 'browser' Web Speech API using the browser's own (cloud) recognizer. No key. The fallback so the app always starts.
 // 4. 'script'  Plays a sentence word by word through the same callbacks. Used by the demo and the tap-to-hear examples.
+//
+// restartIn(tag)  providers with a live recognizer ('ai', 'local', 'browser') can switch its language mid-sentence: the
+//                 words heard so far stay in front of the new recognizer's, and the AI recording keeps running, so the
+//                 final AI transcript still covers the whole sentence. Wispr only changes the language of its upload.
+// Language probe  the 'ai' provider, started with { langProbe: true, current, onLangHeard }, posts the first ~2.5 s of
+//                 speech to api/lang (Gemini Decisions) and, when the answer is below 0.75, the first ~5 s once more.
+//                 onLangHeard({ lang, prob, ms, probabilities }) gets each answer; ms = speech covered by the sample.
 import { makeLocal, biasPhrases } from './ondevice.js';
 import { isLang } from './langs.js';
 
@@ -72,8 +80,8 @@ export function wisprBody(b64, lang, hints = []) {
 export const browserKey = () => { try { return localStorage.getItem(LS_KEY) || ''; } catch { return ''; } };
 export const setBrowserKey = (k) => (k ? localStorage.setItem(LS_KEY, k.trim()) : localStorage.removeItem(LS_KEY));
 let serverCfg = null;
-const NO_SERVER = () => ({ wispr: false, server: false, ai: false });
-/** { server, wispr, ai } from api/config, asked once per session (again after an offline start). */
+const NO_SERVER = () => ({ wispr: false, server: false, ai: false, gemini: false });
+/** { server, wispr, ai, gemini, tts? } from api/config, asked once per session (again after an offline start). */
 export async function serverConfig() {
   if (serverCfg) return serverCfg;
   if (globalThis.navigator?.onLine === false) return NO_SERVER(); // offline: ask again next time
@@ -88,38 +96,57 @@ export function wisprReady(cfg) { return !!(cfg?.wispr || browserKey()); }
 export function browserSupported() { return typeof window !== 'undefined' && !!(window.SpeechRecognition || window.webkitSpeechRecognition); }
 
 let phrasesRefused = false; // the recognizer said 'phrases-not-supported' once: stop sending them this session
+const join = (a, b) => [a, b].filter(Boolean).join(' ');
 
-/** Web Speech. local: true asks for on-device recognition; hints are boosted as phrases where supported. */
+/**
+ * Web Speech. local: true asks for on-device recognition; hints are boosted as phrases where supported.
+ * restartIn(tag) aborts the recognizer and opens a new one in tag; the words heard so far are kept in front.
+ */
 export function browserProvider({ local = false } = {}) {
-  let rec = null, stopped = false;
+  let rec = null, stopped = false, restart = null;
   const p = {
     id: local ? 'local' : 'browser',
     local: false, phrases: 0,
     start({ lang, hints = [], onInterim, onFinal, onError, onEnd }) {
       const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
       if (!SR) { onError?.('unsupported'); onEnd?.(); return; }
-      let finalText = '', retry = false;
-      rec = new SR(); rec.lang = lang; rec.interimResults = true; rec.continuous = false; rec.maxAlternatives = 1;
-      p.local = local && makeLocal(rec);
-      p.phrases = phrasesRefused ? 0 : biasPhrases(rec, hints);
-      rec.onresult = (e) => {
-        let interim = ''; finalText = '';
-        for (const r of e.results) (r.isFinal ? (finalText += r[0].transcript + ' ') : (interim += r[0].transcript));
-        onInterim?.((finalText + interim).trim());
+      let carry = ''; // words heard before a restartIn()
+      const open = (tag) => {
+        let finalText = '', shown = '', retry = false;
+        const r = rec = new SR(); r.lang = tag; r.interimResults = true; r.continuous = false; r.maxAlternatives = 1;
+        p.local = local && makeLocal(r);
+        p.phrases = phrasesRefused ? 0 : biasPhrases(r, hints);
+        r.onresult = (e) => {
+          let interim = ''; finalText = '';
+          for (const x of e.results) (x.isFinal ? (finalText += x[0].transcript + ' ') : (interim += x[0].transcript));
+          shown = (finalText + interim).trim();
+          onInterim?.(join(carry, shown));
+        };
+        r.onerror = (e) => {
+          if (restart) return; // the abort restartIn() asked for
+          if (e.error === 'phrases-not-supported' && p.phrases) { phrasesRefused = true; retry = true; return; }
+          if (e.error !== 'aborted' && e.error !== 'no-speech') onError?.(e.error);
+        };
+        r.onend = () => {
+          if (rec === r) rec = null;
+          const next = restart; restart = null;
+          if (next && !stopped) { carry = join(carry, shown); return open(next); }
+          if (retry && !stopped) return open(tag);
+          const t = join(carry, finalText.trim());
+          if (t) onFinal?.(t);
+          onEnd?.();
+        };
+        try { r.start(); } catch (e) { if (rec === r) rec = null; onError?.(String(e.message || e)); onEnd?.(); }
       };
-      rec.onerror = (e) => {
-        if (e.error === 'phrases-not-supported' && p.phrases) { phrasesRefused = true; retry = true; return; }
-        if (e.error !== 'aborted' && e.error !== 'no-speech') onError?.(e.error);
-      };
-      rec.onend = () => {
-        const t = finalText.trim(); rec = null;
-        if (retry && !stopped) return p.start({ lang, hints, onInterim, onFinal, onError, onEnd });
-        if (t) onFinal?.(t);
-        onEnd?.();
-      };
-      try { rec.start(); } catch (e) { onError?.(String(e.message || e)); onEnd?.(); }
+      open(lang);
     },
-    stop() { stopped = true; try { rec?.stop(); } catch {} },
+    stop() { stopped = true; restart = null; try { rec?.stop(); } catch {} },
+    restartIn(tag) {
+      if (!rec || stopped || !tag) return false;
+      restart = tag;
+      try { if (typeof rec.abort === 'function') rec.abort(); else rec.stop(); } catch { restart = null; return false; }
+      return true;
+    },
   };
   return p;
 }
@@ -141,12 +168,13 @@ export function scriptProvider(text, { wordMs = 320, holdMs = 450 } = {}) {
 }
 
 export function wisprProvider() {
-  let stopFn = null;
+  let stopFn = null, curLang = null; // restartIn() changes the language of the upload
   return {
     id: 'wispr',
     async start({ lang, hints = [], onInterim, onFinal, onError, onEnd }) {
       const cfg = await serverConfig();
       const key = browserKey();
+      curLang = lang;
       if (!cfg.wispr && !key) { onError?.('key not set'); onEnd?.(); return; }
       let stream;
       try { stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } }); }
@@ -171,7 +199,7 @@ export function wisprProvider() {
         const rate = ctx.sampleRate; ctx.close();
         if (!heard) { onEnd?.(); return; }
         const all = new Float32Array(chunks.reduce((s, c) => s + c.length, 0)); let o = 0; for (const c of chunks) { all.set(c, o); o += c.length; }
-        const body = wisprBody(toBase64(encodeWav(downmixResample([all], rate))), lang, hints);
+        const body = wisprBody(toBase64(encodeWav(downmixResample([all], rate))), curLang || lang, hints);
         onInterim?.('…');
         try {
           const json = JSON.stringify(body);
@@ -192,10 +220,11 @@ export function wisprProvider() {
       stopFn = finish;
     },
     stop() { stopFn?.(); },
+    restartIn(tag) { if (!stopFn || !tag) return false; curLang = tag; return true; },
   };
 }
 
-// ---------- AI listening (Sarvam through api/listen) ----------
+// ---------- AI listening (Sarvam or Gemini through api/listen) ----------
 export const AI_LISTEN = {
   maxMs: 28000,        // Sarvam's REST limit is 30 s
   silenceMs: 1300,     // without a live recognizer: this much quiet after speech ends the sentence
@@ -252,7 +281,47 @@ export async function postListen(blob, { keyterms = [], fetchImpl = globalThis.f
   } finally { clearTimeout(t); }
 }
 
-/** A level meter on the mic stream. ok() is false while the AudioContext is suspended (then nothing is known). */
+// ---------- language probe (Gemini Decisions through api/lang) ----------
+export const LANG_PROBE = {
+  firstMs: 2500,       // speech in the first sample
+  secondMs: 5000,      // ... and in the second, sent only when the first answer was below sureProb
+  sureProb: 0.75,
+  sliceMs: 250,        // MediaRecorder timeslice while probing (1 s otherwise)
+  timeoutMs: 4000,     // waiting for api/lang (the server gives Gemini 2.5 s)
+  maxBytes: 1024 * 1024,
+  backoffMs: 60000,    // after a failed probe, the next minute skips it
+  noAiBackoffMs: 600000, // after a 503 (no Gemini key), ten minutes
+};
+let langDownUntil = 0;
+export function _resetLangProbe() { langDownUntil = 0; }
+export const langProbeReady = (now = Date.now()) => globalThis.navigator?.onLine !== false && now >= langDownUntil;
+function noteLangFailure(e, now = Date.now()) {
+  if (e?.name === 'AbortError' && !e?.timeout) return; // the sentence ended first: not a failure
+  if ([400, 413, 415].includes(e?.status)) return;
+  langDownUntil = now + (e?.status === 503 ? LANG_PROBE.noAiBackoffMs : e?.status === 429 ? Math.min(600, e.retryAfter || 60) * 1000 : LANG_PROBE.backoffMs);
+}
+
+/** Posts the start of a recording to api/lang. Resolves { lang, prob, probabilities }; throws { status } on failure. */
+export async function postLang(blob, { current = null, fetchImpl = globalThis.fetch, timeoutMs = LANG_PROBE.timeoutMs, signal } = {}) {
+  const fd = new FormData();
+  fd.append('audio', blob, 'speech.' + extFor(blob.type || ''));
+  if (isLang(current)) fd.append('current', current);
+  const ctrl = new AbortController();
+  let timedOut = false;
+  const t = setTimeout(() => { timedOut = true; ctrl.abort(); }, timeoutMs);
+  const cancel = () => ctrl.abort();
+  signal?.addEventListener?.('abort', cancel);
+  try {
+    const r = await fetchImpl('api/lang', { method: 'POST', body: fd, signal: ctrl.signal });
+    if (!r.ok) throw Object.assign(new Error('lang ' + r.status), { status: r.status, retryAfter: Number(r.headers?.get?.('retry-after')) || 0 });
+    const j = await r.json();
+    if (!isLang(j?.lang) || typeof j?.prob !== 'number') throw new Error('lang reply');
+    return { lang: j.lang, prob: j.prob, probabilities: j.probabilities && typeof j.probabilities === 'object' ? j.probabilities : {} };
+  } catch (e) { if (timedOut) e.timeout = true; throw e; }
+  finally { clearTimeout(t); signal?.removeEventListener?.('abort', cancel); }
+}
+
+/** A level meter on the mic stream. ok() is false while the AudioContext is suspended (then nothing is known). heardAt: first speech. */
 export function startVad(stream, level = AI_LISTEN.vadLevel) {
   const AC = globalThis.AudioContext || globalThis.webkitAudioContext;
   if (!AC) return null;
@@ -261,15 +330,15 @@ export function startVad(stream, level = AI_LISTEN.vadLevel) {
     an.fftSize = 1024; src.connect(an);
     ctx.resume?.()?.catch?.(() => {});
     const buf = new Float32Array(an.fftSize);
-    let heard = false, quietSince = Date.now();
+    let heard = false, heardAt = null, quietSince = Date.now();
     const timer = setInterval(() => {
       if (ctx.state !== 'running') return;
       an.getFloatTimeDomainData(buf);
       let s = 0; for (const x of buf) s += x * x;
-      if (Math.sqrt(s / buf.length) > level) { heard = true; quietSince = Date.now(); }
+      if (Math.sqrt(s / buf.length) > level) { if (!heard) heardAt = Date.now(); heard = true; quietSince = Date.now(); }
     }, 50);
     return {
-      ok: () => ctx.state === 'running', get heard() { return heard; }, quietMs: () => Date.now() - quietSince,
+      ok: () => ctx.state === 'running', get heard() { return heard; }, get heardAt() { return heardAt; }, quietMs: () => Date.now() - quietSince,
       stop() { clearInterval(timer); try { src.disconnect(); } catch {} try { ctx.close?.()?.catch?.(() => {}); } catch {} },
     };
   } catch { return null; }
@@ -279,15 +348,17 @@ export function startVad(stream, level = AI_LISTEN.vadLevel) {
 const within = (p, ms) => { let t; return Promise.race([p, new Promise((r) => { t = setTimeout(r, ms); })]).finally(() => clearTimeout(t)); };
 
 /**
- * Records the sentence for Sarvam while the browser recognizer (on-device when local) writes the live ticket.
- * The sentence ends when the recognizer ends, or (no recognizer) on silence, or at 28 s, or on stop().
+ * Records the sentence for the AI (Sarvam or Gemini behind api/listen) while the browser recognizer (on-device when local)
+ * writes the live ticket. The sentence ends when the recognizer ends, or (no recognizer) on silence, or at 28 s, or on stop().
  * Final text: the AI transcript with its language; the live recognizer's text when the AI fails or there was no voice.
+ * langProbe: also post the first seconds to api/lang and report each answer to onLangHeard (see LANG_PROBE).
+ * restartIn(tag): the live recognizer continues in another language; the recording is untouched.
  */
 export function aiProvider({ local = false, fetchImpl } = {}) {
-  let endFn = null, stopped = false;
+  let endFn = null, restartFn = null, stopped = false;
   const p = {
     id: 'ai', local: false,
-    async start({ lang, hints = [], keyterms = [], onInterim, onFinal, onError, onEnd, onWorking }) {
+    async start({ lang, hints = [], keyterms = [], onInterim, onFinal, onError, onEnd, onWorking, langProbe = false, current = null, onLangHeard }) {
       const g = globalThis;
       let stream;
       try { stream = await g.navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } }); }
@@ -299,15 +370,36 @@ export function aiProvider({ local = false, fetchImpl } = {}) {
       try { rec = new g.MediaRecorder(stream, type ? { mimeType: type } : undefined); }
       catch { // cannot record here: the live recognizer alone
         release();
-        const b = browserProvider({ local }); endFn = () => b.stop();
+        const b = browserProvider({ local }); endFn = () => b.stop(); restartFn = (tag) => b.restartIn(tag);
         return b.start({ lang, hints, onInterim, onFinal, onError, onEnd });
       }
       const chunks = []; let bytes = 0, tick = 0, finishing = null, browserText = '', innerOn = false, innerFailed = false, inner = null, shown = null;
       let innerEnded; const innerDone = new Promise((r) => { innerEnded = r; });
       const recStopped = new Promise((r) => { rec.onstop = r; });
       const vad = startVad(stream);
+      const mime = () => rec.mimeType || type || 'audio/webm';
+      // The language probe: stage 0 = nothing sent, 1 = first sample sent, 2 = second sent; done = no more samples.
+      const probe = { on: !!langProbe && typeof onLangHeard === 'function' && langProbeReady(), stage: 0, busy: false, done: false, ctrl: new AbortController() };
+      let t0 = Date.now(), finalSent = false;
+      const speechSince = () => (vad?.ok() ? vad.heardAt : t0); // with no working level meter, from the start of the recording
+      const maybeProbe = () => {
+        if (!probe.on || probe.done || probe.busy || finished) return;
+        const since = speechSince();
+        if (since == null) return;
+        const ms = Date.now() - since;
+        if (ms < (probe.stage === 0 ? LANG_PROBE.firstMs : LANG_PROBE.secondMs)) return;
+        const blob = new Blob(chunks, { type: mime() });
+        if (!blob.size || blob.size > LANG_PROBE.maxBytes) { probe.done = true; return; }
+        probe.stage++; probe.busy = true;
+        postLang(blob, { current, fetchImpl: fetchImpl || g.fetch, signal: probe.ctrl.signal }).then((r) => {
+          probe.busy = false;
+          if (r.prob >= LANG_PROBE.sureProb || probe.stage >= 2) probe.done = true;
+          if (!finalSent) onLangHeard({ lang: r.lang, prob: r.prob, ms, probabilities: r.probabilities });
+        }, (e) => { probe.busy = false; probe.done = true; noteLangFailure(e); });
+      };
       let finished = false; // set before any work: stopping the recognizer can call finish() again synchronously
       const finish = () => { if (!finished) { finished = true; finishing = wrapUp(); } return finishing; };
+      const final = (text, heard) => { finalSent = true; onFinal?.(text, heard); };
       const wrapUp = async () => {
         clearInterval(tick);
         try { if (rec.state !== 'inactive') rec.stop(); } catch { /* already stopped */ }
@@ -317,23 +409,34 @@ export function aiProvider({ local = false, fetchImpl } = {}) {
         const voiced = vad ? vad.heard || !vad.ok() : true;
         vad?.stop();
         await within(innerDone, AI_LISTEN.innerGraceMs);
-        const fallback = () => { if (browserText) onFinal?.(browserText, { text: browserText, lang: null, aiLang: null, prob: null, english: null, source: 'browser' }); };
-        const blob = chunks.length ? new Blob(chunks, { type: rec.mimeType || type || 'audio/webm' }) : null;
-        if (!blob?.size || !voiced || blob.size > AI_LISTEN.maxBytes) { fallback(); onEnd?.(); return; }
+        const fallback = () => { if (browserText) final(browserText, { text: browserText, lang: null, aiLang: null, prob: null, english: null, source: 'browser' }); };
+        const done = () => { probe.ctrl.abort(); onEnd?.(); };
+        const blob = chunks.length ? new Blob(chunks, { type: mime() }) : null;
+        if (!blob?.size || !voiced || blob.size > AI_LISTEN.maxBytes) { fallback(); return done(); }
         onWorking?.(true);
         try {
           const heard = await postListen(blob, { keyterms, fetchImpl: fetchImpl || g.fetch });
-          if (heard.text) onFinal?.(heard.text, heard); else fallback();
+          if (heard.text) final(heard.text, heard); else fallback();
         } catch (e) {
           if (![400, 413, 415].includes(e?.status)) aiListenDownUntil = Date.now() + AI_LISTEN.backoffMs;
           fallback();
         }
         onWorking?.(false);
-        onEnd?.();
+        done();
       };
       endFn = finish;
-      rec.ondataavailable = (e) => { if (e.data?.size) { chunks.push(e.data); bytes += e.data.size; if (bytes > AI_LISTEN.maxBytes) finish(); } };
-      try { rec.start(1000); } catch { release(); vad?.stop(); onError?.('audio-capture'); onEnd?.(); return; }
+      restartFn = (tag) => {
+        if (finished) return false;
+        probe.done = true; // the app has settled the language for this sentence
+        if (innerOn && inner?.restartIn) inner.restartIn(tag);
+        return true;
+      };
+      rec.ondataavailable = (e) => {
+        if (e.data?.size) { chunks.push(e.data); bytes += e.data.size; if (bytes > AI_LISTEN.maxBytes) return finish(); }
+        maybeProbe();
+      };
+      try { rec.start(probe.on ? LANG_PROBE.sliceMs : 1000); } catch { release(); vad?.stop(); onError?.('audio-capture'); onEnd?.(); return; }
+      t0 = Date.now();
       if (browserSupported()) {
         innerOn = true;
         inner = browserProvider({ local });
@@ -344,7 +447,6 @@ export function aiProvider({ local = false, fetchImpl } = {}) {
           onEnd: () => { innerOn = false; innerEnded(); if (!innerFailed) finish(); } });
         p.local = inner.local;
       } else innerEnded();
-      const t0 = Date.now();
       if (!finished) tick = setInterval(() => {
         const ms = Date.now() - t0;
         if (ms >= AI_LISTEN.maxMs) return finish();
@@ -355,6 +457,7 @@ export function aiProvider({ local = false, fetchImpl } = {}) {
       if (stopped) finish();
     },
     stop() { stopped = true; endFn?.(); },
+    restartIn(tag) { return !stopped && !!tag && !!restartFn && restartFn(tag) !== false; },
   };
   return p;
 }

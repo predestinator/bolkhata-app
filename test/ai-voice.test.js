@@ -29,7 +29,7 @@ function fakeSarvam() {
 async function rig(opts = {}) {
   const up = fakeSarvam(), upBase = await listen(up);
   const lines = [];
-  const srv = createServer({ key: '', sarvamKey: KEY, sarvamBase: upBase, logger: (o) => lines.push(JSON.stringify(o)), ...opts });
+  const srv = createServer({ key: '', geminiKey: '', sarvamKey: KEY, sarvamBase: upBase, logger: (o) => lines.push(JSON.stringify(o)), ...opts });
   const base = await listen(srv);
   const tts = (body, headers = {}) => fetch(base + '/api/tts', { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: typeof body === 'string' ? body : JSON.stringify(body) });
   return { up, srv, base, lines, tts, close: () => { srv.close(); up.close(); } };
@@ -69,7 +69,7 @@ test('tts: speaks through Sarvam with the server key, caches, revalidates by ETa
     assert.equal(r.up.calls.length, before + 1, 'a prefetch and the real request pay once');
 
     const cfg = await (await fetch(r.base + '/api/config')).json();
-    assert.deepEqual(cfg, { server: true, wispr: false, ai: true });
+    assert.deepEqual(cfg, { server: true, wispr: false, ai: true, gemini: false, tts: true });
 
     const ttsLogs = r.lines.filter((l) => l.includes('/api/tts'));
     assert.ok(ttsLogs.length >= 6);
@@ -93,7 +93,7 @@ test('tts: bad input is 400, wrong method 405, too big 413, not JSON 415; no key
     assert.equal((await fetch(r.base + '/api/tts', { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: 'hi' })).status, 415);
     assert.equal((await r.tts({ text: 'a', lang: 'hi', pad: 'x'.repeat(20000) })).status, 413);
   } finally { r.close(); }
-  const keyless = createServer({ quiet: true, sarvamKey: '' }); const kb = await listen(keyless);
+  const keyless = createServer({ quiet: true, sarvamKey: '', geminiKey: '' }); const kb = await listen(keyless);
   try {
     const x = await fetch(kb + '/api/tts', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: 'hi', lang: 'hi' }) });
     assert.equal(x.status, 503); assert.deepEqual(await x.json(), { error: 'no-ai' });
