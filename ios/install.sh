@@ -58,12 +58,14 @@ while :; do
   [[ -n "$id" ]] || break
   udid="$(field "$i" hardwareProperties.udid)"
   platform="$(field "$i" hardwareProperties.platform)"
+  reality="$(field "$i" hardwareProperties.reality)"
   name="$(field "$i" deviceProperties.name)"
   osv="$(field "$i" deviceProperties.osVersionNumber)"
   tunnel="$(field "$i" connectionProperties.tunnelState)"
   pairing="$(field "$i" connectionProperties.pairingState)"
   i=$((i + 1))
   [[ "$platform" == "iOS" ]] || continue
+  [[ -z "$reality" || "$reality" == "physical" ]] || continue   # simulators also report platform iOS
   if [[ -n "${DEVICE:-}" ]]; then
     [[ "$DEVICE" == "$name" || "$DEVICE" == "$udid" || "$DEVICE" == "$id" ]] || continue
   else
@@ -103,6 +105,7 @@ say "Signing with team $TEAM"
 
 # --- build, install, launch -------------------------------------------------------------------------------------
 say "Building ($CONFIG) for $NAME"
+mkdir -p "$BUILD"; LOG="$BUILD/last-build.log"
 filter() { if command -v xcbeautify >/dev/null; then xcbeautify; else grep -E 'error:|BUILD (SUCCEEDED|FAILED)|Signing Identity|Provisioning Profile' || true; fi; }
 if ! xcodebuild \
   -project "$IOS/BolKhata.xcodeproj" \
@@ -114,8 +117,14 @@ if ! xcodebuild \
   -allowProvisioningDeviceRegistration \
   DEVELOPMENT_TEAM="$TEAM" \
   CODE_SIGN_STYLE=Automatic \
-  build 2>&1 | filter; then
-  fail "build failed (errors above). For the full log: brew install xcbeautify, or open ios/BolKhata.xcodeproj in Xcode and press Run."
+  build 2>&1 | tee "$LOG" | filter; then
+  if grep -q 'No Accounts' "$LOG"; then
+    fail "Xcode has no Apple ID signed in. Open Xcode > Settings > Accounts, press +, sign in with your Apple ID, then run this again."
+  fi
+  if grep -qi 'device support\|Developer Disk Image\|is not supported by this' "$LOG"; then
+    fail "Xcode needs support files for iOS ${OSV:-on this iPhone}. Open Xcode > Window > Devices and Simulators with the iPhone unlocked and let it finish preparing, then run this again."
+  fi
+  fail "build failed (errors above). Full log: $LOG. Or open ios/BolKhata.xcodeproj in Xcode and press Run."
 fi
 
 APP="$BUILD/Build/Products/$CONFIG-iphoneos/BolKhata.app"

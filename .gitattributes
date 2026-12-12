@@ -1,0 +1,5 @@
+# Keep LF everywhere: shell scripts and Swift must run on macOS/Linux as committed.
+* text=auto eol=lf
+*.png binary
+*.jpg binary
+*.ico binary
