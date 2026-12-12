@@ -1,10 +1,9 @@
 # Web app: unit tests, headless end-to-end in Chrome, then deploy to Fly.io from main.
 name: web
+# Releases run from a workstation (npm run ship) since 12 Dec 2026; this stays as a manual fallback.
 on:
-  push:
-    branches: [main]
-    paths-ignore: ['ios/**', '.github/workflows/ios.yml']
-  pull_request:
+  workflow_dispatch:
+
 concurrency:
   group: web-${{ github.ref }}
   cancel-in-progress: true
@@ -22,7 +21,7 @@ jobs:
         env: { CHROME: /usr/bin/google-chrome }
   deploy:
     needs: test
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     concurrency: { group: fly-deploy, cancel-in-progress: false }

@@ -1,0 +1,6 @@
+#!/usr/bin/env sh
+# Unit tests before every push (there is no hosted CI): about 20 seconds. Skip once with: git push --no-verify
+echo "pre-push: unit tests"
+node --test --test-concurrency=1 test/*.test.js > .git/pre-push.log 2>&1 || { tail -30 .git/pre-push.log; echo "pre-push: unit tests failed (full log .git/pre-push.log)"; exit 1; }
+node scripts/bundle-engine.mjs --check > /dev/null || { echo "pre-push: ios/BolKhata/Resources/engine.js is stale (node scripts/bundle-engine.mjs)"; exit 1; }
+echo "pre-push: ok"

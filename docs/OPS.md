@@ -16,11 +16,24 @@ Sahil's rule (12 Dec 2026): Grok Bot runs operations (access, logins, accounts, 
 | Language review, live testing | Files findings as issues or `grok/*` pull requests (docs/GROK.md lanes) | Fixes, merges |
 | Design, UX, architecture, tests | Feedback only | Owns |
 
+## Releases (no GitHub Actions)
+
+Sahil, 12 Dec 2026: "use something else but not github actions". Since then:
+
+| What | How | Who |
+|---|---|---|
+| Web app and server | `npm run ship` on Claude's PC: unit tests, engine bundle check, e2e in Chrome, `fly deploy --remote-only` (Fly builds the image), then a live check of /healthz, /api/config and the offline cache name | Claude |
+| Every push | A git pre-push hook (`.githooks/pre-push`) runs the unit tests and the bundle check | automatic |
+| iOS app | `bash ios/scripts/ci.sh` (build, unit tests, `--screenshots` for every screen in every language) then `ios/install.sh` on the Mac | Mac session, on request |
+| TestFlight | `APPLE_TEAM_ID=... bash ios/testflight.sh` on the Mac once the paid Apple team is active | Mac session |
+
+The GitHub workflows stay in the repo as manual fallbacks only (Actions > Run workflow); nothing runs on push.
+
 ## Handing over a secret
 
-1. `gh secret set NAME -R predestinator/bolkhata-app` and paste the value at the prompt (or pipe it from a file). Never in chat, an issue, a commit or a file in the repo.
-2. Push anything to `main`, or re-run the latest "web" workflow: the deploy job copies these into fly secrets and redeploys.
-3. Check `curl -s https://bolkhata-in.fly.dev/api/config`.
+1. `fly secrets set NAME=value -a bolkhata-in` with the BolKhata fly login (dev@sahilbhalerao.com). Never in chat, an issue, a commit or a file in the repo. Setting a secret restarts the app.
+2. Check `curl -s https://bolkhata-in.fly.dev/api/config`.
+3. Tell Claude the secret name if it turns something new on.
 
 | Secret | Turns on | Status (12 Dec 2026) |
 |---|---|---|
@@ -32,7 +45,7 @@ Sahil's rule (12 Dec 2026): Grok Bot runs operations (access, logins, accounts, 
 | `WHATSAPP_WABA_ID` | WhatsApp Business Account ID; synced for template management, not read by the app yet | Not set |
 | `WHATSAPP_VERIFY_TOKEN` | Meta webhook verification: any long random string, also typed into the webhook settings | Not set |
 | `WHATSAPP_APP_SECRET` | Checks Meta's webhook signatures (App settings > Basic > App secret) and keys the STOP opt-out hashes; rotating it forgets the opt-outs | Not set |
-| `FLY_API_TOKEN` | CI deploys to `bolkhata-in` | Set |
+| `FLY_API_TOKEN` (GitHub) | Only the manual fallback workflow | Set; not used by `npm run ship` |
 
 ## WhatsApp templates (Meta WhatsApp Cloud API, direct)
 

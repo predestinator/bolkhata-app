@@ -2,11 +2,8 @@ name: iOS
 
 # macOS minutes count 10x on GitHub's private-repo plans, so this runs only when the iOS app or the engine modules it
 # bundles change, and the 40-minute screenshot pass only when asked for (Actions > iOS > Run workflow > screenshots).
+# iOS checks run on the Mac (bash ios/scripts/ci.sh) since 12 Dec 2026; this stays as a manual fallback.
 on:
-  push:
-    paths: ['ios/**', 'src/deal.js', 'src/commands.js', 'src/parser.js', 'src/numbers.js', 'src/lexicon.js', 'src/translit.js', 'src/categories.js', 'src/ledger.js', 'src/cash.js', 'src/calendar.js', 'src/suggest.js', 'src/langpolicy.js', 'src/demo.js', 'src/menu.js', 'src/langs.js', 'src/upi.js', 'scripts/bundle-engine.mjs', 'icons/**', '.github/workflows/ios.yml']
-  pull_request:
-    paths: ['ios/**', 'src/deal.js', 'src/commands.js', 'src/parser.js', 'src/numbers.js', 'src/lexicon.js', 'src/translit.js', 'src/categories.js', 'src/ledger.js', 'src/cash.js', 'src/calendar.js', 'src/suggest.js', 'src/langpolicy.js', 'src/demo.js', 'src/menu.js', 'src/langs.js', 'src/upi.js', 'scripts/bundle-engine.mjs', 'icons/**', '.github/workflows/ios.yml']
   workflow_dispatch:
     inputs:
       screenshots:
