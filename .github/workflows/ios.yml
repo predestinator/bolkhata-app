@@ -1,0 +1,118 @@
+name: iOS
+
+on:
+  push:
+    paths: ['ios/**', 'src/**', 'scripts/bundle-engine.mjs', 'icons/**', '.github/workflows/ios.yml']
+  pull_request:
+    paths: ['ios/**', 'src/**', 'scripts/bundle-engine.mjs', 'icons/**', '.github/workflows/ios.yml']
+  workflow_dispatch:
+
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    # GitHub's Xcode-27 image (macOS 27, Apple silicon) carries the newest Xcode releases.
+    runs-on: xcode-27
+    timeout-minutes: 45
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: '1'
+      HOMEBREW_NO_INSTALL_CLEANUP: '1'
+      NSUnbufferedIO: 'YES'
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Select the newest Xcode
+        run: |
+          set -euo pipefail
+          xcodes installed || true
+          best=""; bestv="0"
+          for app in /Applications/Xcode*.app; do
+            v="$(defaults read "$app/Contents/Info" CFBundleShortVersionString 2>/dev/null || echo 0)"
+            if [ "$(printf '%s\n%s\n' "$bestv" "$v" | sort -V | tail -1)" = "$v" ] && [ "$v" != "$bestv" ]; then best="$app"; bestv="$v"; fi
+          done
+          [ -n "$best" ] || { echo "::error::no Xcode found"; exit 1; }
+          echo "Selecting $best ($bestv)"
+          sudo xcode-select -s "$best/Contents/Developer"
+          sw_vers
+          xcodebuild -version
+          swift --version
+          xcrun simctl list runtimes
+          node --version
+
+      - name: Bundle the language engine (verified against src/)
+        run: |
+          node scripts/bundle-engine.mjs
+          if ! git diff --quiet -- ios/BolKhata/Resources/engine.js; then
+            echo "::warning file=ios/BolKhata/Resources/engine.js::The committed engine bundle was stale; this build uses a fresh one. Run node scripts/bundle-engine.mjs and commit."
+          fi
+
+      - name: App icon from icons/icon-512.png
+        run: node ios/scripts/make-icon.mjs
+
+      - name: Install XcodeGen
+        run: brew install xcodegen && xcodegen --version
+
+      - name: Generate the Xcode project
+        working-directory: ios
+        run: xcodegen generate
+
+      - name: Build for the iOS Simulator
+        run: |
+          set -o pipefail
+          xcodebuild build \
+            -project ios/BolKhata.xcodeproj \
+            -scheme BolKhata \
+            -configuration Debug \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            2>&1 | tee build.log | grep -E 'error:|warning:|BUILD (SUCCEEDED|FAILED)' || true
+          grep -q 'BUILD SUCCEEDED' build.log
+
+      - name: Pick a simulator
+        id: sim
+        run: |
+          set -euo pipefail
+          udid="$(xcrun simctl list devices available -j | node -e '
+            let s = ""; process.stdin.on("data", (d) => (s += d)).on("end", () => {
+              const all = JSON.parse(s).devices;
+              const ver = (k) => (k.split("iOS-")[1] || "0").split("-").map(Number);
+              const cmp = (a, b) => { const x = ver(a), y = ver(b); for (let i = 0; i < 3; i++) { if ((x[i] || 0) !== (y[i] || 0)) return (y[i] || 0) - (x[i] || 0); } return 0; };
+              for (const rt of Object.keys(all).filter((k) => k.includes("SimRuntime.iOS")).sort(cmp)) {
+                const d = all[rt].find((x) => x.isAvailable && /^iPhone/.test(x.name));
+                if (d) { console.error(`${d.name} on ${rt}`); console.log(d.udid); return; }
+              }
+              process.exit(1);
+            });')"
+          echo "udid=$udid" >> "$GITHUB_OUTPUT"
+
+      - name: Unit tests (engine in JavaScriptCore, backup, onboarding)
+        run: |
+          set -o pipefail
+          xcodebuild test \
+            -project ios/BolKhata.xcodeproj \
+            -scheme BolKhata \
+            -configuration Debug \
+            -destination "id=${{ steps.sim.outputs.udid }}" \
+            -derivedDataPath build \
+            -resultBundlePath TestResults.xcresult \
+            CODE_SIGNING_ALLOWED=NO \
+            2>&1 | tee test.log | grep -E 'error:|✘|✔|Test (Suite|Case)|passed|failed|TEST (SUCCEEDED|FAILED)' || true
+          grep -q 'TEST SUCCEEDED' test.log
+
+      - name: Keep logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-logs
+          path: |
+            build.log
+            test.log
+            TestResults.xcresult
+          if-no-files-found: ignore
+          retention-days: 14

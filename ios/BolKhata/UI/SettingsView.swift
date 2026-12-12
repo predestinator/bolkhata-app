@@ -1,0 +1,162 @@
+import SwiftUI
+import UniformTypeIdentifiers
+
+struct SettingsView: View {
+    @Environment(AppModel.self) private var model
+    @State private var speech: [Lang: SpeechStatus] = [:]
+    @State private var installing: Set<Lang> = []
+    @State private var exporting = false
+    @State private var exportDoc = BackupDocument(data: Data())
+    @State private var importing = false
+    @State private var pendingImport: Backup.Parsed?
+    @State private var confirmErase = false
+    @State private var message: String?
+
+    var body: some View {
+        @Bindable var profile = model.profile
+        let lang = model.lang
+        Form {
+            Section {
+                Picker(selection: $profile.lang) {
+                    ForEach(Lang.allCases) { Text(verbatim: $0.nativeName).tag($0.rawValue) }
+                } label: { Text(verbatim: L10n.t(.language, lang)) }
+                .pickerStyle(.segmented)
+                field(L10n.t(.shopName, lang), text: $profile.shop)
+                field(L10n.t(.ownerName, lang), text: $profile.owner)
+                field(L10n.t(.upiId, lang), text: $profile.vpa, keyboard: .emailAddress)
+            } header: { Text(verbatim: L10n.t(.shopSection, lang)) }
+
+            Section {
+                Toggle(isOn: $profile.speak) { Text(verbatim: L10n.t(.speakReplies, lang)) }
+                Toggle(isOn: $profile.autoListen) { Text(verbatim: L10n.t(.autoListen, lang)) }
+                ForEach(Lang.allCases) { l in
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(verbatim: "\(L10n.t(.speechEngine, lang)) · \(l.nativeName)")
+                            Text(verbatim: describe(speech[l], lang)).font(.footnote).foregroundStyle(Theme.inkSoft)
+                        }
+                        Spacer()
+                        if case .downloadable = speech[l] {
+                            if installing.contains(l) { ProgressView() } else {
+                                Button(L10n.t(.download, lang)) { install(l) }.buttonStyle(.bordered)
+                            }
+                        }
+                    }
+                }
+            } header: { Text(verbatim: L10n.t(.voiceSection, lang)) }
+
+            Section {
+                Toggle(isOn: $profile.sound) { Text(verbatim: L10n.t(.sounds, lang)) }
+                Toggle(isOn: $profile.haptics) { Text(verbatim: L10n.t(.haptics, lang)) }
+            } header: { Text(verbatim: L10n.t(.feelSection, lang)) }
+
+            Section {
+                Toggle(isOn: $profile.ai) { Text(verbatim: L10n.t(.useAI, lang)) }
+                Text(verbatim: aiText(lang)).font(.footnote).foregroundStyle(Theme.inkSoft)
+            } header: { Text(verbatim: L10n.t(.aiSection, lang)) }
+
+            Section {
+                Button(L10n.t(.seedDemo, lang)) { model.seedDemo() }
+                Button(L10n.t(.exportBackup, lang)) {
+                    do {
+                        exportDoc = BackupDocument(data: try Backup.export(ledger: model.ledger, profile: model.profile))
+                        exporting = true
+                    } catch { message = error.localizedDescription }
+                }
+                Button(L10n.t(.importBackup, lang)) { importing = true }
+                Button(L10n.t(.eraseAll, lang), role: .destructive) { confirmErase = true }
+            } header: { Text(verbatim: L10n.t(.dataSection, lang)) }
+
+            Section {
+                Button(L10n.t(.setupAgain, lang)) {
+                    model.profile.onboarded = false
+                    model.path = []
+                }
+                LabeledContent {
+                    Text(verbatim: "\(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "") · engine \(model.engine.version)")
+                } label: { Text(verbatim: "BolKhata") }
+            } header: { Text(verbatim: L10n.t(.about, lang)) }
+        }
+        .scrollContentBackground(.hidden)
+        .background(Theme.background.ignoresSafeArea())
+        .navigationTitle(Text(verbatim: L10n.t(.settings, lang)))
+        .navigationBarTitleDisplayMode(.inline)
+        .task { await refreshSpeech() }
+        .onDisappear { model.ledger.save() }
+        .fileExporter(isPresented: $exporting, document: exportDoc, contentType: .json, defaultFilename: "bolkhata-backup-\(Date.now.formatted(.iso8601.year().month().day()))") { result in
+            if case .failure(let error) = result { message = error.localizedDescription }
+        }
+        .fileImporter(isPresented: $importing, allowedContentTypes: [.json]) { result in
+            switch result {
+            case .success(let url):
+                let scoped = url.startAccessingSecurityScopedResource()
+                defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                do {
+                    pendingImport = try Backup.parse(try Data(contentsOf: url))
+                } catch {
+                    message = "\(L10n.t(.importFailed, lang)): \(error.localizedDescription)"
+                }
+            case .failure(let error):
+                message = error.localizedDescription
+            }
+        }
+        .alert(Text(verbatim: L10n.t(.importBackup, lang)), isPresented: Binding(get: { pendingImport != nil }, set: { if !$0 { pendingImport = nil } })) {
+            Button(L10n.t(.importBackup, lang), role: .destructive) {
+                if let p = pendingImport { Backup.restore(p, ledger: model.ledger, profile: model.profile); model.revision += 1; message = L10n.t(.importDone, lang) }
+                pendingImport = nil
+            }
+            Button(L10n.t(.cancel, lang), role: .cancel) { pendingImport = nil }
+        } message: { Text(verbatim: L10n.t(.importAsk, lang)) }
+        .alert(Text(verbatim: L10n.t(.eraseAll, lang)), isPresented: $confirmErase) {
+            Button(L10n.t(.eraseAll, lang), role: .destructive) { model.eraseAll() }
+            Button(L10n.t(.cancel, lang), role: .cancel) {}
+        } message: { Text(verbatim: L10n.t(.eraseAsk, lang)) }
+        .alert(Text(verbatim: message ?? ""), isPresented: Binding(get: { message != nil }, set: { if !$0 { message = nil } })) {
+            Button("OK", role: .cancel) { message = nil }
+        }
+    }
+
+    private func field(_ label: String, text: Binding<String>, keyboard: UIKeyboardType = .default) -> some View {
+        LabeledContent {
+            TextField(text: text) { Text(verbatim: label) }
+                .multilineTextAlignment(.trailing)
+                .keyboardType(keyboard)
+                .textInputAutocapitalization(keyboard == .emailAddress ? .never : .words)
+                .autocorrectionDisabled()
+        } label: { Text(verbatim: label) }
+    }
+
+    private func describe(_ s: SpeechStatus?, _ lang: Lang) -> String {
+        switch s {
+        case .onDevice(let engine): "\(L10n.t(.speechOnDevice, lang)) (\(engine))"
+        case .downloadable: L10n.t(.speechDownloadable, lang)
+        case .downloading: L10n.t(.downloading, lang)
+        case .legacyOnDevice: L10n.t(.speechLegacyOnDevice, lang)
+        case .server: L10n.t(.speechServer, lang)
+        case .unavailable: L10n.t(.speechUnavailableShort, lang)
+        case nil: "…"
+        }
+    }
+
+    private func aiText(_ lang: Lang) -> String {
+        switch model.rewriter.state {
+        case .available: L10n.t(.aiOn, lang)
+        case .notEnabled: L10n.t(.aiOff, lang)
+        case .notReady: L10n.t(.aiNotReady, lang)
+        case .notSupported: L10n.t(.aiUnsupported, lang)
+        }
+    }
+
+    private func refreshSpeech() async {
+        for l in Lang.allCases { speech[l] = await model.speech.status(for: l) }
+    }
+
+    private func install(_ l: Lang) {
+        installing.insert(l)
+        Task {
+            do { try await model.speech.install(lang: l) } catch { message = error.localizedDescription }
+            installing.remove(l)
+            await refreshSpeech()
+        }
+    }
+}

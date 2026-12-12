@@ -1,0 +1,65 @@
+# XcodeGen spec for the BolKhata iOS app. Generate the project with:  cd ios && xcodegen generate
+# The .xcodeproj is generated, not committed.
+name: BolKhata
+options:
+  bundleIdPrefix: com.entermaya
+  deploymentTarget:
+    iOS: "26.0"
+  createIntermediateGroups: true
+  developmentLanguage: en
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    MARKETING_VERSION: "0.3.0"
+    CURRENT_PROJECT_VERSION: "1"
+    # Automatic signing for device installs. The team is passed on the xcodebuild command line by
+    # ios/install.sh (DEVELOPMENT_TEAM=...), or picked in Xcode's Signing & Capabilities pane.
+    CODE_SIGN_STYLE: Automatic
+    ENABLE_PREVIEWS: YES
+    DEAD_CODE_STRIPPING: YES
+targets:
+  BolKhata:
+    type: application
+    platform: iOS
+    deploymentTarget: "26.0"
+    sources:
+      - path: BolKhata
+        excludes:
+          - "Resources/engine.js"
+      # The shared language engine, bundled from src/ by scripts/bundle-engine.mjs.
+      - path: BolKhata/Resources/engine.js
+        buildPhase: resources
+    settings:
+      base:
+        PRODUCT_NAME: BolKhata
+        PRODUCT_BUNDLE_IDENTIFIER: com.entermaya.bolkhata
+        TARGETED_DEVICE_FAMILY: "1"
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: BolKhata
+        INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.finance
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
+        INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone: UIInterfaceOrientationPortrait
+        INFOPLIST_KEY_ITSAppUsesNonExemptEncryption: NO
+        INFOPLIST_KEY_NSMicrophoneUsageDescription: "BolKhata listens when you tap and speak, to write udhaar and payments in your book. बोलकर हिसाब लिखने के लिए माइक चाहिए।"
+        INFOPLIST_KEY_NSSpeechRecognitionUsageDescription: "Your words are turned into text on this iPhone to understand the entry. आवाज़ को लिखे हुए शब्दों में बदलने के लिए।"
+        INFOPLIST_KEY_NSCameraUsageDescription: "Take a photo of a customer so you can find them by face. ग्राहक को चेहरे से पहचानने के लिए फ़ोटो।"
+        INFOPLIST_KEY_NSPhotoLibraryUsageDescription: "Pick a customer's photo from your pictures. ग्राहक की फ़ोटो चुनने के लिए।"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+    scheme:
+      testTargets:
+        - BolKhataTests
+      gatherCoverageData: false
+  BolKhataTests:
+    type: bundle.unit-test
+    platform: iOS
+    deploymentTarget: "26.0"
+    sources:
+      - path: BolKhataTests
+    dependencies:
+      - target: BolKhata
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.entermaya.bolkhata.tests
+        GENERATE_INFOPLIST_FILE: YES
