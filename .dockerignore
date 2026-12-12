@@ -1,0 +1,11 @@
+node_modules
+.git
+.env
+*.local
+test
+demo
+scripts
+ios
+.github
+.claude
+docs/screenshots/zz-*

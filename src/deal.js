@@ -1,0 +1,95 @@
+// Live deal sensing: reads a sentence while it is still being spoken and says what kind of deal it is.
+// Runs on every interim transcript, so it must be cheap and pure (no DOM, no network).
+//
+// senseDeal('Ramesh ko do kilo', customers)  ->  { kind: 'credit', sure: 0.7, firm: false, customer, items, ... }
+//
+// Hindi and Marathi put the verb last ("Ramesh ko 2 kilo chawal 120 udhaar"), so the deal word often comes at the
+// very end. Until it arrives the kind is a guess from earlier cues, marked firm: false:
+//   goods named              -> credit (goods leave the shop)
+//   "ko" / "la" after a name -> credit (given to someone)
+//   "ne" / "-ने" after a name -> payment (someone paid)
+// An explicit word (udhaar, likh, jama, bhare, paid ...) makes it firm.
+import { interpret, W } from './commands.js';
+import { tokenize } from './parser.js';
+import { looseKey, hasDevanagari } from './translit.js';
+import * as L from './lexicon.js';
+
+const ks = (arr) => new Set(arr.map(looseKey));
+const CREDIT = ks(L.CREDIT_WORDS.filter((w) => !['baaki', 'बाकी', 'khate', 'khata', 'खाते', 'खाता'].includes(w)));
+const PAYMENT = ks(L.PAYMENT_WORDS);
+const GAVE = ks(L.GAVE_WORDS);
+const TO = ks(['ko', 'को', 'la', 'ला', 'to']);
+const BY = ks(['ne', 'ने', 'नी', 'ni', 'from']);
+
+export const KINDS = ['credit', 'payment', 'register', 'balance', 'remind', 'undo', 'period', 'dues', 'open', 'confirm', 'cancel'];
+export const FIRM = 0.75;
+
+const empty = (raw = '') => ({ raw, kind: null, sure: 0, firm: false, intent: 'unknown', lang: null, customer: null, guessName: null, amount: null, items: [], no: null, period: null, cmd: null });
+
+/** Cues in the words themselves, independent of the parser's verdict. */
+export function cues(text) {
+  const toks = tokenize(text), keys = toks.map(looseKey);
+  const any = (set) => keys.some((k) => set.has(k));
+  return {
+    credit: any(CREDIT),
+    payment: any(PAYMENT),
+    gave: any(GAVE),
+    to: any(TO) || toks.some((t) => hasDevanagari(t) && t.length > 2 && t.endsWith('ला')),
+    by: any(BY) || toks.some((t) => hasDevanagari(t) && t.length > 2 && /(ने|नी)$/.test(t) && !PAYMENT.has(looseKey(t))),
+    fresh: any(W.newW) || any(W.cust),
+  };
+}
+
+export function senseDeal(text, customers = [], opts = {}) {
+  const raw = String(text || '').trim();
+  if (!raw) return empty();
+  const cmd = interpret(raw, customers, opts);
+  const c = cues(raw);
+  const out = {
+    ...empty(raw), cmd, intent: cmd.intent, lang: cmd.lang,
+    customer: cmd.customer || null,
+    guessName: cmd.guessName || cmd.name || null,
+    amount: cmd.amount ?? cmd.entry?.amount ?? null,
+    items: cmd.items || cmd.entry?.items || [],
+    no: cmd.no ?? null, period: cmd.period ?? null,
+  };
+  const set = (kind, sure) => Object.assign(out, { kind, sure, firm: sure >= FIRM });
+  switch (cmd.intent) {
+    case 'confirm': case 'cancel': return set(cmd.intent, 0.9);
+    case 'register': return set('register', 0.9);
+    case 'remind': return set('remind', 0.9);
+    case 'undo': return set('undo', 0.9);
+    case 'dues': return set('dues', 0.85);
+    case 'balance': return set('balance', 0.85);
+    case 'period': return set('period', 0.85);
+    case 'calendar': return set('period', 0.7);
+    case 'entry': {
+      const items = out.items.length > 0;
+      if (c.payment && cmd.type === 'payment') return set('payment', 0.95);
+      if (c.credit) return set('credit', 0.95);
+      if (c.payment) return set('payment', 0.9);
+      if (c.gave) return cmd.type === 'payment' ? set('payment', 0.7) : set('credit', 0.7);
+      if (items) return set('credit', 0.7);
+      if (c.by) return set('payment', 0.6);
+      if (c.to) return set('credit', 0.6);
+      return set('credit', 0.4);
+    }
+    case 'open': case 'notfound':
+      if (c.by) return set('payment', 0.45);
+      if (c.to) return set('credit', 0.45);
+      return set('open', cmd.intent === 'open' ? 0.4 : 0.3);
+    default:
+      if (c.payment) return set('payment', 0.5);
+      if (c.credit) return set('credit', 0.5);
+      if (c.fresh) return Object.assign(set('register', 0.5), { guessName: null });
+      return out;
+  }
+}
+
+/** Collapses a stream of senses into what the screen should show: the kind only moves on a stronger or newer firm cue. */
+export function settle(prev, next) {
+  if (!prev?.kind) return next;
+  if (!next.kind) return { ...next, kind: prev.kind, sure: prev.sure * 0.9, firm: false, held: true };
+  if (next.kind === prev.kind || next.firm || next.sure >= prev.sure) return next;
+  return { ...next, kind: prev.kind, sure: prev.sure, firm: prev.firm, held: true };
+}

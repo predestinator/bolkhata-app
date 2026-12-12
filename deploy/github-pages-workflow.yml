@@ -1,0 +1,28 @@
+# Optional: copy to .github/workflows/pages.yml to deploy with Actions (needs a token with the `workflow` scope).
+# The live site currently deploys from the main branch root (Pages "Deploy from a branch"), which needs no workflow.
+# Deploys the static app to GitHub Pages on push to main (Settings -> Pages -> Source: GitHub Actions).
+# Pages has no server, so speech uses the browser engine, or a Wispr key pasted in Settings (stored in that browser only).
+name: pages
+on:
+  push: { branches: [main] }
+  workflow_dispatch:
+permissions: { contents: read, pages: write, id-token: write }
+concurrency: { group: pages, cancel-in-progress: true }
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm test
+  deploy:
+    needs: test
+    runs-on: ubuntu-latest
+    environment: { name: github-pages, url: "${{ steps.d.outputs.page_url }}" }
+    steps:
+      - uses: actions/checkout@v4
+      - run: mkdir _site && cp -r index.html styles.css manifest.webmanifest sw.js icon.svg icons src _site/ && mkdir -p _site/docs && cp -r docs/screenshots _site/docs/
+      - uses: actions/upload-pages-artifact@v3
+      - id: d
+        uses: actions/deploy-pages@v4

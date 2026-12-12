@@ -1,0 +1,13 @@
+# Render Blueprint. Free web service running the bundled Node server (optional Wispr proxy).
+# Set WISPR_API_KEY in the Render dashboard if you have one; leave it empty and the app still works.
+services:
+  - type: web
+    name: bolkhata
+    runtime: node
+    plan: free
+    buildCommand: "true"
+    startCommand: node server.js
+    healthCheckPath: /healthz
+    envVars:
+      - key: WISPR_API_KEY
+        sync: false

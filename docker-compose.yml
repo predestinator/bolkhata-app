@@ -1,0 +1,13 @@
+# `docker compose up` -> http://localhost:8080
+# Runs with no .env at all. WISPR_API_KEY is optional; without it the mic uses browser speech and Settings shows "key not set".
+services:
+  bolkhata:
+    build: .
+    image: bolkhata:local
+    ports:
+      - "8080:8080"
+    environment:
+      PORT: "8080"
+      WISPR_API_KEY: ${WISPR_API_KEY:-}
+      WISPR_API_URL: ${WISPR_API_URL:-https://platform-api.wisprflow.ai/api/v1/dash/api}
+    restart: unless-stopped

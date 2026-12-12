@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Morph harness</title>
+<style>
+  html, body { margin: 0; height: 100%; }
+  body { background: #F5F0E8; color: #2A1E17; font-family: system-ui, sans-serif; }
+  body.dark { background: #2A1E17; color: #F5F0E8; }
+  #m { height: 100vh; --morph-glow: #D97757; }
+  body.dark #m { --morph-ink: #F5F0E8; }
+</style>
+</head>
+<body>
+<div id="m"></div>
+<script type="module">
+  // Visual harness for src/morph.js. Query: ?theme=dark  ?rm=1 (reduced motion) ?rm=auto (follow the OS)  ?interval=7600  ?start=3 (first phrase)
+  import { mountMorph, GREETINGS } from '../src/morph.js';
+  const q = new URLSearchParams(location.search);
+  if (q.get('theme') === 'dark') document.body.classList.add('dark');
+  const start = Number(q.get('start') || 0);
+  const phrases = [...GREETINGS.slice(start), ...GREETINGS.slice(0, start)];
+  window.morph = mountMorph(document.getElementById('m'), {
+    phrases,
+    reducedMotion: q.get('rm') === '1' ? true : q.get('rm') === 'auto' ? undefined : false,
+    interval: Number(q.get('interval')) || undefined,
+  });
+</script>
+</body>
+</html>
