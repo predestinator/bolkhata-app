@@ -1,25 +1,23 @@
 # BolKhata: 90-second pitch
 
-Run it locally with `node server.js`, open http://localhost:8080 in Chrome. Before going on stage: Settings, check "On-device speech" says Ready
-(tap Download once on shop Wi-Fi if it doesn't), turn off "Keep listening without tapping", leave "Speak replies aloud" on.
-If the hall is noisy or the mic is unreliable, use Settings, "Play demo": it plays the same story by itself and restores the data after.
+Open https://bolkhata-app.fly.dev on a phone (or the iOS app). Before going on stage: finish onboarding once (or tap skip), check Settings shows
+on-device speech as Ready, sound on. If the hall is noisy, Settings › Play demo plays the same story by itself and restores the data after.
 
-| Time | Say or do | What the room sees |
+| Time | Say or do | What the room sees and hears |
 |---|---|---|
-| 0:00 | "Sixty million small shops keep credit in a notebook. Many owners don't read well. Apps ask them to type." | The counter: today's credit in red, payments in green, total due drawn as real notes. Faces with red rings. |
-| 0:10 | Tap the mic: "रमेश भाऊ, दो किलो चावल, एक सौ बीस, उधार में लिख दो" | While speaking: Ramesh's face, a rice picture moving from the shop to him, red. ₹120 appears as a ₹100 and a ₹20 note. Solid red at "उधार". |
-| 0:25 | "हाँ" | Saved, his ledger opens, the app says the new balance. |
-| 0:35 | "इमरान ने पाँच सौ जमा किए" | Turns green at "ने", before the amount. A ₹500 note moves to the shop. "हाँ". |
-| 0:45 | Tap the notes pad: ₹100, ₹20, ₹20, take one ₹20 back | No typing, no reading: the amount is built the way cash is counted. |
-| 0:55 | "रमेश को याद दिलाओ" | Reminder in Ramesh's own language with a UPI link; WhatsApp or the phone's share sheet. |
-| 1:05 | Turn on airplane mode, reload | It still opens and works. Speech runs on the phone; nothing went to a server. |
-| 1:15 | "No account, no key, no typing. Hindi, Marathi, English. Open it and speak." | Settings: on-device speech Ready, on-device AI status, backup. |
-
-Questions you will get
+| 0:00 | "Sixty million small shops keep credit in a notebook. Many owners don't read well. Apps ask them to type." | The greeting: "this app has no language", letters dissolving into light and becoming another script. |
+| 0:10 | Touch anywhere | Katta-katta, the conductor's punch, and a tap you feel. |
+| 0:12 | "रमेश भाऊ, दो किलो चावल, एक सौ बीस, उधार में लिख दो" | The ticket writes itself while he speaks: Ramesh's face, rice going out, ₹120 as a ₹100 and a ₹20 note, red at "उधार". |
+| 0:25 | Touch the green half | Punched, torn off, spoken back: the new balance. |
+| 0:35 | "इमरान ने पाँच सौ जमा किए", then "हाँ" | Turns green at "ने", before the amount. Notes move to the shop. |
+| 0:48 | Tap the ticket, tap ₹100 and two ₹20 notes, tap one back | No typing: the amount is built the way cash is counted. |
+| 0:58 | "रमेश को याद दिलाओ" | A reminder in Ramesh's own language with a UPI link, ready for WhatsApp. |
+| 1:08 | Airplane mode, reload | Still works. Speech runs on the phone. |
+| 1:15 | "No account, no key, no typing. One button. Open it and speak." | |
 
 | Question | Answer |
 |---|---|
-| What if it hears wrong? | Nothing is saved until the owner says "हाँ" or taps the tick. The card shows face, goods and notes, so a wrong customer or amount is visible without reading. |
-| Does it need internet? | No. On Chrome with the on-device model, recognition is on the phone. Without it, the browser's own recognizer is the fallback. |
-| Where is the data? | On the phone (localStorage and IndexedDB). Backup is a file the owner keeps. |
-| What about hard sentences? | The rule parser handles shop speech; when it can't, the phone's built-in model rewrites the sentence into a plain command, and the owner still confirms it. |
+| What if it hears wrong? | Nothing is saved until the owner touches ✓ or says "हाँ". The ticket shows face, goods and notes, so a wrong customer or amount is visible without reading. |
+| Does it need internet? | No. On-device speech (Chrome, Apple SpeechAnalyzer) runs on the phone; Wispr Flow improves accuracy when online. |
+| Where is the data? | On the phone. Backup is a file the owner keeps. |
+| Hard sentences? | The phone's own model (Chrome's built-in model, Apple Intelligence) rewrites them into a plain command; the owner still confirms. |
