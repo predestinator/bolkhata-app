@@ -1,11 +1,18 @@
 name: iOS
 
+# macOS minutes count 10x on GitHub's private-repo plans, so this runs only when the iOS app or the engine modules it
+# bundles change, and the 40-minute screenshot pass only when asked for (Actions > iOS > Run workflow > screenshots).
 on:
   push:
-    paths: ['ios/**', 'src/**', 'scripts/bundle-engine.mjs', 'icons/**', '.github/workflows/ios.yml']
+    paths: ['ios/**', 'src/deal.js', 'src/commands.js', 'src/parser.js', 'src/numbers.js', 'src/lexicon.js', 'src/translit.js', 'src/categories.js', 'src/ledger.js', 'src/cash.js', 'src/calendar.js', 'src/suggest.js', 'src/langpolicy.js', 'src/demo.js', 'src/menu.js', 'src/langs.js', 'src/upi.js', 'scripts/bundle-engine.mjs', 'icons/**', '.github/workflows/ios.yml']
   pull_request:
-    paths: ['ios/**', 'src/**', 'scripts/bundle-engine.mjs', 'icons/**', '.github/workflows/ios.yml']
+    paths: ['ios/**', 'src/deal.js', 'src/commands.js', 'src/parser.js', 'src/numbers.js', 'src/lexicon.js', 'src/translit.js', 'src/categories.js', 'src/ledger.js', 'src/cash.js', 'src/calendar.js', 'src/suggest.js', 'src/langpolicy.js', 'src/demo.js', 'src/menu.js', 'src/langs.js', 'src/upi.js', 'scripts/bundle-engine.mjs', 'icons/**', '.github/workflows/ios.yml']
   workflow_dispatch:
+    inputs:
+      screenshots:
+        description: Take the simulator screenshots (every screen in every language, about 40 minutes)
+        type: boolean
+        default: true
 
 concurrency:
   group: ios-${{ github.ref }}
@@ -108,14 +115,14 @@ jobs:
 
       # Shot even when a unit test fails: the screenshots are how the UI is reviewed without a Mac.
       - name: Screenshots (every screen in every language, largest text, jitter bursts)
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && github.event_name == 'workflow_dispatch' && inputs.screenshots }}
         timeout-minutes: 40
         run: |
           ls -d build/Build/Products/Debug-iphonesimulator/BolKhata.app
           bash ios/scripts/screenshots.sh build/Build/Products/Debug-iphonesimulator/BolKhata.app screenshots
 
       - name: Keep screenshots
-        if: always()
+        if: ${{ always() && github.event_name == 'workflow_dispatch' && inputs.screenshots }}
         uses: actions/upload-artifact@v5
         with:
           name: ios-screenshots
