@@ -35,6 +35,7 @@
     <div class="st-body">
       <div class="st-scene" id="stScene" aria-hidden="true"></div>
       <p class="heard" id="heard"></p>
+      <span class="listening" aria-hidden="true"><i></i><i></i><i></i></span>
       <p class="reply" id="reply"></p>
     </div>
   </div>
@@ -50,7 +51,6 @@
 <dialog id="onboard" class="onboard" data-phase="hello" aria-labelledby="obShow" tabindex="-1" autofocus>
   <div class="ob-top">
     <span class="brand"><span class="logo" aria-hidden="true">बो</span><span class="shopname">BolKhata</span></span>
-    <button class="iconbtn" id="obKb" aria-expanded="false" aria-controls="obType"></button>
     <button class="skip" id="obSkip"><span class="skip-ic" aria-hidden="true"></span><span id="obSkipT"></span></button>
   </div>
   <button class="punch ob-punch" id="obPunch">
@@ -63,6 +63,7 @@
     <span class="cue"><span id="obArt"></span><span class="cue-t" id="obCue"></span></span>
     <span class="stopcue" aria-hidden="true"><span id="obStopIc"></span><span id="obStopT"></span></span>
   </button>
+  <button class="btn quiet ob-kb" id="obKb" aria-expanded="false" aria-controls="obType"></button>
   <div class="ob-start" id="obStart"><button class="btn ink" id="obFresh"></button><button class="btn quiet" id="obDemoK"></button><button class="btn quiet" id="obDemoR"></button></div>
   <form class="ob-type" id="obType" hidden><input id="obIn" autocomplete="off" enterkeyhint="go"><button class="qgo" id="obGo"></button></form>
 </dialog>

@@ -105,10 +105,16 @@ test('language: the AI listener counts once it is sure and has heard enough', ()
   const sw = session('hi', 'hi');
   LIVE.langHeard({ lang: 'bn', prob: 0.6, ms: 2500 });
   assert.deepEqual(sw, [], 'not sure yet');
+  LIVE.langHeard({ lang: 'bn', prob: 0.9, ms: 700 });
+  assert.deepEqual(sw, [], 'too little speech (under 1 s)');
   LIVE.langHeard({ lang: 'bn', prob: 0.9, ms: 1200 });
-  assert.deepEqual(sw, [], 'too little speech');
-  LIVE.langHeard({ lang: 'bn', prob: 0.9, ms: 2600 });
-  assert.deepEqual(sw, ['bn', 'restart:bn']);
+  assert.deepEqual(sw, ['bn', 'restart:bn'], 'switches from about 1 s of speech, while the owner is still talking');
+});
+
+test('language: a probe marked sure counts even at a modest probability', () => {
+  const sw = session('hi', 'hi');
+  LIVE.langHeard({ lang: 'ta', prob: 0.72, ms: 1300, sure: true });
+  assert.deepEqual(sw, ['ta', 'restart:ta']);
 });
 
 test('language: another language heard but never confirmed gives way to the default language', () => {

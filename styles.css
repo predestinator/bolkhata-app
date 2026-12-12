@@ -799,3 +799,19 @@ body[data-view=order] .stage[data-mode=say] { display: none }
   .stage .paper { --stub: 56px } body[data-view=home] .stage { width: calc(100% - 40px) }
   .st-scene .face.s-l, .tk .who .face.s-l { --size: 56px } .node.shop { width: 44px; height: 44px } .node.shop .ic { width: 24px; height: 24px } .scene { gap: var(--s2) }
 }
+
+/* The owner sees what was understood, never the raw words: the transcript stays for screen readers only. */
+.heard, .ob-heard { position: absolute !important; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0 }
+/* Until something is understood, the live ticket breathes instead of showing half-heard words. */
+.listening { display: none; gap: 8px; align-items: center; height: 2.8em; padding-left: 2px }
+.listening i { width: 12px; height: 12px; border-radius: 50%; background: var(--kc-text, var(--mute)); opacity: .35 }
+.stage[data-mode=live][data-kind=""] .listening { display: flex }
+@media (prefers-reduced-motion: no-preference) {
+  .listening i { animation: listen-dot 1.2s ease-in-out infinite }
+  .listening i:nth-child(2) { animation-delay: .15s } .listening i:nth-child(3) { animation-delay: .3s }
+}
+@keyframes listen-dot { 0%, 100% { opacity: .25; transform: translateY(0) } 40% { opacity: .9; transform: translateY(-4px) } }
+/* Onboarding: typing is one big button, not a small icon in the corner. */
+.ob-kb { display: flex; align-items: center; justify-content: center; gap: var(--s3); width: 100%; max-width: 1080px; margin: 0 auto; min-height: 64px; font-size: 20px; font-weight: 800 }
+.ob-kb svg { width: 30px; height: 30px }
+.onboard[data-phase=hello] .ob-kb { display: none }

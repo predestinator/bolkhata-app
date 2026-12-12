@@ -768,7 +768,7 @@ async function paintStatuses() {
 function paintOnboard() {
   $('#obCue').textContent = tt('tapSpeak'); $('#obSkipT').textContent = tt('skip');
   $('#obArt').innerHTML = tapArt(); $('#onboard .skip-ic').innerHTML = icon('chevron-right') + icon('chevron-right');
-  $('#obKb').innerHTML = icon('keyboard'); $('#obKb').setAttribute('aria-label', tt('typeAnswer'));
+  $('#obKb').innerHTML = icon('keyboard') + `<span>${tt('typeAnswer')}</span>`;
   $('#obIn').setAttribute('aria-label', tt('typeAnswer')); $('#obIn').placeholder = tt('typeAnswer');
   $('#obGo').innerHTML = icon('arrow-right'); $('#obGo').setAttribute('aria-label', tt('typeAnswer'));
   $('#obStopIc').innerHTML = icon('square'); $('#obStopT').textContent = tt('tapStop');

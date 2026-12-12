@@ -174,14 +174,17 @@ function addEvidence(e) {
 }
 
 /** voice.js onLangHeard: what the AI heard from the first seconds of speech. */
-export function langHeard({ lang, prob, ms } = {}) {
-  addEvidence({ lang, prob: typeof prob === 'number' ? prob : 0, ms: typeof ms === 'number' ? ms : sinceStart(), source: 'ai' });
+export function langHeard({ lang, prob, ms, sure } = {}) {
+  // voice.js marks a probe sure (one answer at 0.85+, or two agreeing at 0.7+): it then counts like a confident answer.
+  const p = typeof prob === 'number' ? prob : 0;
+  addEvidence({ lang, prob: sure ? Math.max(p, 0.9) : p, ms: typeof ms === 'number' ? ms : sinceStart(), source: 'ai' });
 }
 
 function decide(final) {
   const current = L();
   let d;
-  try { d = langDecision(S.ev, { current, fallback: fallback(), final }); } catch (e) { console.warn('langDecision', e); return null; }
+  // The owner wants the switch as soon as the language is clear, not after the sentence: AI evidence counts from 1 s.
+  try { d = langDecision(S.ev, { current, fallback: fallback(), final, minMs: 1000 }); } catch (e) { console.warn('langDecision', e); return null; }
   if (!d) return null;
   if (d.switch && d.lang !== current && (d.confirmed || (final && S.foreign))) {
     const mid = !final && deps.listening();
