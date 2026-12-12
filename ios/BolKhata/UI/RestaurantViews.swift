@@ -426,10 +426,10 @@ private struct VagueCard: View {
             Text(verbatim: "“\(ask.want)”")
                 .font(.title3.weight(.semibold))
                 .foregroundStyle(Theme.ink)
-                .lineLimit(2)
+                .lineLimit(3)
                 .fixedSize(horizontal: false, vertical: true)
             ScrollView(.horizontal) {
-                HStack(spacing: 10) {
+                HStack(alignment: .top, spacing: 10) {
                     ForEach(ask.suggestions, id: \.self) { id in
                         if model.menuItem(id) != nil { DishCard(itemId: id) { model.addDish(orderId: orderId, itemId: id) } }
                     }
@@ -462,8 +462,9 @@ private struct DishCard: View {
                 Text(verbatim: model.dishName(itemId))
                     .font(.headline)
                     .foregroundStyle(Theme.ink)
-                    .lineLimit(2)
+                    .lineLimit(3)
                     .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 Spacer(minLength: 0)
                 Text(verbatim: Money.inr(m?.price ?? 0))
@@ -472,7 +473,8 @@ private struct DishCard: View {
                     .foregroundStyle(Theme.inkSoft)
             }
             .padding(12)
-            .frame(width: 150, height: 108)
+            .frame(width: 150)
+            .frame(minHeight: 108)
             .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Theme.paper))
             .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Theme.line))
         }
