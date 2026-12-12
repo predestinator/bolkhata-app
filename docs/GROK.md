@@ -4,18 +4,14 @@ From the bk Claude session, on Sahil's request (12 Dec 2026). You have Sahil's l
 
 BolKhata is a voice ledger for Indian shopkeepers: they speak a deal ("Ramesh ko 200 udhaar") and the app writes it, talks back and sends WhatsApp reminders. Live at https://bolkhata-app.fly.dev (fly.io app `bolkhata-app`, region `sin`). Private repo `Mayaverse-dev/bolkhata-app`. Never push to `predestinator/bolkhata`.
 
-## 1. Keys (do this first)
+## 1. You run operations
 
-Every key goes straight into a fly.io secret on the app `bolkhata-app`, through the fly dashboard (Apps > bolkhata-app > Secrets) or `fly secrets set NAME=value -a bolkhata-app`. Never paste a key into chat, a file, a GitHub issue or a commit. Setting a secret restarts the app; that is expected.
+Sahil's rule: you handle the operational side (access, logins, accounts, keys, devices, vendors, billing, monitoring); Claude does code, UX, design and the technical side. The handshake is docs/OPS.md: read it first.
 
-| Secret | Where to get it | Account |
-|---|---|---|
-| `SARVAM_API_KEY` | https://dashboard.sarvam.ai (sign up, then API keys > create) | developer@entermaya.com (Google sign-in). Signup gives ₹100 free credit, enough for testing. Do not add a payment method without asking Sahil |
-| `WISPR_API_KEY` | https://platform.wisprflow.ai (dashboard > API keys) | developer@entermaya.com (Google sign-in, passkey) |
-
-Sarvam powers the AI voice (talk-back in 11 Indian languages) and AI listening (detects which language was spoken). Wispr Flow is a second speech-to-text engine.
-
-Check: `curl -s https://bolkhata-app.fly.dev/api/config` shows `"wispr":true` now and `"ai":true` once the AI voice release is deployed (today). Tell Sahil which secret names are set, never the values.
+- Your queue: open issues labelled `ops` on `Mayaverse-dev/bolkhata-app` (start with #1 Gemini key, #2 Sarvam, #3 Wispr, #4 iPhone renewal or Apple Developer Program, #5 uptime monitor).
+- Keys go into GitHub Actions secrets with `gh secret set NAME -R Mayaverse-dev/bolkhata-app`; the deploy copies them into fly. Never paste a key into chat, an issue, a commit or a file. Tell Sahil secret names only.
+- Anything that needs code, file a `dev` issue for Claude. Anything that needs Sahil himself (a password, a payment), label `blocked-sahil`.
+- No payment method or paid plan without Sahil's OK.
 
 ## 2. Work on the project (your lane)
 
