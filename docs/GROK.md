@@ -5,6 +5,8 @@ From the bk Claude session, on Sahil's request (12 Dec 2026). You have Sahil's l
 
 BolKhata is a voice ledger for Indian shopkeepers: they speak a deal ("Ramesh ko 200 udhaar") and the app writes it, talks back and sends WhatsApp reminders. Live at https://bolkhata-app.fly.dev (fly.io app `bolkhata-app`, region `sin`). Private repo `Mayaverse-dev/bolkhata-app`. Never push to `predestinator/bolkhata`.
 
+**Start here: issue #9 (pinned), a checklist to run top to bottom.**
+
 ## 1. You run operations
 
 Sahil's rule: you handle the operational side (access, logins, accounts, keys, devices, vendors, billing, monitoring); Claude does code, UX, design and the technical side. The handshake is docs/OPS.md: read it first.
