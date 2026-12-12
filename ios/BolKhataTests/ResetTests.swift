@@ -40,18 +40,20 @@ struct LaunchOptionsTests {
 
 @MainActor
 struct StartFreshTests {
-    private func profile() throws -> (ModelContainer, ShopProfile) {
+    /// Held for the whole test: a model instance dies with the container (and context) it was inserted into.
+    let container: ModelContainer
+    let p: ShopProfile
+
+    init() throws {
         let schema = bolKhataSchema()
-        let container = try ModelContainer(for: schema, configurations: ModelConfiguration(schema: schema, isStoredInMemoryOnly: true))
-        let p = ShopProfile(shop: "Ganesh Kirana", owner: "Ganesh", phone: "9876543210", vpa: "ganesh@upi", lang: "ta", onboarded: true,
-                            speak: false, autoListen: false, ai: false, sound: false, haptics: false)
+        container = try ModelContainer(for: schema, configurations: ModelConfiguration(schema: schema, isStoredInMemoryOnly: true))
+        p = ShopProfile(shop: "Ganesh Kirana", owner: "Ganesh", phone: "9876543210", vpa: "ganesh@upi", lang: "ta", onboarded: true,
+                        speak: false, autoListen: false, ai: false, sound: false, haptics: false)
         p.defaultLang = "ta"
         container.mainContext.insert(p)
-        return (container, p)
     }
 
-    @Test func resetForgetsEverythingButTheLanguageOnScreen() throws {
-        let (_, p) = try profile()
+    @Test func resetForgetsEverythingButTheLanguageOnScreen() {
         p.reset()
         #expect(p.shop.isEmpty && p.owner.isEmpty && p.phone.isEmpty && p.vpa.isEmpty)
         #expect(!p.onboarded)
@@ -60,8 +62,7 @@ struct StartFreshTests {
         #expect(p.language == .ta)
     }
 
-    @Test func defaultLanguageFallsBackToEnglish() throws {
-        let (_, p) = try profile()
+    @Test func defaultLanguageFallsBackToEnglish() {
         #expect(p.fallbackLanguage == .ta)
         p.defaultLang = ""
         #expect(p.fallbackLanguage == .en)
@@ -72,7 +73,6 @@ struct StartFreshTests {
     }
 
     @Test func defaultLanguageTravelsInABackup() throws {
-        let (container, p) = try profile()
         let ledger = Ledger(context: container.mainContext)
         let data = try Backup.export(ledger: ledger, profile: p)
         let parsed = try Backup.parse(data)

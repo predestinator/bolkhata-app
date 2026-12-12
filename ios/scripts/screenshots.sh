@@ -63,6 +63,7 @@ args_for() { # screen lang
   case "$1" in
     onboarding) echo "-BKReset 1 -BKLang $2 -BKScreen onboarding" ;;
     onboarding-shop) echo "-BKReset 1 -BKLang $2 -BKScreen onboarding -BKStep shop" ;;
+    reply) echo "-BKReset 1 -BKDemo kirana -BKLang $2 -BKScreen home -BKReply 1" ;;
     *) echo "-BKReset 1 -BKDemo kirana -BKLang $2 -BKScreen $1" ;;
   esac
 }
@@ -73,7 +74,7 @@ shot warmup 8 $(args_for home en)
 rm -f "$OUT/warmup.png"
 
 for l in $LANGS; do
-  for s in $SCREENS onboarding-shop; do
+  for s in $SCREENS onboarding-shop reply; do
     # shellcheck disable=SC2046
     shot "$s-$l" 4 $(args_for "$s" "$l")
   done

@@ -2,7 +2,7 @@ import Foundation
 
 /// Launch arguments for screenshots on CI (docs/CONTRACTS-v6.md, iOS section):
 /// `-BKScreen onboarding|home|live|check|customer|settings|dayend`, `-BKLang <code>`, `-BKDemo kirana`, `-BKReset 1`,
-/// and `-BKStep lang|shop|owner|upi|done` to open set-up on a later question.
+/// `-BKStep lang|shop|owner|upi|done` to open set-up on a later question, and `-BKReply 1` to show a reply as after a save.
 /// `live` and `check` show a sample sentence as if it had just been spoken, without the microphone: `live` streams it
 /// in word by word as speech recognition does, `check` shows it on the card waiting for "yes".
 struct LaunchOptions: Equatable {
@@ -13,15 +13,17 @@ struct LaunchOptions: Equatable {
     var demo: String?
     var reset = false
     var step: OnboardingView.Step?
+    var reply = false
 
-    var isEmpty: Bool { screen == nil && lang == nil && demo == nil && !reset && step == nil }
+    var isEmpty: Bool { screen == nil && lang == nil && demo == nil && !reset && step == nil && !reply }
 
-    init(screen: Screen? = nil, lang: Lang? = nil, demo: String? = nil, reset: Bool = false, step: OnboardingView.Step? = nil) {
+    init(screen: Screen? = nil, lang: Lang? = nil, demo: String? = nil, reset: Bool = false, step: OnboardingView.Step? = nil, reply: Bool = false) {
         self.screen = screen
         self.lang = lang
         self.demo = demo
         self.reset = reset
         self.step = step
+        self.reply = reply
     }
 
     /// Reads `-Key value` pairs from the process arguments; anything unknown is ignored.
@@ -30,11 +32,13 @@ struct LaunchOptions: Equatable {
             guard let i = arguments.firstIndex(of: "-" + key), i + 1 < arguments.count else { return nil }
             return arguments[i + 1]
         }
+        func flag(_ key: String) -> Bool { ["1", "yes", "true"].contains(value(key)?.lowercased() ?? "") }
         self.init(screen: value("BKScreen").flatMap(Screen.init(rawValue:)),
                   lang: Lang(tag: value("BKLang")),
                   demo: value("BKDemo"),
-                  reset: ["1", "yes", "true"].contains(value("BKReset")?.lowercased() ?? ""),
-                  step: value("BKStep").flatMap(OnboardingView.Step.init(name:)))
+                  reset: flag("BKReset"),
+                  step: value("BKStep").flatMap(OnboardingView.Step.init(name:)),
+                  reply: flag("BKReply"))
     }
 }
 
@@ -101,6 +105,13 @@ extension AppModel {
         case .live: showSample(onCard: false)
         case .check: showSample(onCard: true)
         }
+        if o.reply { showSampleReply() }
+    }
+
+    /// The reply after saving the sample deal: "₹250 credit written for Ramesh Patil. Now due ₹…".
+    private func showSampleReply() {
+        guard let c = ledger.customer(id: "c1") ?? ledger.customers().first else { return }
+        show(engine.savedReply(type: .credit, amount: 250, c.engine, lang) + " " + engine.nowDueReply(c.balance, lang), lang, speak: false)
     }
 
     /// The sample sentence on screen as if just spoken: on the live stage, streaming in a word at a time, or on the
