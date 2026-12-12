@@ -53,8 +53,8 @@ extension L10n {
         .ticketTapToClose: "അടയ്ക്കാൻ തൊടൂ",
         .saved: "സേവ് ചെയ്തു",
 
-        .byNumber: "നമ്പർ പ്രകാരം",
-        .byDue: "ബാക്കി പ്രകാരം",
+        .byNumber: "നമ്പർ വച്ച്",
+        .byDue: "ബാക്കി വച്ച്",
         .allClear: "ബാക്കിയില്ല",
         .advance: "അഡ്വാൻസ്",
         .balance: "ബാക്കി",
@@ -104,7 +104,7 @@ extension L10n {
         .sounds: "ടിക്കറ്റ് മെഷീൻ ശബ്ദം",
         .haptics: "വൈബ്രേഷൻ",
         .aiSection: "Apple Intelligence",
-        .useAI: "ബുദ്ധിമുട്ടുള്ള വാചകങ്ങൾക്ക് സഹായം",
+        .useAI: "ബുദ്ധിമുട്ടുള്ള വാക്കുകൾക്ക് സഹായം",
         .aiOn: "ഈ iPhone-ൽ തയ്യാർ. ഒന്നും ഫോണിന് പുറത്ത് പോകില്ല.",
         .aiOff: "iPhone സെറ്റിംഗ്സിൽ Apple Intelligence ഓൺ ചെയ്യൂ.",
         .aiNotReady: "മോഡൽ തയ്യാറാകുന്നു. കുറച്ച് കഴിഞ്ഞ് നോക്കൂ.",
@@ -125,7 +125,7 @@ extension L10n {
         .speechDownloadable: "ഓഫ്‌ലൈൻ മോഡൽ ഡൗൺലോഡ് ചെയ്യാം",
         .speechLegacyOnDevice: "ഈ iPhone-ൽ (ഡിക്റ്റേഷൻ)",
         .speechServer: "ഇന്റർനെറ്റ് വഴി",
-        .speechUnavailableShort: "ലഭ്യമല്ല",
+        .speechUnavailableShort: "കിട്ടില്ല",
 
         .voiceMode: "മറുപടി ശബ്ദം",
         .vmAuto: "ഓട്ടോമാറ്റിക്",
@@ -137,7 +137,7 @@ extension L10n {
         .langSwitched: "ഭാഷ മാറി: %@",
         .listenCloud: "ഇന്റർനെറ്റ് ഉള്ളപ്പോൾ, വാക്കുകൾ ശരിയായി വരാൻ നിങ്ങളുടെ ശബ്ദം BolKhata സെർവറും കേൾക്കും.",
 
-        .obWelcome: "നമസ്കാരം. ഞാൻ നിങ്ങളുടെ സംസാരിക്കുന്ന കണക്കുപുസ്തകം.",
+        .obWelcome: "നമസ്കാരം. ഞാൻ നിങ്ങളുടെ കടം എഴുതുന്ന പുസ്തകം.",
         .obLang: "ഏത് ഭാഷയിലാണ് സംസാരിക്കുക?",
         .obShop: "നിങ്ങളുടെ കടയുടെ പേര് എന്താണ്?",
         .obOwner: "നിങ്ങളുടെ പേര് എന്താണ്?",
