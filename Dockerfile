@@ -1,7 +1,7 @@
 # BolKhata: static app + tiny zero-dependency Node server (optional Wispr Flow proxy). No build step.
 FROM node:22-alpine
 WORKDIR /app
-COPY package.json server.js index.html styles.css manifest.webmanifest sw.js icon.svg ./
+COPY package.json server.js index.html pay.html styles.css manifest.webmanifest sw.js icon.svg ./
 COPY src ./src
 COPY icons ./icons
 COPY docs/screenshots ./docs/screenshots

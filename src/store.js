@@ -44,7 +44,8 @@ export function parseBackup(obj) {
     if (typeof c.name !== 'string' || !c.name.trim()) throw new Error(`customer ${i + 1}: no name`);
     ids.add(c.id); nos.add(no);
     return { id: c.id, no, name: c.name.trim().slice(0, 80), nameDev: typeof c.nameDev === 'string' ? c.nameDev.slice(0, 80) : null,
-      phone: String(c.phone || '').replace(/\D/g, '').slice(-10), lang: isLang(c.lang) ? c.lang : 'hi', ...(c.createdAt ? { createdAt: String(c.createdAt) } : {}) };
+      phone: String(c.phone || '').replace(/\D/g, '').slice(-10), lang: isLang(c.lang) ? c.lang : 'hi', ...(c.createdAt ? { createdAt: String(c.createdAt) } : {}),
+      ...(c.waOk === true ? { waOk: true, ...(c.waOkAt && !Number.isNaN(Date.parse(c.waOkAt)) ? { waOkAt: new Date(c.waOkAt).toISOString() } : {}) } : {}) };
   });
   const entries = obj.entries.map((e, i) => {
     const amount = Number(e?.amount);

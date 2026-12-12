@@ -12,7 +12,7 @@ const PORT = process.env.PORT || 8099;
 const URL = process.env.URL || `http://localhost:${PORT}/`;
 const CHROME = process.env.CHROME || (process.platform === 'win32' ? 'C:/Program Files/Google/Chrome/Application/chrome.exe' : '/usr/bin/google-chrome');
 const shots = process.argv.includes('--shots') ? process.argv[process.argv.indexOf('--shots') + 1] : null;
-const srv = process.env.URL ? null : spawn(process.execPath, ['server.js'], { env: { ...process.env, PORT: String(PORT), WISPR_API_KEY: '', SARVAM_API_KEY: '', GEMINI_API_KEY: '' }, stdio: 'ignore' });
+const srv = process.env.URL ? null : spawn(process.execPath, ['server.js'], { env: { ...process.env, PORT: String(PORT), WISPR_API_KEY: '', SARVAM_API_KEY: '', GEMINI_API_KEY: '', WHATSAPP_TOKEN: '', WHATSAPP_PHONE_NUMBER_ID: '', WHATSAPP_WABA_ID: '', WHATSAPP_VERIFY_TOKEN: '', WHATSAPP_APP_SECRET: '' }, stdio: 'ignore' });
 await new Promise((r) => setTimeout(r, 700));
 
 const FAKES = () => {
@@ -47,6 +47,9 @@ async function boot(p, { check } = {}) {
   await p.waitForSelector('#tDue');
 }
 const noSideways = (p) => p.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+/** Every dock tab on screen is a 48 px target with its whole label (none cut off with an ellipsis). */
+const dockOk = (p) => p.evaluate(() => [...document.querySelectorAll('.dock .nav')].filter((b) => b.offsetParent)
+  .every((b) => { const t = b.querySelector('span:last-child'), r = b.getBoundingClientRect(); return t.scrollWidth <= t.clientWidth && r.width >= 48 && r.height >= 48; }));
 const done = [];
 const step = (name) => done.push(name);
 
@@ -316,6 +319,8 @@ try {
   assert.ok(decodeURIComponent((await page.getAttribute('#remWa', 'href')).split('text=')[1]).endsWith('\n— सुनील, 98765 43210'), 'WhatsApp text signed');
   assert.match(await page.textContent('#remText'), /नमस्कार रमेश पाटील/);
   assert.match(await page.textContent('#upiLink'), new RegExp(`^upi://pay\\?pa=shreeganesh%40upi&pn=Shree%20Ganesh%20Kirana&am=${r0 + 240}\\.00`));
+  // the text carries the https pay page in Ramesh's language: WhatsApp does not make upi:// tappable
+  assert.ok((await page.textContent('#remText')).includes(` https://bolkhata-in.fly.dev/pay?pa=shreeganesh%40upi&pn=Shree%20Ganesh%20Kirana&am=${r0 + 240}.00&tn=BolKhata%20udhaar&l=mr `), 'the reminder links the pay page');
   assert.match(await page.getAttribute('#remWa', 'href'), /^https:\/\/wa\.me\/919800000001\?text=/);
   assert.ok(await page.locator('#remShare').isVisible());
   await shot('09-reminder');
@@ -326,6 +331,53 @@ try {
   await pickLang('en'); assert.equal(await page.textContent('[data-go=customers] span:last-child'), 'Customers');
   await hear('How much does Meena owe'); assert.match(await spoken(), /Meena Deshmukh owes ₹\d+/);
   await pickLang('hi'); step('calendar, reminder, dues, mr, en');
+
+  // 13d. The pay page a reminder links to: the button opens the UPI deep link, the QR code holds that link, the amount is
+  //      drawn big, the UPI ID copies; a link it cannot pay shows a plain error and nothing to pay with. Until the server
+  //      routes /pay to pay.html, the test serves the file itself under the server's own security headers.
+  {
+    const U = globalThis.URL, payPath = new U('pay', URL).pathname;
+    const pc = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, permissions: ['clipboard-read', 'clipboard-write'] });
+    const pp = await pc.newPage(); watch(pp);
+    const routed = (await fetch(new U('pay', URL))).status === 200;
+    if (!routed) {
+      const h = (await fetch(URL)).headers;
+      const headers = { 'content-type': 'text/html; charset=utf-8' };
+      for (const k of ['content-security-policy', 'permissions-policy', 'x-content-type-options', 'referrer-policy', 'cross-origin-opener-policy']) if (h.get(k)) headers[k] = h.get(k);
+      await pp.route((u) => u.pathname === payPath, (r) => r.fulfill({ status: 200, headers, body: fs.readFileSync('pay.html') }));
+      console.log('note: the server does not route /pay yet, so the e2e serves pay.html itself');
+    }
+    try {
+      const UPI = await import('../src/upi.js'), QR = await import('../src/qr.js');
+      const pay = { vpa: 'shreeganesh@upi', payee: 'Shree Ganesh Kirana', amount: 1240.5 };
+      await pp.goto(UPI.payLink({ ...pay, lang: 'hi', base: URL })); await pp.waitForSelector('#pay[data-state=ok]');
+      const deep = UPI.upiLink(pay);
+      assert.equal(await pp.getAttribute('#payBtn', 'href'), deep, 'the button opens the UPI deep link');
+      assert.equal(await pp.textContent('#payAmt'), '₹1,240.50');
+      assert.equal(await pp.textContent('#payee'), 'Shree Ganesh Kirana');
+      assert.equal(await pp.evaluate(() => document.documentElement.lang), 'hi');
+      assert.ok(await pp.locator('.pay-cash .money.note').count() >= 3, 'the amount as notes');
+      const d = QR.qrSVG(QR.qrCode(deep)).match(/ d="([^"]+)"/)[1];
+      assert.equal(await pp.getAttribute('svg#payQr path', 'd'), d, 'the QR code holds the deep link');
+      const btn = await pp.locator('#payBtn').boundingBox();
+      assert.ok(btn.height >= 48 && btn.width >= 280, `one large button (${btn.width}x${btn.height})`);
+      await pp.click('#payCopy');
+      await pp.waitForFunction(() => document.querySelector('#payStatus').textContent.length > 0);
+      assert.equal(await pp.evaluate(() => navigator.clipboard.readText()), 'shreeganesh@upi', 'the UPI ID is copied');
+      assert.equal(await noSideways(pp), 0);
+      if (shots) {
+        await pp.waitForTimeout(1200); await pp.screenshot({ path: `${shots}/37-pay.png`, fullPage: true });
+        await pp.setViewportSize({ width: 1280, height: 860 }); await pp.waitForTimeout(300); await pp.screenshot({ path: `${shots}/38-pay-desktop.png` });
+        await pp.setViewportSize({ width: 390, height: 844 });
+      }
+      await pp.goto(new U('pay?pa=not-an-id&pn=Shree&am=0&l=ta', URL).href); await pp.waitForSelector('#pay[data-state=bad]');
+      assert.equal(await pp.getAttribute('#pay', 'data-errors'), 'pa am');
+      assert.equal(await pp.textContent('#payBad'), 'இந்தப் பேமெண்ட் லிங்க் சரியில்லை.');
+      assert.equal(await pp.locator('#payBtn, #payQr, #payCopy').count(), 0, 'nothing to pay with');
+      if (shots) await pp.screenshot({ path: `${shots}/39-pay-error.png` });
+      step(`pay page: deep link, QR, amount, copy, plain error${routed ? '' : ' (pay.html served by the test)'}`);
+    } finally { await pc.close(); }
+  }
 
   // 13a. Languages: the app follows the speaker. A sentence in Tamil script switches the whole app to Tamil at once;
   //      the AI listener's detection (Bengali, p 0.92) does the same, and its English copy lands a sentence the native
@@ -405,6 +457,20 @@ try {
   if (shots) { await page.setViewportSize({ width: 390, height: 1640 }); await page.waitForTimeout(1300); await page.screenshot({ path: `${shots}/20-day-end.png` }); await page.setViewportSize({ width: 390, height: 844 }); }
   await page.click('#brand'); await page.waitForSelector('#punch'); step('day end receipt');
 
+  // 13e. A touch way into the day end, for owners who do not know the phrase: the dock's middle on home.
+  {
+    const nd = await page.locator('#navDay').boundingBox();
+    assert.ok(nd && nd.width >= 48 && nd.height >= 48, `the day-end control is a 48 px target (${nd?.width}x${nd?.height})`);
+    assert.equal(await page.textContent('#navDay span:last-child'), 'दिन का हिसाब');
+    assert.ok(await dockOk(page));
+    await page.click('#navDay'); await page.waitForSelector('#dayEnd');
+    assert.equal(await page.textContent('#deDue'), inr(want.due));
+    assert.equal(await page.locator('#navDay').isVisible(), false, 'only on home');
+    assert.equal(await page.locator('.dock #mic').isVisible(), true, 'the mic is back in the middle');
+    assert.equal(JSON.stringify((await S()).entries), ledger0, 'nothing changes');
+    await page.click('#brand'); await page.waitForSelector('#punch'); step('day end by touch from home');
+  }
+
   // 14. Settings: shop profile, statuses for on-device speech and AI; backup out and back in, photos included
   await page.click('#setBtn'); await page.waitForSelector('#sDone');
   assert.equal(await page.inputValue('#sShop'), 'Shree Ganesh Kirana'); assert.ok(await page.isVisible('#sOwner')); assert.ok(await page.isVisible('#sSound'));
@@ -451,6 +517,9 @@ try {
     assert.equal(await page.evaluate(() => document.body.dataset.biz), 'restaurant');
     assert.equal(await page.getAttribute('#nav2', 'data-go'), 'menu', 'the menu is in the dock');
     await shot('26-restaurant-home');
+    assert.ok(await page.locator('#navDay').isVisible(), 'the day end is one tap away for a restaurant too');
+    await page.click('#navDay'); await page.waitForSelector('#dayEnd');
+    await page.click('#brand'); await page.waitForSelector('#orderList');
     await page.click('#nav2'); await page.waitForSelector('.page.menu .mrow');
     assert.ok(await page.locator('.page.menu .course').count() >= 4, 'dishes by course');
     assert.ok(await page.locator('.page.menu .vm.veg').count() > 0 && await page.locator('.page.menu .vm.nonveg').count() > 0, 'veg and non-veg marks');
@@ -560,6 +629,7 @@ try {
     for (const r of ['', '#/customers', '#/calendar/week', '#/register', `#/customer/${ramesh}`, '#/dayend']) {
       await p.evaluate((h) => (location.hash = h), r); await p.waitForTimeout(200);
       assert.equal(await noSideways(p), 0, `no sideways scroll at ${w}px ${r || 'home'}`);
+      if (!r) assert.ok(await dockOk(p), `dock tabs whole and 48 px at ${w}px home`);
     }
     if (w !== 390) { // every language at the narrowest and the widest size: long words (Malayalam, Tamil) must wrap, not scroll
       for (const lang of ['bn', 'mr', 'te', 'ta', 'gu', 'kn', 'or', 'ml', 'pa', 'en']) {
@@ -567,6 +637,7 @@ try {
         for (const r of ['', '#/customers', '#/calendar/week', '#/register', `#/customer/${ramesh}`, '#/dayend']) {
           await p.evaluate((h) => (location.hash = h), r); await p.waitForTimeout(120);
           assert.equal(await noSideways(p), 0, `no sideways scroll at ${w}px ${r || 'home'} in ${lang}`);
+          if (!r) assert.ok(await dockOk(p), `dock tabs whole and 48 px at ${w}px home in ${lang}`);
         }
         if (w === 1280 && lang === 'ta' && shots) { await p.evaluate(() => (location.hash = '')); await p.waitForTimeout(1600); await p.screenshot({ path: `${shots}/23-desktop-tamil.png` }); }
       }
@@ -586,6 +657,7 @@ try {
       for (const r of ['', '#/menu', `#/order/${oid}`]) {
         await p.evaluate((h) => (location.hash = h), r); await p.waitForTimeout(120);
         assert.equal(await noSideways(p), 0, `no sideways scroll at ${w}px restaurant ${r || 'home'} in ${lang}`);
+        if (!r) assert.ok(await dockOk(p), `dock tabs whole and 48 px at ${w}px restaurant home in ${lang}`);
       }
     }
     await p.evaluate(() => window.bolkhata.lang('hi'));

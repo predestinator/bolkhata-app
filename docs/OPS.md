@@ -27,7 +27,45 @@ Sahil's rule (12 Dec 2026): Grok Bot runs operations (access, logins, accounts, 
 | `GEMINI_API_KEY` | Gemini Decisions (pick people, menu items and the spoken language fast), Gemini transcription when Sarvam is absent | Set (shared key) |
 | `SARVAM_API_KEY` | AI voice in 11 languages, AI listening | Set (Sarvam free plan on dev@sahilbhalerao.com) |
 | `WISPR_API_KEY` | Wispr Flow speech-to-text | Not set |
+| `WHATSAPP_TOKEN` | WhatsApp sends from the server (permanent system-user token with `whatsapp_business_messaging`); needs `WHATSAPP_PHONE_NUMBER_ID` too | Not set |
+| `WHATSAPP_PHONE_NUMBER_ID` | Which WhatsApp number sends (WhatsApp > API setup > Phone number ID; digits) | Not set |
+| `WHATSAPP_WABA_ID` | WhatsApp Business Account ID; synced for template management, not read by the app yet | Not set |
+| `WHATSAPP_VERIFY_TOKEN` | Meta webhook verification: any long random string, also typed into the webhook settings | Not set |
+| `WHATSAPP_APP_SECRET` | Checks Meta's webhook signatures (App settings > Basic > App secret) and keys the STOP opt-out hashes; rotating it forgets the opt-outs | Not set |
 | `FLY_API_TOKEN` | CI deploys to `bolkhata-in` | Set |
+
+## WhatsApp templates (Meta WhatsApp Cloud API, direct)
+
+Submit each template under this exact name, category **Utility**, in Hindi (`hi`), Marathi (`mr`) and English (`en`), body only: no header, footer or buttons. The body text must be word for word as below (`server.js` checks the variable count, `src/whatsapp.js` renders the same words for the wa.me fallback, and a test compares this file with it). Variables are positional, in this order.
+
+| Template | Variables, in order | Sample values for Meta |
+|---|---|---|
+| `order_confirmation` | {{1}} customer name, {{2}} shop name (with its phone when set), {{3}} the dishes or goods, {{4}} total | Ramesh Patil · Shree Ganesh Kirana (98765 43210) · 2 Masala Dosa, 1 Chai · ₹140 |
+| `bill_receipt` | {{1}} customer name, {{2}} shop name, {{3}} the entry, {{4}} balance due now | Ramesh Patil · Shree Ganesh Kirana (98765 43210) · ₹120 credit (2 kg rice), 12 December · ₹1,250 |
+| `payment_reminder` | {{1}} customer name, {{2}} shop name, {{3}} amount due, {{4}} how to pay | Ramesh Patil · Shree Ganesh Kirana (98765 43210) · ₹1,250 · by UPI to shreeganesh@upi |
+
+| Template | Language | Body |
+|---|---|---|
+| `order_confirmation` | `hi` | नमस्ते {{1}} जी, {{2}} ने आपका ऑर्डर पक्का किया: {{3}}। कुल {{4}}। धन्यवाद। |
+| `order_confirmation` | `mr` | नमस्कार {{1}}, {{2}} यांनी तुमची ऑर्डर नक्की केली: {{3}}. एकूण {{4}}. धन्यवाद. |
+| `order_confirmation` | `en` | Hello {{1}}, {{2}} has confirmed your order: {{3}}. Total {{4}}. Thank you. |
+| `bill_receipt` | `hi` | नमस्ते {{1}} जी, {{2}} ने आपके खाते में लिखा: {{3}}। अब बाकी {{4}}। धन्यवाद। |
+| `bill_receipt` | `mr` | नमस्कार {{1}}, {{2}} यांनी तुमच्या खात्यात नोंद केली: {{3}}. आता बाकी {{4}}. धन्यवाद. |
+| `bill_receipt` | `en` | Hello {{1}}, {{2}} has recorded this in your account: {{3}}. Balance due now {{4}}. Thank you. |
+| `payment_reminder` | `hi` | नमस्ते {{1}} जी, {{2}} की ओर से भुगतान की याद। आपका {{3}} उधार बाकी है। आप {{4}} भुगतान कर सकते हैं। धन्यवाद। |
+| `payment_reminder` | `mr` | नमस्कार {{1}}, {{2}} कडून पैसे भरण्याची आठवण. तुमचे {{3}} उधार बाकी आहे. तुम्ही {{4}} पैसे भरू शकता. धन्यवाद. |
+| `payment_reminder` | `en` | Hello {{1}}, this is a payment reminder from {{2}}. Your pending balance is {{3}}. You can pay {{4}}. Thank you. |
+
+Hindi and Marathi sample values: the same, with the name in Devanagari (रमेश पाटील) and {{4}} of `payment_reminder` as `UPI से shreeganesh@upi पर` (hi) or `UPI ने shreeganesh@upi वर` (mr).
+
+| Setting in the Meta app | Value |
+|---|---|
+| Webhook callback URL | `https://bolkhata-in.fly.dev/api/whatsapp/webhook` |
+| Verify token | the value of `WHATSAPP_VERIFY_TOKEN` |
+| Webhook fields | `messages` (delivery statuses and replies; a reply of STOP, रोको, थांबवा or unsubscribe opts that number out) |
+| Check | `curl -s https://bolkhata-in.fly.dev/api/config` shows `"whatsapp":true`; `/api/whatsapp/status` shows counts and today's sends against the cap |
+
+Optional fly env (not secrets): `WHATSAPP_DAILY_CAP` (default 200 sends a day, reset at midnight IST; 0 stops sending), `WHATSAPP_OPTOUT_FILE` (keeps opt-outs across deploys; needs a fly volume, otherwise a redeploy forgets who said STOP).
 
 ## Asking each other for work
 

@@ -1,6 +1,8 @@
-// Customers and their numbers, seed data, balances, totals, spoken replies, reminders and UPI links. No DOM.
+// Customers and their numbers, seed data, balances, totals, spoken replies and reminders (UPI links: upi.js). No DOM.
 import { categorize } from './categories.js';
 import { LANG, scriptLang } from './langs.js';
+import { reminderPayLink } from './upi.js';
+export { upiLink, payLink, PAY_BASE } from './upi.js';
 
 export const MAX_NO = 999;
 export const SEED_CUSTOMERS = [
@@ -397,10 +399,6 @@ export const helpReply = (lang) => T(lang, {
   pa: 'ਬੋਲੋ: "ਰਮੇਸ਼ ਨੂੰ 200 ਉਧਾਰ", "7 ਨੰਬਰ ਦਾ ਬਾਕੀ", "ਨਵਾਂ ਗਾਹਕ ਸੁਰੇਸ਼", "ਇਸ ਹਫ਼ਤੇ ਦਾ ਹਿਸਾਬ", "ਰਮੇਸ਼ ਨੂੰ ਯਾਦ ਕਰਾਓ", "ਅਨਡੂ"।',
 });
 
-export function upiLink({ vpa, payee, amount, note = 'BolKhata udhaar' }) {
-  const q = new URLSearchParams({ pa: vpa, pn: payee, am: Number(amount).toFixed(2), cu: 'INR', tn: note });
-  return 'upi://pay?' + q.toString().replace(/\+/g, '%20');
-}
 /** An Indian mobile number (starts 6-9, optional +91 or 0) as people write it, "98765 43210"; anything else passes through trimmed. */
 export function prettyPhone(phone) {
   const d = String(phone || '').replace(/\D/g, '');
@@ -414,7 +412,9 @@ export function signOff({ owner = '', phone = '' } = {}) {
   return parts.length ? `\n— ${parts.join(', ')}` : '';
 }
 /**
- * Reminder in the customer's language. Without a UPI ID (link empty or with no payee) it asks them to pay at the shop.
+ * Reminder in the customer's language. link is the payment's upi:// deep link (upiLink) or an https pay link (payLink);
+ * the text carries the https pay page in the customer's language, because WhatsApp does not make upi:// tappable.
+ * Without a payable link (empty, no UPI ID, or an ID or amount the pay page refuses) it asks them to pay at the shop.
  * `from` ({ owner, phone }) signs it with the owner's name and the shop phone when they are known.
  */
 export function reminderText(c, bal, shop, link, from = {}) {
@@ -422,7 +422,8 @@ export function reminderText(c, bal, shop, link, from = {}) {
 }
 function reminderBody(c, bal, shop, link) {
   const lang = c.lang || 'hi';
-  const upi = !!link && !/[?&]pa=(&|$)/.test(link);
+  const pay = reminderPayLink(link, LANG[lang] ? lang : 'en');
+  const upi = !!pay;
   const n = displayName(c, lang), a = inr(bal), no = c.no;
   const head = T(lang, {
     hi: `नमस्ते ${n} जी, ${shop} में आपका ${a} उधार बाकी है (ग्राहक नं. ${no})। `,
@@ -438,17 +439,17 @@ function reminderBody(c, bal, shop, link) {
     pa: `ਸਤ ਸ੍ਰੀ ਅਕਾਲ ${n} ਜੀ, ${shop} ਵਿੱਚ ਤੁਹਾਡਾ ${a} ਉਧਾਰ ਬਾਕੀ ਹੈ (ਗਾਹਕ ਨੰ. ${no})। `,
   });
   const tail = T(lang, upi ? {
-    hi: `सुविधा अनुसार UPI से भुगतान करें: ${link} धन्यवाद।`,
-    mr: `सोयीनुसार UPI ने भरा: ${link} धन्यवाद.`,
-    en: `Please pay by UPI when convenient: ${link} Thank you.`,
-    bn: `পারলে UPI করে দিন: ${link} ধন্যবাদ।`,
-    te: `తీరికైతే UPIలో కట్టండి: ${link} ధన్యవాదాలు.`,
-    ta: `ஆகும்போது UPI-ல கட்டுங்கள்: ${link} நன்றி.`,
-    gu: `બને ત્યારે UPI થી ચૂકવી દેજો: ${link} આભાર.`,
-    kn: `ಆದಾಗ UPI ಮೂಲಕ ಕಟ್ಟಿ: ${link} ಧನ್ಯವಾದಗಳು.`,
-    or: `ପାରିଲେ UPI ରେ ଦେଇଦିଅନ୍ତୁ: ${link} ଧନ୍ୟବାଦ।`,
-    ml: `പറ്റുമ്പോൾ UPI വഴി അടയ്ക്കൂ: ${link} നന്ദി.`,
-    pa: `ਹੋ ਸਕੇ ਤਾਂ UPI ਤੇ ਭੇਜ ਦਿਓ: ${link} ਧੰਨਵਾਦ।`,
+    hi: `सुविधा अनुसार UPI से भुगतान करें: ${pay} धन्यवाद।`,
+    mr: `सोयीनुसार UPI ने भरा: ${pay} धन्यवाद.`,
+    en: `Please pay by UPI when convenient: ${pay} Thank you.`,
+    bn: `পারলে UPI করে দিন: ${pay} ধন্যবাদ।`,
+    te: `తీరికైతే UPIలో కట్టండి: ${pay} ధన్యవాదాలు.`,
+    ta: `ஆகும்போது UPI-ல கட்டுங்கள்: ${pay} நன்றி.`,
+    gu: `બને ત્યારે UPI થી ચૂકવી દેજો: ${pay} આભાર.`,
+    kn: `ಆದಾಗ UPI ಮೂಲಕ ಕಟ್ಟಿ: ${pay} ಧನ್ಯವಾದಗಳು.`,
+    or: `ପାରିଲେ UPI ରେ ଦେଇଦିଅନ୍ତୁ: ${pay} ଧନ୍ୟବାଦ।`,
+    ml: `പറ്റുമ്പോൾ UPI വഴി അടയ്ക്കൂ: ${pay} നന്ദി.`,
+    pa: `ਹੋ ਸਕੇ ਤਾਂ UPI ਤੇ ਭੇਜ ਦਿਓ: ${pay} ਧੰਨਵਾਦ।`,
   } : {
     hi: 'सुविधा अनुसार दुकान पर आकर चुका दें। धन्यवाद।',
     mr: 'सोयीनुसार दुकानात येऊन भरा. धन्यवाद.',

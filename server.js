@@ -18,12 +18,16 @@
 //                          The questions are written here from the candidates; nothing the client sends becomes an instruction.
 //     /api/listen via Gemini: gemini-flash-latest transcribes (native script) and translates; a Decisions `choice`
 //                          in parallel says the language. Both: 400 bad field; 413; 415; 429; 503 {error:"no-ai"}; 502/504.
-//     GET  /api/config  { server: true, wispr: bool, ai: bool, gemini: bool, tts: bool }
-//                       ai = some provider can listen (Sarvam or Gemini); tts = the AI voice (Sarvam) can speak.
+//     GET  /api/config  { server: true, wispr: bool, ai: bool, gemini: bool, tts: bool, whatsapp: bool }
+//                       ai = some provider can listen (Sarvam or Gemini); tts = the AI voice (Sarvam) can speak;
+//                       whatsapp = WhatsApp templates can be sent (WHATSAPP_TOKEN and WHATSAPP_PHONE_NUMBER_ID).
+//   WhatsApp     (WHATSAPP_*)      Meta WhatsApp Cloud API, direct. The contract is above whatsappService() below.
 // Starts fine with no .env: the app works, Wispr shows "key not set" and the AI voice is simply off.
-// Logs are one JSON line per request with lengths, languages, status and timings; never text, audio, names or keys.
+// Logs are one JSON line per request with lengths, languages, status and timings; never text, audio, names, phone
+// numbers or keys.
 import http from 'node:http';
 import fs from 'node:fs/promises';
+import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -31,7 +35,7 @@ import { LANG, LANG_LIST, isLang, fromAiTag } from './src/langs.js';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.txt': 'text/plain; charset=utf-8' };
-const PUBLIC = /^\/(index\.html|styles\.css|manifest\.webmanifest|sw\.js|icon\.svg|icons\/[\w.-]+\.png|src\/[\w.-]+\.js|docs\/screenshots\/[\w.-]+\.png)?$/;
+const PUBLIC = /^\/(index\.html|pay\.html|pay|styles\.css|manifest\.webmanifest|sw\.js|icon\.svg|icons\/[\w.-]+\.png|src\/[\w.-]+\.js|docs\/screenshots\/[\w.-]+\.png)?$/;
 const WISPR_HOST = 'https://platform-api.wisprflow.ai';
 const SARVAM_HOST = 'https://api.sarvam.ai';
 const GEMINI_HOST = 'https://generativelanguage.googleapis.com';
@@ -269,14 +273,346 @@ class UpstreamError extends Error {
   constructor(status, body) { super('upstream ' + status); this.upstream = status; this.code = String(body?.error?.status || body?.error?.code || '').slice(0, 40) || undefined; }
 }
 
+// ---------- WhatsApp Cloud API (Meta, direct, no BSP) ----------
+export const WA_GRAPH = 'https://graph.facebook.com';
+export const WA_GRAPH_VERSION = 'v23.0';
+/** Template languages. Every other app language is sent the English template. */
+export const WA_LANGS = ['hi', 'mr', 'en'];
+/**
+ * The approved UTILITY templates, submitted to Meta under these names in hi, mr and en with exactly these body variables
+ * in this order (full bodies and sample values: docs/OPS.md; the client renders the same words in src/whatsapp.js).
+ *   order_confirmation  {{1}} customer name  {{2}} shop name, with its phone when set  {{3}} the dishes or goods
+ *                       ("2 Masala Dosa, 1 Chai")  {{4}} total ("₹140")
+ *   bill_receipt        {{1}} customer name  {{2}} shop  {{3}} the entry ("₹120 credit (2 kg rice), 12 December")
+ *                       {{4}} balance due now ("₹1,250")
+ *   payment_reminder    {{1}} customer name  {{2}} shop  {{3}} amount due ("₹1,250")
+ *                       {{4}} how to pay ("by UPI to shreeganesh@upi" | "at the shop")
+ * button: true when the template was approved with one URL button whose URL ends in {{1}}; then every send must carry
+ * `button` (the suffix) and Meta rejects a send without it. None of the three has one yet, so `button` is refused.
+ */
+export const WA_TEMPLATES = {
+  order_confirmation: { vars: ['customer name', 'shop name', 'items', 'total'], button: false },
+  bill_receipt: { vars: ['customer name', 'shop name', 'entry', 'balance due'], button: false },
+  payment_reminder: { vars: ['customer name', 'shop name', 'amount due', 'how to pay'], button: false },
+};
+// Meta renders at most 1024 characters of body; the longest fixed text of our bodies is under 200.
+export const WA_CAPS = { paramChars: 300, paramsChars: 800, buttonChars: 200, bodyBytes: 16384, webhookBytes: 1024 * 1024 };
+const IST_MS = 19800000, DAY_MS = 86400000; // Asia/Kolkata is UTC+05:30 all year (no daylight saving)
+const istDay = (t) => Math.floor((t + IST_MS) / DAY_MS);
+/** Seconds from t (ms) to the next midnight in Asia/Kolkata, at least 1. */
+export const secondsToIstMidnight = (t) => Math.max(1, Math.ceil(((istDay(t) + 1) * DAY_MS - IST_MS - t) / 1000));
+/** Meta error codes that mean "slow down" (throughput, spam rate, pair rate, app/WABA rate) rather than a bad request. */
+const WA_RATE_CODES = new Set([4, 80007, 130429, 131048, 131056]);
+const WA_STATUS_RANK = { sent: 1, delivered: 2, read: 3, failed: 4 };
+const STOP_WORDS = new Set(['stop', 'रोको', 'थांबवा', 'unsubscribe']);
+/** An inbound message that is only STOP / रोको / थांबवा / unsubscribe (any case, with stray punctuation). */
+export const isStopWord = (s) => typeof s === 'string'
+  && STOP_WORDS.has(s.normalize('NFC').toLowerCase().replace(/^[\s"'“‘(]+|[\s.!?।,;:"'”’)]+$/gu, ''));
+const sha = (s) => crypto.createHash('sha256').update(s).digest();
+/** Constant-time string comparison (both sides hashed first, so their lengths do not leak either). */
+const sameSecret = (a, b) => crypto.timingSafeEqual(sha(String(a)), sha(String(b)));
+/** A short, stable tag for a wamid in logs: a wamid carries the recipient's number in base64 after "wamid.HBgM". */
+const wamidTag = (id) => sha(String(id)).toString('base64url').slice(0, 12);
+
+/**
+ * A phone number as E.164 digits without the "+": separators dropped, a 00 or (Indian trunk) 0 prefix removed, a
+ * 10-digit number taken as Indian (91 in front). null unless that leaves 10-15 digits. Strings only.
+ */
+export function e164(v) {
+  if (typeof v !== 'string') return null;
+  const s = v.trim();
+  if (!/^\+?[\d\s().-]{1,32}$/.test(s)) return null;
+  let d = s.replace(/\D/g, '');
+  if (!s.startsWith('+')) {
+    if (d.startsWith('00')) d = d.slice(2);
+    else if (/^0\d{10}$/.test(d)) d = d.slice(1);
+    if (d.length === 10) d = '91' + d;
+  }
+  return /^[1-9]\d{9,14}$/.test(d) ? d : null;
+}
+
+/** What is wrong with one body parameter, or null. Meta refuses newlines, tabs and more than 4 spaces in a row. */
+function waParamError(p) {
+  if (typeof p !== 'string') return 'must be a string';
+  if (!p.trim() || [...p].length > WA_CAPS.paramChars) return `must be 1-${WA_CAPS.paramChars} characters`;
+  if (/[\u0000-\u001f\u007f\u2028\u2029]/.test(p)) return 'must not contain newlines, tabs or control characters';
+  if (/ {5,}/.test(p)) return 'must not have more than 4 spaces in a row';
+  return null;
+}
+
+/** Checks a /api/whatsapp/send body. Returns { to, template, lang, params, button } or { error } (never echoing values). */
+export function cleanWhatsApp(body, templates = WA_TEMPLATES) {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return badRequest('body must be a JSON object');
+  const to = e164(body.to);
+  if (!to) return badRequest('to must be a phone number of 10-15 digits');
+  const name = body.template;
+  if (typeof name !== 'string' || !Object.hasOwn(templates, name)) return badRequest(`template must be one of ${Object.keys(templates).join(', ')}`);
+  const lang = WA_LANGS.includes(body.lang) ? body.lang : isLang(body.lang) ? 'en' : null;
+  if (!lang) return badRequest('unsupported lang');
+  const t = templates[name];
+  if (!Array.isArray(body.params) || body.params.length !== t.vars.length) return badRequest(`${name} takes ${t.vars.length} params: ${t.vars.join(', ')}`);
+  let total = 0;
+  for (const [i, p] of body.params.entries()) {
+    const e = waParamError(p);
+    if (e) return badRequest(`params[${i}] ${e}`);
+    total += [...p].length;
+  }
+  if (total > WA_CAPS.paramsChars) return badRequest(`params must total at most ${WA_CAPS.paramsChars} characters`);
+  let button = null;
+  if (t.button) {
+    if (typeof body.button !== 'string' || !/^[\w.~%=&?/+:@-]+$/.test(body.button) || body.button.length > WA_CAPS.buttonChars) {
+      return badRequest(`${name} needs button: a URL suffix of 1-${WA_CAPS.buttonChars} URL-safe characters`);
+    }
+    button = body.button;
+  } else if (body.button != null) return badRequest(`${name} has no button`);
+  return { to, template: name, lang, params: body.params, button };
+}
+
+/** The Graph API body for one template message. */
+export function graphMessage({ to, template, lang, params, button = null }) {
+  const components = [{ type: 'body', parameters: params.map((text) => ({ type: 'text', text })) }];
+  if (button) components.push({ type: 'button', sub_type: 'url', index: '0', parameters: [{ type: 'text', text: button }] });
+  return { messaging_product: 'whatsapp', recipient_type: 'individual', to, type: 'template', template: { name: template, language: { code: lang }, components } };
+}
+
+/** X-Hub-Signature-256 ("sha256=" + hex HMAC-SHA256 of the raw body with the app secret), compared in constant time. */
+export function validSignature(raw, header, secret) {
+  if (!secret || typeof header !== 'string') return false;
+  const m = /^sha256=([0-9a-f]{64})$/i.exec(header.trim());
+  if (!m) return false;
+  return crypto.timingSafeEqual(crypto.createHmac('sha256', secret).update(raw).digest(), Buffer.from(m[1], 'hex'));
+}
+
+/** The words of an inbound message: text, a quick-reply button, or an interactive reply. */
+const inboundText = (m) => (m?.type === 'text' ? m.text?.body : m?.type === 'button' ? m.button?.text
+  : m?.type === 'interactive' ? m.interactive?.button_reply?.title ?? m.interactive?.list_reply?.title : null);
+const list = (x) => (Array.isArray(x) ? x : []);
+/** Map as a bounded LRU: re-inserting moves a key to the newest end; the oldest go past max. */
+const keep = (m, k, v, max) => { m.delete(k); m.set(k, v); while (m.size > max) m.delete(m.keys().next().value); };
+
+/**
+ * WhatsApp Cloud API (Meta, direct). The book stays on the phone: the client sends the customer's number, the template,
+ * its language and the values, and nothing here logs a number, a parameter or a message body.
+ *   POST /api/whatsapp/send     JSON { to, template, lang, params: [string], button? }, optional Idempotency-Key header
+ *                               -> 200 { ok: true, id: wamid }. Errors are { ok: false, error, detail?, scope?, code? }:
+ *                               400 bad input (detail says which field) | 405 | 409 opted-out | 413 | 415 |
+ *                               422 idempotency-key-reused (same key, other body) | 429 limit, Retry-After, scope ip |
+ *                               daily | meta | 502 upstream (code: Meta's numeric error code; its message is never passed
+ *                               on, it can echo the number) | 503 not-configured | 504 upstream-timeout.
+ *                               to: any common way of writing a number, normalized to E.164 digits (e164()).
+ *                               lang: hi | mr | en; any other app language gets the English template.
+ *                               A repeat with the same Idempotency-Key within 24 h gets the first answer (header
+ *                               Idempotent-Replayed: true) once a request reached Meta; limits and 400s are not kept.
+ *   GET  /api/whatsapp/webhook  Meta's verification: hub.mode=subscribe and hub.verify_token = WHATSAPP_VERIFY_TOKEN
+ *                               (constant time) -> 200 hub.challenge as text/plain, else 403.
+ *   POST /api/whatsapp/webhook  X-Hub-Signature-256 over the raw body (<= 1 MB) with WHATSAPP_APP_SECRET -> 401 when
+ *                               wrong, else 200 at once. Reads delivery statuses (sent, delivered, read, failed) and
+ *                               inbound STOP / रोको / थांबवा / unsubscribe, which opt the sender out of every later send.
+ *   GET  /api/whatsapp/status       { counts: { sent, delivered, read, failed }, today: { sends, cap }, optOuts }
+ *   GET  /api/whatsapp/status/:id   the furthest status of one message { status, at, code? } | 404
+ * Limits: wa.ipLimit sends per client IP per wa.windowMs (30 per 10 minutes), and wa.dailyCap sends per server per day
+ * (WHATSAPP_DAILY_CAP, default 200; 0 stops sending) that resets at midnight Asia/Kolkata.
+ * State is in memory on this one machine: idempotency keys (24 h, at most 5,000), statuses (at most 20,000 messages),
+ * counters, and the opt-out set, which is also appended to WHATSAPP_OPTOUT_FILE when set (put it on a volume, or a
+ * redeploy forgets who said STOP). Opt-outs are HMAC-SHA256 of the number keyed from WHATSAPP_APP_SECRET; the raw number
+ * is never stored, and rotating the app secret forgets them.
+ */
+function whatsappService(o) {
+  const { token, phoneId, verifyToken, appSecret, templates, dailyCap, now, logger } = o;
+  const configured = !!(token && /^\d{1,32}$/.test(phoneId));
+  const version = /^v\d+\.\d+$/.test(o.graphVersion) ? o.graphVersion : WA_GRAPH_VERSION;
+  const endpoint = `${String(o.graphBase).replace(/\/+$/, '')}/${version}/${phoneId}/messages`;
+  const ipTake = rateLimiter(o.ipLimit, o.windowMs);
+  const day = { d: -1, n: 0 }; // sends to Meta on Asia/Kolkata day d
+  const sendsToday = (t) => (day.d === istDay(t) ? day.n : 0);
+  const dayTake = (t) => {
+    const d = istDay(t);
+    if (d !== day.d) { day.d = d; day.n = 0; }
+    if (day.n >= dailyCap) return secondsToIstMidnight(t);
+    day.n++; return 0;
+  };
+  const idem = new Map();     // Idempotency-Key -> { fp, at, run } while in flight, then { fp, at, out }
+  const statuses = new Map(); // sha256(wamid) -> { status, at, code? }
+  const counts = { sent: 0, delivered: 0, read: 0, failed: 0 };
+  const salt = sha(`bolkhata whatsapp opt-out\n${appSecret}`);
+  const optKey = (digits) => crypto.createHmac('sha256', salt).update(digits).digest('hex');
+  const optOut = new Set();
+  if (o.optOutFile) {
+    try { for (const l of readFileSync(o.optOutFile, 'utf8').split('\n')) if (/^[0-9a-f]{64}$/.test(l)) optOut.add(l); }
+    catch (e) { if (e?.code !== 'ENOENT') logger({ level: 'error', msg: 'whatsapp opt-out file unreadable', error: String(e?.code || e?.name) }); }
+  }
+  const J = (x) => JSON.stringify(x);
+  const TEXT = 'text/plain; charset=utf-8';
+
+  /** One send after validation: limits, opt-out, then Meta. keep: the answer stands for a repeat with the same key. */
+  async function deliver(msg, ip, t, meta) {
+    const wait = ipTake(ip, t);
+    if (wait) return { status: 429, body: { ok: false, error: 'limit', scope: 'ip' }, headers: { 'Retry-After': String(wait) } };
+    if (optOut.has(optKey(msg.to))) return { status: 409, body: { ok: false, error: 'opted-out' }, keep: true };
+    const capWait = dayTake(t);
+    if (capWait) return { status: 429, body: { ok: false, error: 'limit', scope: 'daily' }, headers: { 'Retry-After': String(capWait) } };
+    const t0 = performance.now();
+    let r, j;
+    try {
+      r = await fetch(endpoint, { method: 'POST', headers: { 'Content-Type': JSON_T, Authorization: `Bearer ${token}` },
+        body: J(graphMessage(msg)), signal: AbortSignal.timeout(o.timeoutMs) });
+      j = await r.json().catch(() => null);
+    } catch (e) {
+      // Meta may have sent it before the answer was lost, so a repeat with the same key does not try again.
+      meta.upstreamMs = Math.round(performance.now() - t0);
+      if (e?.name === 'TimeoutError') return { status: 504, body: { ok: false, error: 'upstream-timeout' }, keep: true };
+      meta.upstreamError = String(e?.cause?.code || e?.name || 'error').slice(0, 40);
+      return { status: 502, body: { ok: false, error: 'upstream' }, keep: true };
+    }
+    Object.assign(meta, { upstream: r.status, upstreamMs: Math.round(performance.now() - t0) });
+    if (r.ok) {
+      const id = j?.messages?.[0]?.id;
+      if (typeof id !== 'string' || !id) { meta.upstreamCode = 'no-id'; return { status: 502, body: { ok: false, error: 'upstream' }, keep: true }; }
+      meta.wamid = wamidTag(id);
+      return { status: 200, body: { ok: true, id }, keep: true };
+    }
+    const code = Number.isSafeInteger(j?.error?.code) ? j.error.code : undefined;
+    if (code !== undefined) meta.upstreamCode = code;
+    if (Number.isSafeInteger(j?.error?.error_subcode)) meta.upstreamSubcode = j.error.error_subcode;
+    const withCode = code !== undefined ? { code } : {};
+    if (r.status === 429 || WA_RATE_CODES.has(code)) {
+      return { status: 429, body: { ok: false, error: 'limit', scope: 'meta', ...withCode }, headers: { 'Retry-After': '60' } };
+    }
+    return { status: 502, body: { ok: false, error: 'upstream', ...withCode }, keep: true };
+  }
+
+  async function sendRoute(req, { send, meta, ip }) {
+    if (req.method !== 'POST') return send(405, J({ ok: false, error: 'POST only' }), JSON_T, { Allow: 'POST' });
+    if (!configured) return send(503, J({ ok: false, error: 'not-configured' }), JSON_T, NO_STORE);
+    if (!String(req.headers['content-type'] || '').startsWith(JSON_T)) return send(415, J({ ok: false, error: 'JSON only' }));
+    const key = req.headers['idempotency-key'];
+    if (key != null && !/^[\x21-\x7e]{1,255}$/.test(key)) return send(400, J({ ok: false, error: 'bad input', detail: 'Idempotency-Key must be 1-255 visible ASCII characters' }));
+    const buf = await readBody(req, WA_CAPS.bodyBytes);
+    if (!buf) return send(413, J({ ok: false, error: 'too large' }));
+    let body; try { body = JSON.parse(buf.toString('utf8')); } catch { return send(400, J({ ok: false, error: 'bad input', detail: 'bad JSON' })); }
+    const msg = cleanWhatsApp(body, templates);
+    if (msg.error) return send(400, J({ ok: false, error: 'bad input', detail: msg.error }));
+    Object.assign(meta, { template: msg.template, lang: msg.lang, params: msg.params.length });
+    const t = now();
+    const fp = key ? sha(J([msg.to, msg.template, msg.lang, msg.params, msg.button])).toString('base64url') : null;
+    if (key) {
+      let hit = idem.get(key);
+      if (hit && t - hit.at > o.idemTtlMs) { idem.delete(key); hit = null; }
+      if (hit) {
+        if (hit.fp !== fp) return send(422, J({ ok: false, error: 'idempotency-key-reused' }), JSON_T, NO_STORE);
+        meta.idem = 'replay';
+        const out = hit.out || await hit.run; // a repeat while the first is in flight waits for its answer
+        if (out.body.id) meta.wamid = wamidTag(out.body.id);
+        return send(out.status, J(out.body), JSON_T, { ...NO_STORE, ...out.headers, 'Idempotent-Replayed': 'true' });
+      }
+    }
+    const run = deliver(msg, ip, t, meta).catch(() => ({ status: 502, body: { ok: false, error: 'upstream' }, keep: true }));
+    if (key) keep(idem, key, { fp, at: t, run }, o.idemEntries);
+    const out = await run;
+    if (key) { if (out.keep) keep(idem, key, { fp, at: t, out }, o.idemEntries); else idem.delete(key); }
+    return send(out.status, J(out.body), JSON_T, { ...NO_STORE, ...out.headers });
+  }
+
+  /** A delivery status from the webhook. A message keeps its furthest status; a resend or a late older one is ignored. */
+  function track(s, t) {
+    const id = s?.id, status = s?.status;
+    if (typeof id !== 'string' || !id || id.length > 512 || !Object.hasOwn(WA_STATUS_RANK, status)) return false;
+    const k = sha(id).toString('base64url'), prev = statuses.get(k);
+    if (prev && WA_STATUS_RANK[prev.status] >= WA_STATUS_RANK[status]) return false;
+    const ts = Number(s.timestamp);
+    const rec = { status, at: new Date(Number.isFinite(ts) && ts > 0 ? ts * 1000 : t).toISOString() };
+    const code = s.errors?.[0]?.code;
+    if (status === 'failed' && Number.isSafeInteger(code)) rec.code = code;
+    keep(statuses, k, rec, o.statusEntries);
+    counts[status]++;
+    return true;
+  }
+
+  /** A verified webhook payload: statuses and STOP messages. Returns counts for the log line. */
+  function ingest(body, t) {
+    const n = { statuses: 0, inbound: 0, optOuts: 0 };
+    for (const entry of list(body?.entry)) for (const ch of list(entry?.changes)) {
+      const v = ch?.value;
+      if (!v || typeof v !== 'object') continue;
+      for (const s of list(v.statuses)) if (track(s, t)) n.statuses++;
+      for (const m of list(v.messages)) {
+        n.inbound++;
+        const from = typeof m?.from === 'string' && /^[1-9]\d{6,14}$/.test(m.from) ? m.from : null; // wa_id: E.164 digits
+        if (!from || !isStopWord(inboundText(m))) continue;
+        const h = optKey(from);
+        if (optOut.has(h)) continue;
+        optOut.add(h); n.optOuts++;
+        if (o.optOutFile) fs.appendFile(o.optOutFile, h + '\n').catch((e) => logger({ level: 'error', msg: 'whatsapp opt-out not saved', error: String(e?.code || e?.name) }));
+      }
+    }
+    return n;
+  }
+
+  async function webhookRoute(req, url, { send, meta }) {
+    if (req.method === 'GET' || req.method === 'HEAD') {
+      const q = url.searchParams, challenge = q.get('hub.challenge') ?? '';
+      const ok = !!verifyToken && q.get('hub.mode') === 'subscribe' && sameSecret(q.get('hub.verify_token') ?? '', verifyToken)
+        && /^[\x21-\x7e]{1,256}$/.test(challenge);
+      meta.verified = ok;
+      return ok ? send(200, challenge, TEXT, NO_STORE) : send(403, 'forbidden', TEXT, NO_STORE);
+    }
+    if (req.method !== 'POST') return send(405, J({ error: 'GET or POST' }), JSON_T, { Allow: 'GET, POST' });
+    if (!appSecret) return send(503, J({ error: 'not-configured' }), JSON_T, NO_STORE);
+    const raw = await readBody(req, WA_CAPS.webhookBytes);
+    if (!raw) return send(413, J({ error: 'too large' }));
+    if (!validSignature(raw, req.headers['x-hub-signature-256'], appSecret)) return send(401, J({ error: 'bad signature' }));
+    let body = null;
+    try { body = JSON.parse(raw.toString('utf8')); } catch { meta.badJson = true; } // signed but unreadable: still 200, or Meta retries it
+    Object.assign(meta, ingest(body, now()));
+    return send(200, 'ok', TEXT, NO_STORE);
+  }
+
+  function statusRoute(req, url, { send, meta }) {
+    if (req.method !== 'GET' && req.method !== 'HEAD') return send(405, J({ error: 'GET only' }), JSON_T, { Allow: 'GET, HEAD' });
+    if (url.pathname === '/api/whatsapp/status') {
+      return send(200, J({ counts, today: { sends: sendsToday(now()), cap: dailyCap }, optOuts: optOut.size }), JSON_T, NO_STORE);
+    }
+    meta.path = '/api/whatsapp/status/:id'; // the id carries the recipient's number: never in the log
+    let id = '';
+    try { id = decodeURIComponent(url.pathname.slice('/api/whatsapp/status/'.length)); } catch { /* malformed escape */ }
+    if (!/^[\w.+/=-]{8,512}$/.test(id)) return send(400, J({ error: 'bad id' }), JSON_T, NO_STORE);
+    meta.wamid = wamidTag(id);
+    const rec = statuses.get(sha(id).toString('base64url'));
+    return rec ? send(200, J(rec), JSON_T, NO_STORE) : send(404, J({ error: 'unknown' }), JSON_T, NO_STORE);
+  }
+
+  return {
+    configured,
+    /** Answers any /api/whatsapp/ request. h: { send, meta, ip } from the request handler. */
+    handle(req, url, h) {
+      const p = url.pathname;
+      if (p === '/api/whatsapp/send') return sendRoute(req, h);
+      if (p === '/api/whatsapp/webhook') return webhookRoute(req, url, h);
+      if (p === '/api/whatsapp/status' || p.startsWith('/api/whatsapp/status/')) return statusRoute(req, url, h);
+      return h.send(404, J({ error: 'not found' }), JSON_T, NO_STORE);
+    },
+  };
+}
+
 export function createServer({ key = process.env.WISPR_API_KEY || '', wisprUrl = process.env.WISPR_API_URL || `${WISPR_HOST}/api/v1/dash/api`,
   tokenUrl = process.env.WISPR_TOKEN_URL || `${WISPR_HOST}/api/v1/dash/generate_access_token`, quiet = false, tokenLimit = 30,
   sarvamKey = String(process.env.SARVAM_API_KEY || '').trim(), sarvamBase = process.env.SARVAM_API_URL || SARVAM_HOST,
   ttsSpeaker = process.env.SARVAM_SPEAKER, ttsLimit = 120, listenLimit = 120, aiWindowMs = 600000,
   ttsCacheEntries = 300, ttsCacheBytes = 20e6, sarvamTimeoutMs = null, logger = log,
   geminiKey = String(process.env.GEMINI_API_KEY || '').trim(), geminiBase = process.env.GEMINI_API_URL || GEMINI_HOST,
-  langLimit = 240, understandLimit = 600, decideTimeoutMs = 2500, geminiTimeoutMs = 15000 } = {}) {
+  langLimit = 240, understandLimit = 600, decideTimeoutMs = 2500, geminiTimeoutMs = 15000,
+  waToken = String(process.env.WHATSAPP_TOKEN || '').trim(), waPhoneId = String(process.env.WHATSAPP_PHONE_NUMBER_ID || '').trim(),
+  waVerifyToken = String(process.env.WHATSAPP_VERIFY_TOKEN || '').trim(), waAppSecret = String(process.env.WHATSAPP_APP_SECRET || '').trim(),
+  waGraphBase = process.env.WHATSAPP_GRAPH_URL || WA_GRAPH, waGraphVersion = process.env.WHATSAPP_GRAPH_VERSION || WA_GRAPH_VERSION,
+  waDailyCap = process.env.WHATSAPP_DAILY_CAP, waOptOutFile = process.env.WHATSAPP_OPTOUT_FILE || '', waTemplates = WA_TEMPLATES,
+  waLimit = 30, waWindowMs = 600000, waTimeoutMs = 10000, waIdemTtlMs = 86400000, waIdemEntries = 5000, waStatusEntries = 20000,
+  now = Date.now } = {}) {
   const etags = new Map(); // path -> { mtimeMs, size, etag }
+  const cap = String(waDailyCap ?? '').trim() === '' ? 200 : Number(waDailyCap);
+  const wa = whatsappService({ token: waToken, phoneId: waPhoneId, verifyToken: waVerifyToken, appSecret: waAppSecret,
+    graphBase: waGraphBase, graphVersion: waGraphVersion, dailyCap: Number.isSafeInteger(cap) && cap >= 0 ? cap : 200,
+    optOutFile: waOptOutFile, templates: waTemplates, ipLimit: waLimit, windowMs: waWindowMs, timeoutMs: waTimeoutMs,
+    idemTtlMs: waIdemTtlMs, idemEntries: waIdemEntries, statusEntries: waStatusEntries, now, logger: quiet ? () => {} : logger });
   // Minted Wispr client tokens cost money if abused: at most tokenLimit per client IP per 10 minutes.
   const mintTake = rateLimiter(tokenLimit, 600000);
   // Sarvam costs per call: synthesis (cache misses only) and transcription are limited per client IP.
@@ -393,7 +729,8 @@ export function createServer({ key = process.env.WISPR_API_KEY || '', wisprUrl =
     };
     try {
       if (url.pathname === '/healthz') return send(200, 'ok', 'text/plain; charset=utf-8', NO_STORE);
-      if (url.pathname === '/api/config') return send(200, JSON.stringify({ server: true, wispr: !!key, ai: canListen(), gemini: !!geminiKey, tts: !!sarvamKey }), JSON_T, NO_STORE);
+      if (url.pathname === '/api/config') return send(200, JSON.stringify({ server: true, wispr: !!key, ai: canListen(), gemini: !!geminiKey, tts: !!sarvamKey, whatsapp: wa.configured }), JSON_T, NO_STORE);
+      if (url.pathname.startsWith('/api/whatsapp/')) return await wa.handle(req, url, { send, meta, ip: clientIp(req) });
       if (url.pathname === '/api/lang') {
         if (req.method !== 'POST') return send(405, JSON.stringify({ error: 'POST only' }), JSON_T, { Allow: 'POST' });
         if (!geminiKey) return send(503, JSON.stringify({ error: 'no-ai' }), JSON_T, NO_STORE);
@@ -537,7 +874,8 @@ export function createServer({ key = process.env.WISPR_API_KEY || '', wisprUrl =
       }
       if (req.method !== 'GET' && req.method !== 'HEAD') return send(405, 'method not allowed', 'text/plain; charset=utf-8', { Allow: 'GET, HEAD' });
       if (!PUBLIC.test(url.pathname)) return send(404, 'not found', 'text/plain; charset=utf-8');
-      const file = path.join(ROOT, url.pathname === '/' ? 'index.html' : url.pathname);
+      // /pay is the customer-facing UPI pay page that reminders link to (pay.html).
+      const file = path.join(ROOT, url.pathname === '/' ? 'index.html' : url.pathname === '/pay' ? 'pay.html' : url.pathname);
       let info;
       try { info = await fileInfo(file); } catch { return send(404, 'not found', 'text/plain; charset=utf-8'); }
       // HTML and the service worker revalidate every time so updates land; everything else is versioned by the SW cache.
@@ -546,7 +884,7 @@ export function createServer({ key = process.env.WISPR_API_KEY || '', wisprUrl =
       if (req.headers['if-none-match'] === info.etag) return send(304, undefined, TYPES[path.extname(file)] || 'application/octet-stream', headers);
       return send(200, info.buf, TYPES[path.extname(file)] || 'application/octet-stream', headers);
     } catch (e) {
-      if (!quiet) logger({ id, level: 'error', path: url.pathname, error: String(e?.stack || e) });
+      if (!quiet) logger({ id, level: 'error', path: meta.path ?? url.pathname, error: String(e?.stack || e) });
       if (res.headersSent) return res.end();
       return send(500, JSON.stringify({ detail: 'internal error' }));
     }
@@ -557,7 +895,8 @@ if (import.meta.url === pathToFileURL(process.argv[1] || '').href) {
   const port = Number(process.env.PORT || 8080);
   const server = createServer();
   server.listen(port, () => log({ msg: `BolKhata on http://localhost:${port}`, wispr: process.env.WISPR_API_KEY ? 'set' : 'not set',
-    ai: process.env.SARVAM_API_KEY ? 'set' : 'not set', gemini: String(process.env.GEMINI_API_KEY || '').trim() ? 'set' : 'not set', speaker: pickSpeaker(process.env.SARVAM_SPEAKER) }));
+    ai: process.env.SARVAM_API_KEY ? 'set' : 'not set', gemini: String(process.env.GEMINI_API_KEY || '').trim() ? 'set' : 'not set', speaker: pickSpeaker(process.env.SARVAM_SPEAKER),
+    whatsapp: String(process.env.WHATSAPP_TOKEN || '').trim() && String(process.env.WHATSAPP_PHONE_NUMBER_ID || '').trim() ? 'set' : 'not set' }));
   const stop = (sig) => { log({ msg: 'shutting down', sig }); server.close(() => process.exit(0)); setTimeout(() => process.exit(0), 5000).unref(); };
   process.on('SIGTERM', stop); process.on('SIGINT', stop);
 }

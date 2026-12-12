@@ -39,9 +39,14 @@ jobs:
           GEMINI_API_KEY: '${{ secrets.GEMINI_API_KEY }}'
           SARVAM_API_KEY: '${{ secrets.SARVAM_API_KEY }}'
           WISPR_API_KEY: '${{ secrets.WISPR_API_KEY }}'
+          WHATSAPP_TOKEN: '${{ secrets.WHATSAPP_TOKEN }}'
+          WHATSAPP_PHONE_NUMBER_ID: '${{ secrets.WHATSAPP_PHONE_NUMBER_ID }}'
+          WHATSAPP_WABA_ID: '${{ secrets.WHATSAPP_WABA_ID }}'
+          WHATSAPP_VERIFY_TOKEN: '${{ secrets.WHATSAPP_VERIFY_TOKEN }}'
+          WHATSAPP_APP_SECRET: '${{ secrets.WHATSAPP_APP_SECRET }}'
         run: |
           args=()
-          for n in GEMINI_API_KEY SARVAM_API_KEY WISPR_API_KEY; do
+          for n in GEMINI_API_KEY SARVAM_API_KEY WISPR_API_KEY WHATSAPP_TOKEN WHATSAPP_PHONE_NUMBER_ID WHATSAPP_WABA_ID WHATSAPP_VERIFY_TOKEN WHATSAPP_APP_SECRET; do
             if [ -n "${!n}" ]; then args+=("$n=${!n}"); echo "staging $n"; fi
           done
           if [ ${#args[@]} -gt 0 ]; then flyctl secrets set --stage -a "$FLY_APP" "${args[@]}" >/dev/null; fi

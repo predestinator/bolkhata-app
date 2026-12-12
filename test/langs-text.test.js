@@ -140,19 +140,20 @@ test('ledger: an unknown language falls back to English, not Hindi', () => {
   assert.equal(K.reminderText({ ...ramesh, lang: 'xx' }, 215, shop, link), K.reminderText({ ...ramesh, lang: 'en' }, 215, shop, link));
 });
 
-test('ledger: the customer reminder keeps the UPI link and the sign-off in every language, and asks at the shop without UPI', () => {
+test('ledger: the customer reminder carries the pay link and the sign-off in every language, and asks at the shop without UPI', () => {
   for (const lang of CODES) {
     const c = { ...ramesh, lang };
     const withUpi = K.reminderText(c, 215, shop, link, { owner: 'Sahil', phone: '9876543210' });
     inScript(withUpi, lang, `reminderText ${lang}`);
-    assert.ok(withUpi.includes(` ${link} `), `${lang}: link kept whole, set off by spaces`);
+    const pay = K.payLink({ vpa: 'shreeganesh@upi', payee: shop, amount: 215, lang });
+    assert.ok(withUpi.includes(` ${pay} `), `${lang}: pay link in the customer's language, kept whole, set off by spaces`);
     assert.ok(withUpi.includes('₹215') && withUpi.includes(shop), lang);
     assert.ok(withUpi.endsWith('\n— Sahil, 98765 43210'), `${lang}: signed`);
     const noUpi = K.reminderText(c, 215, shop, '', { owner: 'Sahil' });
     inScript(noUpi, lang, `reminderText no UPI ${lang}`);
-    assert.ok(!noUpi.includes('upi://') && noUpi.endsWith('\n— Sahil'), lang);
+    assert.ok(!/upi:\/\/|https:/.test(noUpi) && noUpi.endsWith('\n— Sahil'), lang);
     const blankVpa = K.reminderText(c, 215, shop, K.upiLink({ vpa: '', payee: shop, amount: 215 }));
-    assert.ok(!blankVpa.includes('upi://'), `${lang}: a link with no payee counts as no UPI`);
+    assert.ok(!/upi:\/\/|https:/.test(blankVpa), `${lang}: a link with no payee counts as no UPI`);
   }
 });
 

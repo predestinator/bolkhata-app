@@ -137,6 +137,9 @@ const S = {
   // the day-end receipt
   deNoPay: { hi: 'आज किसी ने जमा नहीं किया', mr: 'आज कोणी पैसे भरले नाहीत', en: 'Nobody paid today' },
   deNoCredit: { hi: 'आज किसी ने उधार नहीं लिया', mr: 'आज कोणी उधार घेतले नाही', en: 'No credit given today' },
+  // the home dock's way into the day end, named like the receipt it opens; one short label, so all eleven sit here
+  dayEnd: { hi: 'दिन का हिसाब', mr: 'दिवसाचा हिशोब', en: 'Day end', bn: 'দিনের হিসাব', te: 'రోజు లెక్క', ta: 'நாள் கணக்கு', gu: 'દિવસનો હિસાબ',
+    kn: 'ದಿನದ ಲೆಕ್ಕ', or: 'ଦିନର ହିସାବ', ml: 'ദിവസത്തെ കണക്ക്', pa: 'ਦਿਨ ਦਾ ਹਿਸਾਬ' },
   // talk-back voice, AI listening, language switch
   voiceMode: { hi: 'बोलकर जवाब', mr: 'बोलून उत्तर', en: 'Talk back' },
   vmAuto: { hi: 'जो सबसे अच्छा हो', mr: 'जे सर्वात चांगले', en: 'Best available' },
@@ -192,6 +195,14 @@ const S = {
   comingSoon: { hi: 'जल्द आ रहा है', mr: 'लवकरच येत आहे', en: 'Coming soon' },
   tapHelp: { hi: 'सुझाव। छूकर मदद करें, सुनना चलता रहेगा', mr: 'सूचना. स्पर्श करून मदत करा, ऐकणे चालू राहील', en: 'Suggestions. Tap one to help; listening goes on' },
   useNow: { hi: 'अभी यही लें', mr: 'आत्ता हेच घ्या', en: 'Use this now' },
+  // WhatsApp sent by the server (Cloud API templates); the wa.me link stays as the fallback.
+  waSend: { hi: 'व्हाट्सऐप पर भेजें', mr: 'व्हॉट्सॲपवर पाठवा', en: 'Send on WhatsApp' },
+  waReceipt: { hi: 'रसीद भेजें', mr: 'पावती पाठवा', en: 'Send receipt' },
+  waSending: { hi: 'भेज रहे हैं…', mr: 'पाठवत आहे…', en: 'Sending…' },
+  waSent: { hi: 'व्हाट्सऐप पर भेज दिया', mr: 'व्हॉट्सॲपवर पाठवले', en: 'Sent on WhatsApp' },
+  waConsent: { hi: 'ग्राहक ने दुकान से WhatsApp संदेश लेने की हाँ कही है', mr: 'ग्राहकाने दुकानाकडून WhatsApp संदेश घ्यायला होकार दिला आहे', en: 'The customer agreed to get WhatsApp messages from the shop' },
+  waFailed: { hi: 'नहीं भेज पाए। व्हाट्सऐप लिंक से भेजें।', mr: 'पाठवता आले नाही. व्हॉट्सॲप लिंकने पाठवा.', en: 'Could not send. Use the WhatsApp link.' },
+  waStopped: { hi: 'इस ग्राहक ने व्हाट्सऐप संदेश बंद किए हैं।', mr: 'या ग्राहकाने व्हॉट्सॲप संदेश बंद केले आहेत.', en: 'This customer has turned off WhatsApp messages.' },
 };
 
 // The other eight languages, one block each so a native speaker can review a whole language in one place.
@@ -235,6 +246,8 @@ const MORE = {
     demoRestaurant: 'রেস্টুরেন্ট ডেমো', connect: 'যুক্ত করুন', apiDesc: 'নিজের সফটওয়্যার থেকে খাতা পড়ুন ও লিখুন', autoTitle: 'নিজে থেকে কাজ',
     autoDesc: 'এন্ট্রি Google Sheets, WhatsApp, Tally-তে পাঠান', posTitle: 'বোলখাতা যেকোনো POS সিস্টেমে যুক্ত করুন', comingSoon: 'শীঘ্রই আসছে',
     tapHelp: 'পরামর্শ। ছুঁয়ে সাহায্য করুন, শোনা চলবে', useNow: 'এখনই এটা নিন',
+    waSend: 'হোয়াটসঅ্যাপে পাঠান', waConsent: 'খদ্দের দোকান থেকে WhatsApp মেসেজ নিতে রাজি হয়েছেন', waReceipt: 'রসিদ পাঠান', waSending: 'পাঠানো হচ্ছে…', waSent: 'হোয়াটসঅ্যাপে পাঠানো হয়েছে',
+    waFailed: 'পাঠানো গেল না। হোয়াটসঅ্যাপ লিংক দিয়ে পাঠান।', waStopped: 'এই খদ্দের হোয়াটসঅ্যাপ মেসেজ বন্ধ করেছেন।',
   },
   te: {
     home: 'హోమ్', customers: 'కస్టమర్లు', calendar: 'తేదీలు', newCust: 'కొత్త', speak: 'చెప్పండి', listening: 'వింటున్నాను…', thinking: 'అర్థం చేసుకుంటున్నా…',
@@ -274,6 +287,8 @@ const MORE = {
     demoKirana: 'కిరాణా డెమో', demoRestaurant: 'హోటల్ డెమో', connect: 'కనెక్ట్', apiDesc: 'మీ సాఫ్ట్‌వేర్ నుంచే ఖాతా చదవండి, రాయండి',
     autoTitle: 'ఆటోమేషన్', autoDesc: 'ఎంట్రీలను Google Sheets, WhatsApp, Tally కి పంపండి', posTitle: 'బోల్‌ఖాతాను ఏ POS సిస్టమ్‌కైనా కనెక్ట్ చేయండి',
     comingSoon: 'త్వరలో వస్తోంది', tapHelp: 'సూచనలు. తాకి సహాయం చేయండి, వినడం ఆగదు', useNow: 'ఇప్పుడే ఇది తీసుకోండి',
+    waSend: 'వాట్సాప్‌లో పంపండి', waConsent: 'దుకాణం నుంచి WhatsApp మెసేజ్‌లు తీసుకోవడానికి కస్టమర్ ఒప్పుకున్నారు', waReceipt: 'రసీదు పంపండి', waSending: 'పంపుతున్నాను…', waSent: 'వాట్సాప్‌లో పంపాను',
+    waFailed: 'పంపలేకపోయాను. వాట్సాప్ లింక్‌తో పంపండి.', waStopped: 'ఈ కస్టమర్ వాట్సాప్ మెసేజ్‌లు ఆపేశారు.',
   },
   ta: {
     home: 'முகப்பு', customers: 'கஸ்டமர்', calendar: 'தேதி', newCust: 'புது', speak: 'பேசுங்கள்', listening: 'கேட்கிறேன்…', thinking: 'புரிந்துகொள்கிறேன்…',
@@ -315,6 +330,8 @@ const MORE = {
     apiDesc: 'உங்கள் மென்பொருளிலிருந்தே கணக்கைப் படிக்கவும் எழுதவும்', autoTitle: 'தானியங்கி',
     autoDesc: 'பதிவுகளை Google Sheets, WhatsApp, Tally-க்கு அனுப்பவும்', posTitle: 'போல்காதாவை எந்த POS அமைப்புடனும் இணைக்கவும்',
     comingSoon: 'விரைவில் வருகிறது', tapHelp: 'பரிந்துரைகள். தொட்டு உதவுங்கள், கேட்பது தொடரும்', useNow: 'இப்போதே இதை எடு',
+    waSend: 'வாட்ஸ்அப்பில் அனுப்பு', waConsent: 'கடையிலிருந்து WhatsApp செய்தி பெற கஸ்டமர் சம்மதித்தார்', waReceipt: 'ரசீது அனுப்பு', waSending: 'அனுப்புகிறேன்…', waSent: 'வாட்ஸ்அப்பில் அனுப்பினேன்',
+    waFailed: 'அனுப்ப முடியவில்லை. வாட்ஸ்அப் லிங்க் மூலம் அனுப்புங்கள்.', waStopped: 'இந்த கஸ்டமர் வாட்ஸ்அப் மெசேஜ்களை நிறுத்திவிட்டார்.',
   },
   gu: {
     home: 'હોમ', customers: 'ગ્રાહક', calendar: 'કેલેન્ડર', newCust: 'નવું', speak: 'બોલો', listening: 'સાંભળું છું…', thinking: 'સમજું છું…',
@@ -353,6 +370,8 @@ const MORE = {
     demoRestaurant: 'હોટલ ડેમો', connect: 'જોડો', apiDesc: 'તમારા સૉફ્ટવેરથી ખાતું વાંચો અને લખો', autoTitle: 'આપમેળે કામ',
     autoDesc: 'એન્ટ્રી Google Sheets, WhatsApp, Tallyમાં મોકલો', posTitle: 'બોલખાતાને કોઈ પણ POS સિસ્ટમ સાથે જોડો', comingSoon: 'જલદી આવી રહ્યું છે',
     tapHelp: 'સૂચનો. અડીને મદદ કરો, સાંભળવાનું ચાલુ રહેશે', useNow: 'હમણાં આ જ લો',
+    waSend: 'વોટ્સએપ પર મોકલો', waConsent: 'ગ્રાહકે દુકાન પાસેથી WhatsApp મેસેજ લેવા હા પાડી છે', waReceipt: 'રસીદ મોકલો', waSending: 'મોકલી રહ્યા છીએ…', waSent: 'વોટ્સએપ પર મોકલ્યું',
+    waFailed: 'મોકલી ન શકાયું. વોટ્સએપ લિંકથી મોકલો.', waStopped: 'આ ગ્રાહકે વોટ્સએપ મેસેજ બંધ કર્યા છે.',
   },
   kn: {
     home: 'ಹೋಮ್', customers: 'ಗಿರಾಕಿ', calendar: 'ದಿನಾಂಕ', newCust: 'ಹೊಸ', speak: 'ಹೇಳಿ', listening: 'ಕೇಳುತ್ತಿದ್ದೇನೆ…', thinking: 'ಅರ್ಥ ಮಾಡಿಕೊಳ್ಳುತ್ತಿದ್ದೇನೆ…',
@@ -392,6 +411,8 @@ const MORE = {
     demoRestaurant: 'ಹೋಟೆಲ್ ಡೆಮೋ', connect: 'ಸಂಪರ್ಕ', apiDesc: 'ನಿಮ್ಮ ಸಾಫ್ಟ್‌ವೇರ್‌ನಿಂದಲೇ ಖಾತೆ ಓದಿ, ಬರೆಯಿರಿ', autoTitle: 'ಸ್ವಯಂ ಕೆಲಸ',
     autoDesc: 'ಎಂಟ್ರಿಗಳನ್ನು Google Sheets, WhatsApp, Tally ಗೆ ಕಳುಹಿಸಿ', posTitle: 'ಬೋಲ್‌ಖಾತಾವನ್ನು ಯಾವುದೇ POS ಸಿಸ್ಟಮ್‌ಗೆ ಜೋಡಿಸಿ',
     comingSoon: 'ಶೀಘ್ರದಲ್ಲೇ ಬರಲಿದೆ', tapHelp: 'ಸಲಹೆಗಳು. ಮುಟ್ಟಿ ಸಹಾಯ ಮಾಡಿ, ಕೇಳುವುದು ಮುಂದುವರಿಯುತ್ತದೆ', useNow: 'ಈಗಲೇ ಇದನ್ನು ತೆಗೆದುಕೊಳ್ಳಿ',
+    waSend: 'ವಾಟ್ಸಾಪ್‌ನಲ್ಲಿ ಕಳುಹಿಸಿ', waConsent: 'ಅಂಗಡಿಯಿಂದ WhatsApp ಮೆಸೇಜ್ ಪಡೆಯಲು ಗಿರಾಕಿ ಒಪ್ಪಿದ್ದಾರೆ', waReceipt: 'ರಸೀದಿ ಕಳುಹಿಸಿ', waSending: 'ಕಳುಹಿಸುತ್ತಿದ್ದೇನೆ…', waSent: 'ವಾಟ್ಸಾಪ್‌ನಲ್ಲಿ ಕಳುಹಿಸಿದೆ',
+    waFailed: 'ಕಳುಹಿಸಲು ಆಗಲಿಲ್ಲ. ವಾಟ್ಸಾಪ್ ಲಿಂಕ್ ಮೂಲಕ ಕಳುಹಿಸಿ.', waStopped: 'ಈ ಗ್ರಾಹಕರು ವಾಟ್ಸಾಪ್ ಮೆಸೇಜ್ ನಿಲ್ಲಿಸಿದ್ದಾರೆ.',
   },
   or: {
     home: 'ହୋମ୍', customers: 'ଗରାଖ', calendar: 'ତାରିଖ', newCust: 'ନୂଆ', speak: 'କୁହନ୍ତୁ', listening: 'ଶୁଣୁଛି…', thinking: 'ବୁଝୁଛି…',
@@ -431,6 +452,8 @@ const MORE = {
     demoRestaurant: 'ହୋଟେଲ ଡେମୋ', connect: 'ଯୋଡ଼ନ୍ତୁ', apiDesc: 'ନିଜ ସଫ୍ଟୱେରରୁ ଖାତା ପଢ଼ନ୍ତୁ ଓ ଲେଖନ୍ତୁ', autoTitle: 'ସ୍ୱୟଂଚାଳିତ କାମ',
     autoDesc: 'ଏଣ୍ଟ୍ରି Google Sheets, WhatsApp, Tallyକୁ ପଠାନ୍ତୁ', posTitle: 'ବୋଲଖାତାକୁ ଯେକୌଣସି POS ସିଷ୍ଟମ ସହ ଯୋଡ଼ନ୍ତୁ', comingSoon: 'ଶୀଘ୍ର ଆସୁଛି',
     tapHelp: 'ପରାମର୍ଶ। ଛୁଇଁ ସାହାଯ୍ୟ କରନ୍ତୁ, ଶୁଣିବା ଚାଲିବ', useNow: 'ଏବେ ଏହା ନିଅନ୍ତୁ',
+    waSend: 'ହ୍ୱାଟସଆପ୍‌ରେ ପଠାନ୍ତୁ', waConsent: 'ଦୋକାନରୁ WhatsApp ମେସେଜ୍ ପାଇବାକୁ ଗରାଖ ରାଜି ହୋଇଛନ୍ତି', waReceipt: 'ରସିଦ ପଠାନ୍ତୁ', waSending: 'ପଠାଉଛି…', waSent: 'ହ୍ୱାଟସଆପ୍‌ରେ ପଠାଗଲା',
+    waFailed: 'ପଠାଇ ହେଲା ନାହିଁ। ହ୍ୱାଟସଆପ୍ ଲିଙ୍କରେ ପଠାନ୍ତୁ।', waStopped: 'ଏହି ଗରାଖ ହ୍ୱାଟସଆପ୍ ମେସେଜ ବନ୍ଦ କରିଛନ୍ତି।',
   },
   ml: {
     home: 'ഹോം', customers: 'കസ്റ്റമർ', calendar: 'കലണ്ടർ', newCust: 'പുതിയത്', speak: 'പറയൂ', listening: 'കേൾക്കുന്നു…', thinking: 'മനസ്സിലാക്കുന്നു…',
@@ -473,6 +496,8 @@ const MORE = {
     apiDesc: 'നിങ്ങളുടെ സോഫ്റ്റ്‌വെയറിൽ നിന്ന് കണക്കുപുസ്തകം വായിക്കാം, എഴുതാം', autoTitle: 'ഓട്ടോമേഷൻ',
     autoDesc: 'എൻട്രികൾ Google Sheets, WhatsApp, Tally-ലേക്ക് അയയ്ക്കൂ', posTitle: 'ബോൽഖാതാ ഏത് POS സിസ്റ്റവുമായും ബന്ധിപ്പിക്കൂ',
     comingSoon: 'ഉടൻ വരുന്നു', tapHelp: 'നിർദേശങ്ങൾ. തൊട്ട് സഹായിക്കൂ, കേൾക്കൽ തുടരും', useNow: 'ഇപ്പോൾ ഇത് എടുക്കൂ',
+    waSend: 'വാട്സ്ആപ്പിൽ അയയ്ക്കൂ', waConsent: 'കടയിൽ നിന്ന് WhatsApp മെസേജ് കിട്ടാൻ കസ്റ്റമർ സമ്മതിച്ചു', waReceipt: 'രസീത് അയയ്ക്കൂ', waSending: 'അയയ്ക്കുന്നു…', waSent: 'വാട്സ്ആപ്പിൽ അയച്ചു',
+    waFailed: 'അയയ്ക്കാൻ കഴിഞ്ഞില്ല. വാട്സ്ആപ്പ് ലിങ്ക് വഴി അയയ്ക്കൂ.', waStopped: 'ഈ കസ്റ്റമർ വാട്സ്ആപ്പ് മെസേജുകൾ നിർത്തി.',
   },
   pa: {
     home: 'ਹੋਮ', customers: 'ਗਾਹਕ', calendar: 'ਕੈਲੰਡਰ', newCust: 'ਨਵਾਂ', speak: 'ਬੋਲੋ', listening: 'ਸੁਣ ਰਿਹਾ ਹਾਂ…', thinking: 'ਸਮਝ ਰਿਹਾ ਹਾਂ…',
@@ -512,6 +537,8 @@ const MORE = {
     demoRestaurant: 'ਹੋਟਲ ਡੈਮੋ', connect: 'ਜੋੜੋ', apiDesc: 'ਆਪਣੇ ਸੌਫਟਵੇਅਰ ਤੋਂ ਖਾਤਾ ਪੜ੍ਹੋ ਤੇ ਲਿਖੋ', autoTitle: 'ਆਪਣੇ-ਆਪ ਕੰਮ',
     autoDesc: 'ਐਂਟਰੀਆਂ Google Sheets, WhatsApp, Tally ਵਿੱਚ ਭੇਜੋ', posTitle: 'ਬੋਲਖਾਤਾ ਨੂੰ ਕਿਸੇ ਵੀ POS ਸਿਸਟਮ ਨਾਲ ਜੋੜੋ', comingSoon: 'ਜਲਦੀ ਆ ਰਿਹਾ ਹੈ',
     tapHelp: 'ਸੁਝਾਅ। ਛੂਹ ਕੇ ਮਦਦ ਕਰੋ, ਸੁਣਨਾ ਚੱਲਦਾ ਰਹੇਗਾ', useNow: 'ਹੁਣੇ ਇਹੀ ਲਓ',
+    waSend: 'ਵਟਸਐਪ ਤੇ ਭੇਜੋ', waConsent: 'ਗਾਹਕ ਨੇ ਦੁਕਾਨ ਤੋਂ WhatsApp ਮੈਸੇਜ ਲੈਣ ਲਈ ਹਾਂ ਕੀਤੀ ਹੈ', waReceipt: 'ਰਸੀਦ ਭੇਜੋ', waSending: 'ਭੇਜ ਰਹੇ ਹਾਂ…', waSent: 'ਵਟਸਐਪ ਤੇ ਭੇਜ ਦਿੱਤਾ',
+    waFailed: 'ਭੇਜ ਨਹੀਂ ਸਕੇ। ਵਟਸਐਪ ਲਿੰਕ ਨਾਲ ਭੇਜੋ।', waStopped: 'ਇਸ ਗਾਹਕ ਨੇ ਵਟਸਐਪ ਮੈਸੇਜ ਬੰਦ ਕੀਤੇ ਹਨ।',
   },
 };
 for (const [lang, table] of Object.entries(MORE)) for (const [k, v] of Object.entries(table)) if (S[k]) S[k][lang] = v;

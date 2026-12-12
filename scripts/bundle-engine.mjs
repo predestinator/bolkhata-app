@@ -24,7 +24,7 @@ const SRC = path.join(ROOT, 'src');
 const DEFAULT_OUT = path.join(ROOT, 'ios', 'BolKhata', 'Resources', 'engine.js');
 
 // The engine: language understanding, ledger maths, replies, money. DOM modules are refused below.
-export const ENTRY = ['deal.js', 'commands.js', 'parser.js', 'numbers.js', 'lexicon.js', 'translit.js', 'categories.js', 'ledger.js', 'cash.js', 'calendar.js', 'suggest.js', 'langpolicy.js', 'demo.js'];
+export const ENTRY = ['deal.js', 'commands.js', 'parser.js', 'numbers.js', 'lexicon.js', 'translit.js', 'categories.js', 'upi.js', 'ledger.js', 'cash.js', 'calendar.js', 'suggest.js', 'langpolicy.js', 'demo.js'];
 const DOM_MODULES = new Set(['app.js', 'ui.js', 'views.js', 'stage.js', 'store.js', 'photos.js', 'voice.js', 'stt.js', 'ondevice.js', 'sound.js', 'morph.js', 'onboard.js', 'icons.js', 'i18n.js', 'ai.js']);
 
 const IDENT = /^[A-Za-z_$][\w$]*$/;
@@ -129,7 +129,7 @@ export function build(entry = ENTRY) {
 // Source hash ${version}. The same modules run the web app; the iOS app runs this file in JavaScriptCore.
 (function (global) {
 'use strict';
-// JavaScriptCore has the ECMAScript library but not web APIs. The engine uses one: URLSearchParams (upiLink).
+// JavaScriptCore has the ECMAScript library but not web APIs. The engine uses one: URLSearchParams (upiLink, payLink).
 // This stand-in serializes exactly like the WHATWG application/x-www-form-urlencoded serializer.
 const URLSearchParams = global.URLSearchParams || class URLSearchParams {
   constructor(init) {
@@ -282,6 +282,8 @@ async function verify(code, version) {
     const args = { vpa, payee, amount, ...(note ? { note } : {}) };
     same(`upiLink ${payee}`, ledger.upiLink(args), JSON.parse(E.call('upiLink', J([args]))));
     const link = ledger.upiLink(args);
+    for (const lang of ['', 'ta']) same(`payLink ${payee} ${lang}`, ledger.payLink({ ...args, lang }), JSON.parse(E.call('payLink', J([{ ...args, lang }]))));
+    same(`reminderPayLink ${payee}`, ledger.reminderText(C[0], amount, payee, link).match(/https:\S+/)?.[0], JSON.parse(E.call('reminderPayLink', J([link, C[0].lang]))));
     for (const c of C.slice(0, 3)) {
       same(`reminderText ${c.id}`, ledger.reminderText(c, amount, payee, link), JSON.parse(E.call('reminderText', J([c, amount, payee, link]))));
       const from = { owner: 'Sahil', phone: '+91 98765-43210' };

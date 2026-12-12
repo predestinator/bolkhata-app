@@ -28,7 +28,8 @@ import * as LIVE from './live.js';
 import * as O from './orders.js';
 import { sceneHTML, kindHTML } from './stage.js';
 import { viewHome, viewCustomers, viewCustomer, viewCalendar, viewEntry, viewRegister, viewCheck, viewRegCheck, viewDayEnd, printedHTML, pickerHTML,
-  viewMenu, viewOrder, menuPickHTML, dishSheetHTML, tableSheetHTML, confirmHTML, settingsHTML } from './views.js';
+  viewMenu, viewOrder, menuPickHTML, dishSheetHTML, tableSheetHTML, confirmHTML, settingsHTML, waSendHTML } from './views.js';
+import * as WA from './whatsapp.js';
 import { $, $$, esc, L, tt, cust, bal, nameOf, faceTile, catBadge, icon, tapArt, isRestaurant, menuItem, itemName } from './ui.js';
 /** The greeting rotation, starting in the app's language. */
 const greetings = () => { const i = GREETINGS.findIndex((g) => g.lang === L()); return i > 0 ? [...GREETINGS.slice(i), ...GREETINGS.slice(0, i)] : GREETINGS; };
@@ -204,6 +205,7 @@ function wire(r) {
   else if (r.name === 'register') wireRegister();
   else if (r.name === 'menu') wireMenu();
   else if (r.name === 'order') wireOrder(O.orderById(st, r.a));
+  wireWa(v);
 }
 
 // ---------- the full deal card ----------
@@ -616,9 +618,11 @@ function openReminder(c) {
   const b = bal(c.id), shop = shopLabel(), vpa = st.settings.vpa;
   const link = vpa ? K.upiLink({ vpa, payee: shop, amount: Math.max(b, 0) }) : '';
   const text = K.reminderText(c, b, shop, link, { owner: st.settings.owner, phone: st.settings.phone });
+  // With the server's WhatsApp the template goes out from there; the wa.me link below stays as the fallback.
+  const api = WA.configured() && WA.hasPhone(c) ? waSendHTML(WA.reminderMessage(c, b, WA.shopOf(st.settings)), 'waSend', { link: false, fallback: '#remWa', customer: c }) : '';
   sheet(`<h2 class="sheet-h">${icon('bell')}${esc(nameOf(c))}</h2>
     <div class="balbig out"><span class="bl">${tt('balance')}</span><b>${K.inr(b)}</b>${cashHTML(b)}</div>
-    <p class="msg" id="remText">${esc(text)}</p>${link ? `<p class="note wrap">UPI: <code id="upiLink">${esc(link)}</code></p>` : ''}
+    <p class="msg" id="remText">${esc(text)}</p>${link ? `<p class="note wrap">UPI: <code id="upiLink">${esc(link)}</code></p>` : ''}${api}
     <div class="btns two"><a class="btn wa" id="remWa" href="${esc(K.whatsappLink(c.phone, text))}" target="_blank" rel="noopener">${icon('message-circle')}<span>${tt('whatsapp')}</span></a>
     <button class="btn ink" id="remShare">${icon('share-2')}<span>${tt('share')}</span></button>
     <a class="btn quiet" href="sms:${esc(c.phone || '')}?body=${encodeURIComponent(text)}">${icon('send')}<span>${tt('sms')}</span></a>
@@ -628,6 +632,34 @@ function openReminder(c) {
   $('#remCopy').onclick = async () => { try { await navigator.clipboard.writeText(text); } catch { /* insecure context */ } toast(tt('copied')); };
   $('#remPlay').onclick = () => speak(text, c.lang || 'hi');
   $('#remShare').onclick = async () => { if ((await OD.shareText({ text })) === 'unsupported') $('#remWa').click(); };
+  wireWa($('#sheet'));
+}
+/**
+ * Send on WhatsApp (views.waSendHTML): the server sends the template and the status line says how it went. Offline the
+ * button opens the wa.me link instead; after a failure that link is still there. One Idempotency-Key per screen, so a
+ * second tap gets the first answer instead of sending a second message.
+ */
+function wireWa(root) {
+  $$('[data-wa-consent]', root).forEach((box) => (box.onchange = () => {
+    const c = cust(box.dataset.waConsent); if (!c || !box.checked) return;
+    c.waOk = true; c.waOkAt = new Date().toISOString(); persist();
+    const sheetOpen = $('#sheet')?.open; if (sheetOpen && $('#remText')) openReminder(c); else render();
+  }));
+  $$('.wa-send[data-wa]', root).forEach((row) => {
+    const btn = $('[data-wa-send]', row), state = $('[data-wa-state]', row);
+    let msg; try { msg = JSON.parse(row.dataset.wa); } catch { return; }
+    if (!btn || !state) return;
+    const key = WA.newKey();
+    const fallback = () => ($('[data-wa-link]', row) || (row.dataset.waFallback ? $(row.dataset.waFallback) : null))?.click();
+    btn.onclick = async () => {
+      if (!WA.canSend()) return fallback();
+      btn.disabled = true; state.textContent = tt('waSending');
+      const r = await WA.sendTemplate(msg, { key });
+      state.textContent = tt(r.ok ? 'waSent' : r.error === 'opted-out' ? 'waStopped' : 'waFailed');
+      btn.disabled = r.ok;
+      fx(r.ok ? 'ok' : 'no');
+    };
+  });
 }
 
 /** The day-end receipt: share it as plain text (the phone's share sheet, else WhatsApp) or hear it again. */
@@ -993,6 +1025,7 @@ function init() {
   loadPhotos().then((n) => n && render());
   if (needsOnboarding(st.settings)) startOnboarding();
   V.refreshCaps().then(() => {
+    if (WA.useConfig(V.caps().cfg)) render(); // the server can send WhatsApp: the send buttons appear
     // Open the app and start talking: when the mic is already allowed, listen right away.
     if (!ob && st.settings.autoListen && navigator.permissions?.query && !navigator.webdriver)
       navigator.permissions.query({ name: 'microphone' }).then((p) => { if (p.state === 'granted' && STT.browserSupported() && !ob) V.listen(); }).catch(() => {});

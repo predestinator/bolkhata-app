@@ -52,6 +52,7 @@ node server.js                    # http://localhost:8080, no dependencies, no k
 fly deploy                        # app bolkhata-in, Singapore; CI deploys every push to main after tests
 fly secrets set SARVAM_API_KEY=... # optional; AI voice and AI listening in 11 languages (server-side only)
 fly secrets set WISPR_API_KEY=... # optional; the key stays on the server, browsers get 1-hour tokens
+fly secrets set WHATSAPP_TOKEN=... WHATSAPP_PHONE_NUMBER_ID=... # optional; reminders and receipts sent as Meta-approved WhatsApp templates (docs/OPS.md), else wa.me links
 bash ios/install.sh               # on a Mac with Xcode signed in and an iPhone connected
 ```
 

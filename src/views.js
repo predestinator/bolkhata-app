@@ -12,7 +12,8 @@ import { interpret } from './commands.js';
 import { KIND_ICON } from './stage.js';
 import { esc, tt, L, LOCALE, DEVANAGARI, cust, bal, nameOf, altName, faceHTML, faceTile, entryRow, catBadge, cashHTML, icon, flowIcon, amtCls, tapArt, ticketNo, nextTicketNo,
   clock, isRestaurant, COURSES, menuItem, itemName, vegMark } from './ui.js';
-import { ordersOn, orderNo } from './orders.js';
+import { ordersOn, orderNo, orderSummary } from './orders.js';
+import * as WA from './whatsapp.js';
 
 const kindOf = (s) => { const c = interpret(s, st.customers, { uiLang: L() }); return c.intent === 'entry' ? c.type : c.intent === 'period' ? 'period' : c.intent; };
 const isDev = (s) => /[ऀ-ॿ]/.test(s || '');
@@ -72,6 +73,22 @@ export function orderRow(o) {
     <span class="amt">${K.inr(o.total)}</span></span></span></button>`;
 }
 
+/**
+ * WhatsApp for one message (WA.*Message): Send on WhatsApp (the server's Cloud API, shown when it has WhatsApp and the
+ * phone is online) and the wa.me link with the same words as the fallback, then a status line. app.js wires .wa-send.
+ * link: false leaves the fallback to an existing link elsewhere (fallback: its selector), as in the reminder sheet.
+ */
+export function waSendHTML(msg, label = 'waSend', { link = true, fallback = '', customer = null } = {}) {
+  const api = WA.canSend();
+  if (!api && !link) return '';
+  // Meta requires the customer's opt-in before a business-initiated message: the owner ticks it once per customer.
+  if (api && customer && !customer.waOk) return `<div class="wa-send"><label class="toggle wa-consent"><input type="checkbox" data-wa-consent="${esc(customer.id)}"><span>${tt('waConsent')}</span></label>${link ? `<div class="btns"><a class="btn quiet" data-wa-link href="${esc(K.whatsappLink(msg.to, msg.text))}" target="_blank" rel="noopener">${icon('message-circle')}<span>${tt('whatsapp')}</span></a></div>` : ''}</div>`;
+  return `<div class="wa-send" data-wa="${esc(JSON.stringify(msg))}"${fallback ? ` data-wa-fallback="${esc(fallback)}"` : ''}><div class="btns">
+    ${api ? `<button type="button" class="btn wa${link ? '' : ' wa-api'}" data-wa-send>${icon('send')}<span>${tt(label)}</span></button>` : ''}
+    ${link ? `<a class="btn quiet" data-wa-link href="${esc(K.whatsappLink(msg.to, msg.text))}" target="_blank" rel="noopener">${icon('message-circle')}<span>${tt('whatsapp')}</span></a>` : ''}
+  </div><p class="note" data-wa-state role="status" aria-live="polite"></p></div>`;
+}
+
 // ---------- restaurant: the menu, an order ----------
 const menuRow = (m) => `<button class="mrow" data-item="${esc(m.id)}">${vegMark(m)}<span class="mn">${esc(itemName(m))}</span><b class="mp">${K.inr(m.price)}</b>${icon('pencil', 'med')}</button>`;
 const courseOf = (m) => (COURSES.includes(m.course) ? m.course : 'main');
@@ -113,6 +130,8 @@ export function viewOrder(o, vague = []) {
     <div class="dpick">${v.suggestions.map(menuItem).filter(Boolean).map((m) => `<button type="button" class="dcard" data-add="${esc(m.id)}">${vegMark(m)}<span class="dn">${esc(itemName(m))}</span><b>${K.inr(m.price)}</b><span class="dplus" aria-hidden="true">${icon('plus')}</span></button>`).join('')}</div></section>`).join('');
   const empty = !o.lines.length;
   const tableLabel = o.table ? `${tt('table')} ${o.table}` : tt('table');
+  const owner = o.status === 'khata' ? cust(o.customerId) : null; // the order receipt goes to the customer whose khata it is on
+  const wa = owner && WA.configured() && WA.hasPhone(owner) ? waSendHTML(WA.orderMessage(o, owner, WA.shopOf(st.settings), (lang) => orderSummary(o, st.menu, lang)), 'waSend', { customer: owner }) : '';
   return `<div class="page order">
   <div class="tk big otk k-${orderKind(o)}" id="orderTk"><span class="paper">
     <span class="stub"><b class="tno">${no}</b>${icon('utensils', 'kpic')}<span class="kw">${esc(o.table ? tableLabel : tt('korder'))}</span></span>
@@ -120,7 +139,7 @@ export function viewOrder(o, vague = []) {
       <span class="much"><span class="tl">${tt('total')}</span><b id="oTotal">${K.inr(o.total)}</b></span>
       ${open ? '' : `<span class="ostat" id="oStatus">${icon('check')}<span>${esc(orderStatus(o))}</span></span>`}</span>
   </span></div>
-  ${open ? cards : ''}
+  ${open ? cards : wa}
   ${open ? `<div class="opay" id="oPay">
     <button class="btn yes" id="oCash" ${empty ? 'disabled' : ''}>${icon('banknote')}<span>${tt('payCash')}</span></button>
     <button class="btn yes" id="oUpi" ${empty ? 'disabled' : ''}>${icon('smartphone')}<span>${tt('payUpi')}</span></button>
@@ -230,6 +249,7 @@ export function viewCustomer(id) {
     rows += entryRow(e, false);
   }
   const state = b > 0 ? tt('balance') : b < 0 ? tt('advance') : tt('clear');
+  const bill = es[0] && WA.configured() && WA.hasPhone(c) && K.dayKey(es[0].at) === K.dayKey(new Date()) ? waSendHTML(WA.billMessage(es[0], c, b, WA.shopOf(st.settings)), 'waReceipt', { customer: c }) : '';
   return `<div class="page">
   <div class="hero" id="custHero">
     <button class="facebtn" data-photo="${c.id}" aria-label="${esc(tt('photo'))}">${faceHTML(c, { size: 'xl' })}<span class="cam">${icon('camera')}</span></button>
@@ -242,6 +262,7 @@ export function viewCustomer(id) {
     <button class="a-rem" id="remBtn" data-remind="${c.id}" data-speak="${esc(tt('remind'))}">${icon('bell')}<span>${tt('remind')}</span></button>
     ${c.phone ? `<a class="a-call" href="tel:${esc(c.phone)}">${icon('phone')}<span>${tt('call')}</span></a>` : `<button disabled>${icon('phone')}<span>${tt('call')}</span></button>`}
   </div>
+  ${bill}
   <h2>${es.length} ${tt('entries')}</h2>
   <div class="list" id="ledger">${rows || `<div class="empty">${tt('noEntries')}</div>`}</div>
   </div>`;

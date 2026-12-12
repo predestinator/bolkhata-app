@@ -69,7 +69,7 @@ test('tts: speaks through Sarvam with the server key, caches, revalidates by ETa
     assert.equal(r.up.calls.length, before + 1, 'a prefetch and the real request pay once');
 
     const cfg = await (await fetch(r.base + '/api/config')).json();
-    assert.deepEqual(cfg, { server: true, wispr: false, ai: true, gemini: false, tts: true });
+    assert.deepEqual(cfg, { server: true, wispr: false, ai: true, gemini: false, tts: true, whatsapp: false });
 
     const ttsLogs = r.lines.filter((l) => l.includes('/api/tts'));
     assert.ok(ttsLogs.length >= 6);

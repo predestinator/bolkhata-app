@@ -378,6 +378,7 @@ body[data-mic=live] .askline .q-mic { display: inline-block } body[data-mic=live
 .btn.ink { background: var(--ink); color: var(--ground) } .btn.quiet { background: var(--sunk); color: var(--ink) }
 .btn.wa { background: var(--wa); color: #fff } .btn.danger { color: var(--out); margin-top: var(--s3) }
 .btns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s3); margin-top: var(--s4) }
+.wa-api { grid-column: 1 / -1 } /* Send on WhatsApp above the reminder sheet's other ways to send */
 .btns.big { grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr) }
 .btns.big .btn { min-height: 84px; flex-direction: column; gap: 0; font-size: 18px }
 .btns.big .btn.no { background: var(--paper) }
@@ -544,6 +545,19 @@ body:is([data-view=entry], [data-view=register]) .stage { bottom: auto; top: cal
 body[data-busy] .mic { background: var(--mute) }
 .mic.hf::after { content: ""; position: absolute; top: 4px; right: 4px; width: 12px; height: 12px; border-radius: 50%; background: var(--in); box-shadow: 0 0 0 3px var(--ground) }
 body[data-view=home] .dock .mic { display: none }
+/* On home the whole screen is the mic, so the dock's middle opens the day end; everywhere else the mic sits there.
+   Both take the same middle width (--mid), so the side tabs never move between screens. */
+.dock { --mid: 160px }
+.dock .mic { margin-inline: calc((var(--mid) - 64px) / 2) }
+.dock .navday { display: none; flex: 0 0 var(--mid); max-width: none; line-height: 1.2 }
+.dock .navday span:last-child { white-space: normal; overflow: visible; text-wrap: balance }
+body[data-view=home] .dock .navday { display: flex }
+@media (max-width: 599px) { /* phones: tabs with the icon over the label, so three fit in every language down to 320 px */
+  .dock { --mid: 112px }
+  .dock .nav { flex-direction: column; gap: 2px; height: auto; min-height: 56px; padding: 2px; font-size: 15px; line-height: 1.2 }
+  .dock .nav .ic { width: 24px; height: 24px }
+  .dock .navday { font-size: 14px; line-height: 1.15; text-align: center }
+}
 
 /* ---------- onboarding: the first run is a conversation ---------- */
 .onboard { border: 0; padding: 0; margin: 0; width: 100%; max-width: none; height: 100dvh; max-height: none; background: var(--ground); color: var(--ink) }
