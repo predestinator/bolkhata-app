@@ -10,6 +10,23 @@ enum Route: Hashable {
     case settings
     /// Today's receipt, printed in the language the close was said in.
     case dayEnd(Lang)
+    /// Restaurant: the menu card.
+    case menu
+    /// Restaurant: one order ticket.
+    case order(String)
+}
+
+/// What one undo takes back: entries written, a customer added, an order put on khata (back to open).
+struct UndoRecord {
+    var entryIds: [String]
+    var customerId: String?
+    var orderId: String? = nil
+}
+
+/// An order taking shape while it is spoken (restaurant): the dishes heard so far at menu prices, and their total.
+struct LiveOrder: Equatable {
+    var lines: [OrderLine]
+    var total: Double
 }
 
 /// A deal waiting for "yes": who, which way, how much, what.
@@ -96,17 +113,44 @@ final class AppModel {
     let feel = Feel()
     let rewriter = DealRewriter()
     let profile: ShopProfile
+    /// The suggestion rail, the hints and the language being confirmed while the owner speaks.
+    let live: LiveSession
 
     var path: [Route] = []
     var listening: ListenState = .idle
     var liveText = ""
     var sense: Sense?
+    /// Restaurant: the order being spoken, shown on the live ticket instead of a deal.
+    var liveOrder: LiveOrder?
     var confirmation: Confirmation?
     var ticket: Ticket?
     var reply: Reply?
     var reminder: ReminderShare?
     /// Bumped when customers or entries change outside SwiftUI queries.
     var revision = 0
+    /// Restaurant: the menu in its order, and every order (oldest first). Written through `setMenu` and `store`.
+    var menu: [MenuItem] = []
+    var orders: [Order] = []
+    /// Cards for the last vague ask ("kuch meetha"), and the order they belong to.
+    var vague: [VagueAsk] = []
+    var vagueOrderId: String?
+    /// The order hands-free sentences add to, until "bas"; and the order "bas" closed (the next order is a new ticket).
+    @ObservationIgnored var capture: String?
+    @ObservationIgnored var closedOrder: String?
+    /// Bumped when the menu changes, so the engine's copy and the dish names follow.
+    @ObservationIgnored var menuVersion = 0
+    @ObservationIgnored private var bookEntries = -1
+    @ObservationIgnored private var bookMenu = -1
+    @ObservationIgnored var dishNames: (lang: Lang, version: Int, names: [String: String])?
+    @ObservationIgnored var customerIds = Set<String>()
+    @ObservationIgnored var customerChoices: [Server.UnderstandRequest.Choice] = []
+    /// The language probe for this sentence: how many samples were sent, and whether to send more.
+    @ObservationIgnored private var probeStage = 0
+    @ObservationIgnored private var probeDone = false
+    @ObservationIgnored private var probeBusy = false
+    /// Bumped per sentence, so an answer that arrives late never counts for the next one.
+    @ObservationIgnored private var probeSeq = 0
+    @ObservationIgnored private var probeTask: Task<Void, Never>?
     /// Nothing is spoken aloud: set by the screenshot launch arguments (LaunchOptions), so CI stays silent and offline
     /// voices are never fetched.
     @ObservationIgnored var quiet = false
@@ -116,7 +160,7 @@ final class AppModel {
     @ObservationIgnored var scrollAnchor: String?
 
     @ObservationIgnored private var owner: Owner = .counter
-    @ObservationIgnored private var undoStack: [(entryIds: [String], customerId: String?)] = []
+    @ObservationIgnored private var undoStack: [UndoRecord] = []
     @ObservationIgnored private var silenceTask: Task<Void, Never>?
     @ObservationIgnored private var watchTask: Task<Void, Never>?
     @ObservationIgnored private var replyTask: Task<Void, Never>?
@@ -135,6 +179,10 @@ final class AppModel {
         self.network = network
         self.speaker = Speaker(server: server, network: network)
         self.profile = ledger.profile()
+        self.live = LiveSession(engine: engine, server: server)
+        self.menu = ledger.menu()
+        self.orders = ledger.orders()
+        live.host = self
         ledger.onCustomersChanged = { [weak self] in self?.syncCustomers() }
         speaker.modeSource = { [weak self] in self?.profile.voice ?? .auto }
         network.onOnline = { [weak self] in self?.refreshServer(force: true) }
@@ -162,8 +210,24 @@ final class AppModel {
     }
 
     private func syncCustomers() {
-        engine.setCustomers(ledger.customers().map(\.engine))
+        let all = ledger.customers()
+        engine.setCustomers(all.map(\.engine))
+        customerIds = Set(all.map(\.id))
+        customerChoices = all.prefix(100).map { .init(id: $0.id, name: $0.name) }
         revision += 1
+    }
+
+    /// Gives the engine the book's entries and the menu when they changed since it last had them, so the live calls
+    /// (suggest, parseOrder, interpret with a menu) read the current book.
+    func syncBook() {
+        if bookEntries != revision {
+            engine.useBook(entries: ledger.entries().compactMap { $0.engine() }, menu: menu)
+            bookEntries = revision
+            bookMenu = menuVersion
+        } else if bookMenu != menuVersion {
+            if let data = try? JSONSerialization.data(withJSONObject: menu.map(\.json)) { engine.useBook("menu", json: data) }
+            bookMenu = menuVersion
+        }
     }
 
     func play(_ cue: Feel.Cue) {
@@ -189,8 +253,15 @@ final class AppModel {
         play(.punch)
         self.owner = owner
         liveText = ""
-        if owner == .counter && confirmation == nil { sense = nil }
+        if owner == .counter && confirmation == nil { sense = nil; liveOrder = nil }
+        stopProbe()
+        probeStage = 0
+        probeDone = false
         listening = .listening
+        if owner == .counter {
+            syncBook()
+            live.begin()
+        }
         guard await speech.requestPermissions() else {
             listening = .idle
             show(t(.micDenied), lang, speak: false)
@@ -213,7 +284,10 @@ final class AppModel {
         }
     }
 
-    private func customerNames() -> [String] {
+    /// Hands-free orders: listen again for the next dish.
+    func startListeningForOrder() async { await startListening() }
+
+    func customerNames() -> [String] {
         ledger.customers().flatMap { [$0.name, $0.nameDev].compactMap { $0 } }
     }
 
@@ -221,9 +295,49 @@ final class AppModel {
         guard listening == .listening else { return }
         liveText = text
         if owner == .counter && confirmation == nil {
-            sense = engine.settle(sense, engine.sense(text, uiLang: lang))
+            live.interim(text)
+            readLive(text)
         }
         armSilence(waitingForFirstWord: text.isEmpty)
+    }
+
+    /// The live reading of the words so far, with what the owner pinned: an order taking shape (restaurant), else the
+    /// deal being spoken (liveSense in src/app.js).
+    func readLive(_ text: String) {
+        let hints = live.hints
+        if isRestaurant, let order = liveOrderReading(text, hints: hints) {
+            liveOrder = order
+            sense = nil
+            return
+        }
+        liveOrder = nil
+        guard !text.isEmpty || !hints.isEmpty else { sense = nil; return }
+        let next = engine.sense(text, uiLang: lang, hints: hints, restaurant: isRestaurant)
+        sense = next.kind == .order || sense?.kind == .order ? next : engine.settle(sense, next)
+    }
+
+    /// The language the words read as, by their words (senseDeal(...).lang in src/app.js).
+    private func wordLang(_ text: String) -> Lang? { Lang(tag: engine.sense(text, uiLang: lang).lang) }
+
+    /// The live ticket was tapped: take what it shows now, without waiting for AI listening (acceptEarly in src/app.js).
+    func acceptEarly() async {
+        guard listening == .listening, owner == .counter else { return }
+        let shown = liveText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard shown.range(of: "^[.…\\s]*$", options: .regularExpression) == nil else { return await finishListening() }
+        silenceTask?.cancel()
+        watchTask?.cancel()
+        stopProbe()
+        listening = .thinking
+        play(.tick)
+        let utterance = await speech.stop()
+        let said = utterance.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let text = said.isEmpty ? shown : said
+        liveText = text
+        live.finish(text: text, wordLang: wordLang(text), aiLang: nil, aiProb: nil)
+        let hints = live.hints
+        live.end()
+        await handle(text, via: .voice, hints: hints)
+        if listening == .thinking { listening = .idle }
     }
 
     /// Ends the sentence after a pause, so a hand is not needed for the second punch.
@@ -249,15 +363,44 @@ final class AppModel {
                     await self.finishListening()
                     return
                 }
+                self.probeLanguageIfDue(activity)
                 if !self.speech.hasLiveText, let since = activity.sinceSpeech, since < 0.3 { self.armSilence(waitingForFirstWord: false) }
             }
         }
+    }
+
+    /// The language probe (stt.js LANG_PROBE): after 2.5 s of speech the start of the recording goes to /api/lang, and
+    /// once more at 5 s when the first answer was below 0.75. Each answer is evidence for the language decision.
+    private func probeLanguageIfDue(_ activity: UtteranceRecorder.Activity) {
+        guard owner == .counter, !probeDone, !probeBusy, network.isOnline, server.langProbeReady, let since = activity.speechSeconds,
+              since >= (probeStage == 0 ? 2.5 : 5), let wav = speech.languageSample() else { return }
+        probeStage += 1
+        probeBusy = true
+        let current = lang, stage = probeStage, ms = since * 1000, seq = probeSeq
+        probeTask = Task { [weak self] in
+            guard let server = self?.server else { return }
+            let heard = try? await server.lang(wav: wav, current: current)
+            guard let self, self.probeSeq == seq else { return }
+            self.probeBusy = false
+            guard let heard else { self.probeDone = true; return }
+            if heard.prob >= 0.75 || stage >= 2 { self.probeDone = true }
+            guard !Task.isCancelled, self.listening == .listening else { return }
+            self.live.langHeard(heard.lang, prob: heard.prob, ms: ms)
+        }
+    }
+
+    private func stopProbe() {
+        probeTask?.cancel()
+        probeTask = nil
+        probeSeq += 1
+        probeBusy = false
     }
 
     func finishListening() async {
         guard listening == .listening else { return }
         silenceTask?.cancel()
         watchTask?.cancel()
+        stopProbe()
         listening = .thinking
         play(.tick)
         let utterance = await speech.stop()
@@ -265,6 +408,7 @@ final class AppModel {
         var heardAs: String?
         var replyIn: Lang?
         var spokenIn: Lang?
+        var settled = false
         if let audio = utterance.audio {
             let heard = await aiListen(audio, keyterms: owner == .counter ? customerNames() : [])
             // Cancelled while the server was working (the page closed, set-up skipped).
@@ -272,7 +416,12 @@ final class AppModel {
             if let heard {
                 spokenIn = LanguageSwitch.confident(lang: heard.lang, aiLang: heard.aiLang, prob: heard.prob)
                 if owner == .counter {
-                    if let to = LanguageSwitch.decide(lang: heard.lang, aiLang: heard.aiLang, prob: heard.prob, current: lang) { switchLanguage(to: to) }
+                    // The language first (script, words, the AI listener, the probe), so the ticket and the reply are
+                    // in it; not confirmed by now while another language was heard: the owner's default language.
+                    let native = heard.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let words = native.isEmpty ? text : native
+                    live.finish(text: words, wordLang: wordLang(words), aiLang: Lang(tag: heard.lang) ?? Lang(tag: heard.aiLang), aiProb: heard.prob)
+                    settled = true
                     let picked = transcript(from: heard, onDevice: text)
                     text = picked.text
                     heardAs = picked.heardAs
@@ -291,10 +440,15 @@ final class AppModel {
         }
         guard !text.isEmpty else {
             listening = .idle
+            live.end()
             if confirmation == nil { show(t(.heardNothing), lang, speak: false) }
             return
         }
-        await handle(text, via: .voice, heardAs: heardAs, replyIn: replyIn)
+        // Without AI listening the language settles on the phone's own words.
+        if !settled { live.finish(text: text, wordLang: wordLang(text), aiLang: nil, aiProb: nil) }
+        let hints = live.hints
+        live.end()
+        await handle(text, via: .voice, heardAs: heardAs, replyIn: replyIn, hints: hints)
         if listening == .thinking { listening = .idle }
     }
 
@@ -339,8 +493,10 @@ final class AppModel {
     func cancelListening() async {
         silenceTask?.cancel()
         watchTask?.cancel()
+        stopProbe()
         await speech.cancel()
         listening = .idle
+        live.end()
         resumeOnce(Spoken(text: "", lang: nil))
     }
 
@@ -414,8 +570,9 @@ final class AppModel {
 
     /// `heardAs`: the words as spoken when `text` is a rewrite (English from AI listening, or Apple Intelligence's
     /// command form). `replyIn`: answer in this language rather than the one `text` is in.
-    func handle(_ text: String, via: Via, heardAs: String? = nil, replyIn: Lang? = nil) async {
+    func handle(_ text: String, via: Via, heardAs: String? = nil, replyIn: Lang? = nil, hints: Hints = Hints()) async {
         let heard = heardAs ?? text
+        syncBook()
         // A card that is missing a field accepts a bare answer ("120", "Ramesh", "7").
         if case .entry(var draft) = confirmation {
             let bare = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -439,8 +596,18 @@ final class AppModel {
             }
         }
 
-        let cmd = engine.interpret(text, uiLang: lang)
+        let restaurant = isRestaurant
+        let cmd = engine.interpret(text, uiLang: lang, hints: hints, restaurant: restaurant)
         let l = replyIn ?? cmd.lang
+        // A restaurant: dishes, a vague ask ("kuch meetha"), a table, or "bas" for an order being taken go onto the
+        // order; khata commands read as usual (handleText in src/app.js).
+        if restaurant && confirmation == nil {
+            let reading = orderReading(text, hints: hints)
+            let here = targetOrder()
+            let orderish = cmd.intent == .order || reading.lines.contains { menuItem($0.itemId) != nil } || !reading.vague.isEmpty
+                || (here != nil && (reading.done || reading.table != nil))
+            if orderish, await takeOrder(text, reading: reading, heardAs: heardAs, lang: l) { return }
+        }
         let c = cmd.customer.flatMap { ledger.customer(id: $0.id) }
         switch cmd.intent {
         case .confirm:
@@ -493,6 +660,8 @@ final class AppModel {
             await say(engine.helpReply(l), l)
         case .notfound:
             await say(engine.notFoundReply(Int(cmd.no ?? 0), l), l)
+        case .order:
+            await say(engine.notUnderstood(l), l)
         case .unknown:
             // Hard sentence: let Apple Intelligence rewrite it into command form, then read that the usual way.
             let words = text.split(whereSeparator: \.isWhitespace).count
@@ -501,7 +670,7 @@ final class AppModel {
                 sense = nil
                 if let phrase = await rewriter.rewrite(text, customers: ledger.customers().map(\.engine)) {
                     log.info("rewrote a hard sentence")
-                    return await handle(phrase, via: .ai, heardAs: heard, replyIn: replyIn ?? l)
+                    return await handle(phrase, via: .ai, heardAs: heard, replyIn: replyIn ?? l, hints: hints)
                 }
             }
             await say(engine.notUnderstood(l), l)
@@ -586,7 +755,7 @@ final class AppModel {
         }
         guard let customer = c else { return }
         let e = ledger.addEntry(customer: customer, kind: d.type, amount: amount, items: d.items, note: d.note, raw: d.raw, cat: d.cat)
-        undoStack.append((entryIds: [e.id], customerId: createdCustomer))
+        undoStack.append(UndoRecord(entryIds: [e.id], customerId: createdCustomer))
         confirmation = nil
         sense = nil
         revision += 1
@@ -618,7 +787,7 @@ final class AppModel {
             ids.append(e.id)
             extra = " " + engine.savedReply(type: entry.type, amount: e.amount, customer.engine, l)
         }
-        undoStack.append((entryIds: ids, customerId: customer.id))
+        undoStack.append(UndoRecord(entryIds: ids, customerId: customer.id))
         confirmation = nil
         sense = nil
         revision += 1
@@ -634,17 +803,27 @@ final class AppModel {
         guard let record else { return await say(engine.undoReply(false, l), l) }
         ledger.delete(entryIds: record.entryIds)
         if let id = record.customerId, let c = ledger.customer(id: id) { ledger.delete(customer: c) }
+        // An order put on khata goes back to being an open order.
+        if let id = record.orderId, var o = order(id) {
+            o.status = .open
+            o.customerId = nil
+            o.entryId = nil
+            store(o)
+        }
         revision += 1
         play(.no)
         await say(engine.undoReply(true, l), l)
     }
 
     /// After a relaunch the undo stack is empty: undo the newest entry made today (never seed data).
-    private func lastEntryToday() -> (entryIds: [String], customerId: String?)? {
+    private func lastEntryToday() -> UndoRecord? {
         let start = Calendar.current.startOfDay(for: .now)
         guard let e = ledger.entries().first(where: { !$0.id.hasPrefix("seed") && $0.at >= start }) else { return nil }
-        return (entryIds: [e.id], customerId: nil)
+        return UndoRecord(entryIds: [e.id], customerId: nil, orderId: e.orderId)
     }
+
+    /// Takes back the last save (from the order screen's khata, or anything else).
+    func pushUndo(_ record: UndoRecord) { undoStack.append(record) }
 
     func openReminder(_ c: Customer) {
         let bal = c.balance
@@ -700,14 +879,27 @@ final class AppModel {
     /// The shop name the demo book comes with (DEFAULT_SETTINGS.shop in src/ledger.js).
     nonisolated static let demoShop = "Shree Ganesh Kirana"
 
-    /// "Load demo shop": the book is replaced by the web app's demo kirana, seven customers and a month of entries.
-    /// The shop keeps its own name if it has one.
-    func loadDemo(announce: Bool = true) {
+    /// The name the restaurant demo comes with (demoState in src/demo.js).
+    nonisolated static let demoRestaurant = "Sai Krupa Restaurant"
+
+    /// "Load demo shop" / "Restaurant demo": the book is replaced by the web app's demo kirana (seven customers and a
+    /// month of entries) or demo restaurant (a menu, seven regulars on khata, today's orders). The shop keeps its own
+    /// name if it has one; the owner's language and voice settings stay.
+    func loadDemo(_ kind: Business = .kirana, announce: Bool = true) {
         clearScreens()
         ledger.eraseAll()
-        ledger.seedDemo(engine: engine)
-        if profile.shop.isEmpty { profile.shop = Self.demoShop }
+        var shop = Self.demoShop
+        if kind == .restaurant, let book = engine.demoBook(.restaurant) {
+            ledger.seed(book)
+            shop = book.settings.shop ?? Self.demoRestaurant
+        } else {
+            ledger.seedDemo(engine: engine)
+        }
+        if profile.shop.isEmpty || profile.shop == Self.demoShop || profile.shop == Self.demoRestaurant { profile.shop = shop }
+        profile.businessKind = kind
+        if profile.defaultLang.isEmpty { profile.fallbackLanguage = lang }
         ledger.save()
+        reloadRestaurant()
         revision += 1
         if announce { show(t(.demoLoaded), lang, speak: false) }
     }
@@ -719,6 +911,25 @@ final class AppModel {
         ledger.eraseAll()
         profile.reset()
         ledger.save()
+        reloadRestaurant()
+        revision += 1
+    }
+
+    /// The menu and orders as stored (after a demo, a restore or start fresh).
+    func reloadRestaurant() {
+        menu = ledger.menu()
+        orders = ledger.orders()
+        menuVersion += 1
+        vague = []
+        capture = nil
+        closedOrder = nil
+    }
+
+    /// Replaces the whole book with a parsed backup.
+    func restore(_ p: Backup.Parsed) {
+        clearScreens()
+        Backup.restore(p, ledger: ledger, profile: profile)
+        reloadRestaurant()
         revision += 1
     }
 
@@ -738,10 +949,15 @@ final class AppModel {
         path = []
         confirmation = nil
         sense = nil
+        liveOrder = nil
         liveText = ""
         ticket = nil
         reply = nil
         reminder = nil
+        vague = []
+        capture = nil
+        closedOrder = nil
+        live.end()
     }
 
     func deleteEntry(_ e: LedgerEntry) {

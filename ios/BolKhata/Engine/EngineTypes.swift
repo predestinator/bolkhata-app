@@ -11,11 +11,15 @@ enum EntryKind: String, Codable, Sendable, CaseIterable {
 /// What a sentence is about while it is still being spoken (see src/deal.js KINDS).
 enum DealKind: String, Codable, Sendable {
     case credit, payment, register, balance, remind, undo, period, close, dues, open, confirm, cancel
+    /// A restaurant order being spoken (dishes, a table, "bas").
+    case order
 }
 
 /// Intents returned by `interpret` (src/commands.js).
 enum Intent: String, Codable, Sendable {
     case confirm, cancel, register, entry, balance, open, remind, undo, period, close, calendar, dues, home, help, notfound, unknown
+    /// A restaurant order (only when the business is a restaurant and a menu is given).
+    case order
 
     init(from decoder: Decoder) throws {
         let raw = try decoder.singleValueContainer().decode(String.self)
@@ -69,6 +73,21 @@ struct Item: Codable, Hashable, Sendable {
     var unit: String?
 
     var json: [String: Any] { ["key": key, "name": name, "qty": qty as Any? ?? NSNull(), "unit": unit as Any? ?? NSNull()] }
+
+    init(key: String, name: String, qty: Double?, unit: String?) {
+        self.key = key; self.name = name; self.qty = qty; self.unit = unit
+    }
+
+    enum CodingKeys: String, CodingKey { case key, name, qty, unit }
+
+    /// Tolerant: the web app writes the dishes of an order put on khata as { name, qty, unit } with no key.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        name = (try? c.decodeIfPresent(String.self, forKey: .name)) ?? ""
+        key = (try? c.decodeIfPresent(String.self, forKey: .key)) ?? name
+        qty = try? c.decodeIfPresent(Double.self, forKey: .qty)
+        unit = try? c.decodeIfPresent(String.self, forKey: .unit)
+    }
 
     /// "2 kg चावल", the way the web app writes an entry's note.
     var label: String {
@@ -169,8 +188,10 @@ struct Sense: Codable, Equatable, Sendable {
     var amount: Double?
     var items: [Item] = []
     var held: Bool?
+    /// The language the words read as (hi / mr / en from the words, or a script of its own).
+    var lang: String?
 
-    enum CodingKeys: String, CodingKey { case raw, kind, sure, firm, intent, customer, guessName, amount, items, held }
+    enum CodingKeys: String, CodingKey { case raw, kind, sure, firm, intent, customer, guessName, amount, items, held, lang }
 
     init() {}
 
@@ -187,6 +208,7 @@ struct Sense: Codable, Equatable, Sendable {
         amount = try? c.decodeIfPresent(Double.self, forKey: .amount)
         items = (try? c.decodeIfPresent([Item].self, forKey: .items)) ?? []
         held = try? c.decodeIfPresent(Bool.self, forKey: .held)
+        lang = try? c.decodeIfPresent(String.self, forKey: .lang)
     }
 
     var json: [String: Any] {
@@ -265,13 +287,15 @@ struct EngineEntry: Decodable, Sendable {
     /// ISO 8601 in UTC, as JavaScript's toISOString writes it.
     var at: String
     var cat: String?
+    /// The restaurant order this credit entry was written for (an order put on a customer's khata).
+    var orderId: String? = nil
 
     /// "2026-12-12T10:00:00.000Z". A value type, so the whole book can be written without a formatter per entry.
     static let isoStyle = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
 
     var json: [String: Any] {
         ["id": id, "customerId": customerId, "type": type.rawValue, "amount": amount, "items": (items ?? []).map(\.json),
-         "note": note ?? "", "raw": raw ?? "", "at": at, "cat": cat ?? "other"]
+         "note": note ?? "", "raw": raw ?? "", "at": at, "cat": cat ?? "other", "orderId": orderId as Any? ?? NSNull()]
     }
 }
 

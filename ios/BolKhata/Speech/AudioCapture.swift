@@ -95,6 +95,8 @@ final class UtteranceRecorder: @unchecked Sendable {
         var sinceSpeech: Double?
         /// The `maxSeconds` cap was reached.
         var full: Bool
+        /// Seconds since the first buffer that sounded like speech; nil before any (the language probe waits for 2.5 s).
+        var speechSeconds: Double? = nil
     }
 
     static let sampleRate = 16_000
@@ -112,6 +114,7 @@ final class UtteranceRecorder: @unchecked Sendable {
     private var pcm = Data()
     private var frames = 0
     private var lastSpeechFrame: Int?
+    private var firstSpeechFrame: Int?
     /// Follows the quietest level quickly and rises slowly (about 2% a second), so it tracks the room, not the voice.
     private var noiseFloor: Float = 0.005
 
@@ -144,7 +147,10 @@ final class UtteranceRecorder: @unchecked Sendable {
         }
         let rms = (sum / Float(n)).squareRoot()
         noiseFloor = rms < noiseFloor ? rms : noiseFloor + (rms - noiseFloor) * 0.001
-        if rms >= max(Self.speechLevel, noiseFloor * 3) { lastSpeechFrame = frames + n }
+        if rms >= max(Self.speechLevel, noiseFloor * 3) {
+            lastSpeechFrame = frames + n
+            if firstSpeechFrame == nil { firstSpeechFrame = frames }
+        }
         frames += n
         let bytes = min(n * 2, maxBytes - pcm.count)
         samples.withMemoryRebound(to: UInt8.self, capacity: n * 2) { raw in
@@ -155,7 +161,8 @@ final class UtteranceRecorder: @unchecked Sendable {
     var activity: Activity {
         lock.withLock {
             let rate = Double(Self.sampleRate)
-            return Activity(seconds: Double(frames) / rate, sinceSpeech: lastSpeechFrame.map { Double(frames - $0) / rate }, full: pcm.count >= maxBytes)
+            return Activity(seconds: Double(frames) / rate, sinceSpeech: lastSpeechFrame.map { Double(frames - $0) / rate }, full: pcm.count >= maxBytes,
+                            speechSeconds: firstSpeechFrame.map { Double(frames - $0) / rate })
         }
     }
 
@@ -164,6 +171,18 @@ final class UtteranceRecorder: @unchecked Sendable {
         lock.withLock {
             guard lastSpeechFrame != nil, pcm.count >= Self.minBytes else { return nil }
             return Self.wav(pcm: pcm, sampleRate: Self.sampleRate)
+        }
+    }
+
+    /// The start of the speech so far as a WAV file, for the language probe: from a quarter second before the first
+    /// speech, at most `maxSeconds` long. nil before any speech.
+    func snapshot(maxSeconds: Double = 6) -> Data? {
+        lock.withLock {
+            guard let first = firstSpeechFrame else { return nil }
+            let from = max(0, first - Self.sampleRate / 4) * 2
+            let to = min(pcm.count, from + Int(maxSeconds * Double(Self.sampleRate)) * 2)
+            guard to - from >= Self.minBytes else { return nil }
+            return Self.wav(pcm: pcm.subdata(in: from..<to), sampleRate: Self.sampleRate)
         }
     }
 

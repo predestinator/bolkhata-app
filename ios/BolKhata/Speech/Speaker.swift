@@ -140,7 +140,7 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
 
     /// Online, and the server has not said its AI voice is off (unknown counts as worth a try: a server without
     /// it answers 503 at once).
-    var aiReady: Bool { network.isOnline && server.aiAvailable != false }
+    var aiReady: Bool { network.isOnline && server.voiceAvailable != false }
 
     init(server: Server, network: NetworkMonitor, cache: VoiceCache = VoiceCache()) {
         self.server = server

@@ -11,7 +11,7 @@ APP="${1:?usage: screenshots.sh <BolKhata.app> [out dir]}"
 OUT="${2:-screenshots}"
 BUNDLE="com.sahilbhalerao.bolkhata"
 LANGS="${LANGS:-hi ta ml bn en mr te kn gu pa or}"
-SCREENS="${SCREENS:-onboarding home live check customer settings dayend}"
+SCREENS="${SCREENS:-onboarding home live check customer settings dayend live-rail order menu home-r}"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 mkdir -p "$OUT/burst"
 
@@ -67,6 +67,9 @@ args_for() { # screen lang
     reply) echo "-BKReset 1 -BKDemo kirana -BKLang $2 -BKScreen home -BKReply 1" ;;
     settings-connect) echo "-BKReset 1 -BKDemo kirana -BKLang $2 -BKScreen settings -BKScroll connect" ;;
     ticket) echo "-BKReset 1 -BKDemo kirana -BKLang $2 -BKScreen home -BKTicket 1" ;;
+    # restaurant mode: today's orders on home, a spoken order on the live stage, its ticket with a vague-ask card, the menu
+    home-r) echo "-BKReset 1 -BKDemo restaurant -BKLang $2 -BKScreen home" ;;
+    live-order|order|menu) echo "-BKReset 1 -BKDemo restaurant -BKLang $2 -BKScreen $1" ;;
     *) echo "-BKReset 1 -BKDemo kirana -BKLang $2 -BKScreen $1" ;;
   esac
 }
@@ -79,16 +82,22 @@ rm -f "$OUT/warmup.png"
 for l in $LANGS; do
   for s in $SCREENS onboarding-shop onboarding-done reply settings-connect ticket; do
     # the live stage streams its sentence in a word at a time: give it the time to finish
-    wait=4; [ "$s" = live ] && wait=7
+    wait=4; case "$s" in live|live-rail) wait=7 ;; order) wait=5 ;; esac
     # shellcheck disable=SC2046
     shot "$s-$l" "$wait" $(args_for "$s" "$l")
   done
 done
 
+# A spoken order on the live stage (restaurant demo): dishes on the rail and the ticket.
+for l in hi ta ml en; do
+  # shellcheck disable=SC2046
+  shot "live-order-$l" 7 $(args_for live-order "$l")
+done
+
 # The largest standard text size (the last stop of the slider in Settings > Display & Brightness > Text Size).
 xcrun simctl ui "$UDID" content_size extra-extra-extra-large >/dev/null 2>&1 || true
 for l in hi ta; do
-  for s in home check onboarding; do
+  for s in home check onboarding live-rail order; do
     # shellcheck disable=SC2046
     shot "xxxl-$s-$l" 4 $(args_for "$s" "$l")
   done
@@ -117,12 +126,17 @@ burst onboarding-ta 4 $(args_for onboarding ta)
 burst live-ta 3 $(args_for live ta)
 # shellcheck disable=SC2046
 burst check-ml 4 $(args_for check ml)
+# The rail and the ticket while the last words come in: chips may fade in, nothing may jump.
+# shellcheck disable=SC2046
+burst live-rail-hi 4 $(args_for live-rail hi)
+# shellcheck disable=SC2046
+burst live-order-ta 4 $(args_for live-order ta)
 
 xcrun simctl terminate "$UDID" "$BUNDLE" >/dev/null 2>&1 || true
 
 # Where consecutive burst frames differ, in points (ios/scripts/shotdiff.swift).
 if xcrun swiftc -O -o "$OUT/shotdiff" "$HERE/shotdiff.swift" >/dev/null 2>&1; then
-  for name in home-hi onboarding-hi onboarding-ta live-ta check-ml; do
+  for name in home-hi onboarding-hi onboarding-ta live-ta check-ml live-rail-hi live-order-ta; do
     files=()
     for i in 1 2 3 4 5 6; do [ -f "$OUT/burst/$name-$i.png" ] && files+=("$OUT/burst/$name-$i.png"); done
     [ "${#files[@]}" -ge 2 ] && { echo "== $name"; "$OUT/shotdiff" "${files[@]}"; }

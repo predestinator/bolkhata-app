@@ -107,8 +107,10 @@ final class Ledger {
     }
 
     @discardableResult
-    func addEntry(customer: Customer, kind: EntryKind, amount: Double, items: [Item], note: String, raw: String, cat: String, at: Date = .now) -> LedgerEntry {
-        let e = LedgerEntry(id: Self.makeId("e"), kind: kind, amount: (amount * 100).rounded() / 100, note: note, raw: raw, cat: cat, at: at, items: items)
+    func addEntry(customer: Customer, kind: EntryKind, amount: Double, items: [Item], note: String, raw: String, cat: String, at: Date = .now,
+                  orderId: String? = nil) -> LedgerEntry {
+        let e = LedgerEntry(id: Self.makeId("e"), kind: kind, amount: (amount * 100).rounded() / 100, note: note, raw: raw, cat: cat, at: at, items: items,
+                            orderId: orderId)
         context.insert(e)
         e.customer = customer
         save()
@@ -140,6 +142,8 @@ final class Ledger {
         do {
             try context.delete(model: LedgerEntry.self)
             try context.delete(model: Customer.self)
+            try context.delete(model: OrderRecord.self)
+            try context.delete(model: MenuItemRecord.self)
         } catch {
             log.error("erase failed: \(error.localizedDescription, privacy: .public)")
         }
@@ -166,6 +170,27 @@ final class Ledger {
             context.insert(entry)
             entry.customer = c
         }
+        save()
+        onCustomersChanged?()
+    }
+
+    /// Writes a whole demo book (src/demo.js demoState) into an empty ledger: customers, entries, the menu and orders.
+    func seed(_ book: DemoBook) {
+        var byId: [String: Customer] = [:]
+        for s in book.customers {
+            let c = Customer(id: s.id, no: s.no, name: s.name, nameDev: s.nameDev, phone: s.phone ?? "", lang: s.lang ?? "hi")
+            context.insert(c)
+            byId[s.id] = c
+        }
+        for e in book.entries {
+            guard let c = byId[e.customerId], let at = ISODate.parse(e.at) else { continue }
+            let entry = LedgerEntry(id: e.id, kind: e.type, amount: e.amount, note: e.note ?? "", raw: e.raw ?? "", cat: e.cat ?? "other", at: at,
+                                    items: e.items ?? [], orderId: e.orderId)
+            context.insert(entry)
+            entry.customer = c
+        }
+        for (i, item) in book.menu.enumerated() { context.insert(MenuItemRecord(item, position: i)) }
+        for o in book.orders { context.insert(OrderRecord(o)) }
         save()
         onCustomersChanged?()
     }

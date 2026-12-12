@@ -1,13 +1,20 @@
 import Foundation
 
 /// Launch arguments for screenshots on CI (docs/CONTRACTS-v6.md, iOS section):
-/// `-BKScreen onboarding|home|live|check|customer|settings|dayend`, `-BKLang <code>`, `-BKDemo kirana`, `-BKReset 1`,
+/// `-BKScreen onboarding|home|live|check|customer|settings|dayend|live-rail|live-order|order|menu`, `-BKLang <code>`,
+/// `-BKDemo kirana|restaurant`, `-BKReset 1`,
 /// `-BKStep lang|shop|owner|upi|done` to open set-up on a later question, and `-BKReply 1` to show a reply as after a save,
 /// `-BKScroll connect` to scroll Settings down to that section, and `-BKTicket 1` to print the sample deal's ticket.
 /// `live` and `check` show a sample sentence as if it had just been spoken, without the microphone: `live` streams it
-/// in word by word as speech recognition does, `check` shows it on the card waiting for "yes".
+/// in word by word as speech recognition does, `check` shows it on the card waiting for "yes". `live-rail` is `live` with
+/// the first suggestion pinned; `live-order` streams a spoken order (restaurant demo); `order` shows that order on its
+/// ticket with the card for its vague ask; `menu` opens the menu.
 struct LaunchOptions: Equatable {
-    enum Screen: String, CaseIterable, Sendable { case onboarding, home, live, check, customer, settings, dayend }
+    enum Screen: String, CaseIterable, Sendable {
+        case onboarding, home, live, check, customer, settings, dayend, menu, order
+        case liveRail = "live-rail"
+        case liveOrder = "live-order"
+    }
 
     var screen: Screen?
     var lang: Lang?
@@ -72,6 +79,29 @@ enum SampleSentence {
     static let command = "Ramesh ko do kilo chawal 250 udhaar"
 }
 
+/// "Table four, two masala dosa and something sweet", as a waiter would say it in each language: one dish with a count,
+/// a table, and a vague ask the menu answers with sweets.
+enum SampleOrder {
+    static func text(_ lang: Lang) -> String {
+        switch lang {
+        case .hi: "टेबल चार दो मसाला डोसा और कुछ मीठा"
+        case .bn: "চার নম্বর টেবিল দুটো মসলা দোসা আর কিছু মিষ্টি"
+        case .mr: "टेबल चार दोन मसाला डोसा आणि काहीतरी गोड"
+        case .te: "టేబుల్ నాలుగు రెండు మసాలా దోశ ఇంకా ఏదైనా స్వీట్"
+        case .ta: "டேபிள் நான்கு ரெண்டு மசாலா தோசை அப்புறம் ஏதாவது இனிப்பு"
+        case .gu: "ટેબલ ચાર બે મસાલા ઢોસા અને કંઈક ગળ્યું"
+        case .kn: "ಟೇಬಲ್ ನಾಲ್ಕು ಎರಡು ಮಸಾಲೆ ದೋಸೆ ಮತ್ತೆ ಏನಾದರೂ ಸಿಹಿ"
+        case .or: "ଟେବୁଲ ଚାରି ଦୁଇଟା ମସଲା ଦୋସା ଆଉ କିଛି ମିଠା"
+        case .ml: "ടേബിൾ നാല് രണ്ട് മസാല ദോശ പിന്നെ എന്തെങ്കിലും മധുരം"
+        case .pa: "ਟੇਬਲ ਚਾਰ ਦੋ ਮਸਾਲਾ ਡੋਸਾ ਤੇ ਕੁਝ ਮਿੱਠਾ"
+        case .en: "table four, two masala dosa and something sweet"
+        }
+    }
+
+    /// The same order in Hindi, used when the engine does not read the sentence.
+    static let fallback = "टेबल चार दो मसाला डोसा और कुछ मीठा"
+}
+
 extension OnboardingView.Step {
     init?(name: String) {
         switch name.lowercased() {
@@ -95,7 +125,7 @@ extension AppModel {
             profile.language = l
             profile.fallbackLanguage = l
         }
-        if o.demo != nil { loadDemo(announce: false) }
+        if let demo = o.demo { loadDemo(Business(rawValue: demo) ?? .kirana, announce: false) }
         onboardingStart = o.step
         scrollAnchor = o.scroll
         guard let screen = o.screen else {
@@ -113,6 +143,10 @@ extension AppModel {
             if let c = all.first(where: { $0.id == "c1" }) ?? all.first { path = [.customer(c.id)] }
         case .live: showSample(onCard: false)
         case .check: showSample(onCard: true)
+        case .liveRail: showSample(onCard: false, pin: true)
+        case .liveOrder: showSampleOrder(live: true)
+        case .order: showSampleOrder(live: false)
+        case .menu: path = [.menu]
         }
         if o.reply { showSampleReply() }
         if o.ticket { showSampleTicket() }
@@ -137,7 +171,7 @@ extension AppModel {
 
     /// The sample sentence on screen as if just spoken: on the live stage, streaming in a word at a time, or on the
     /// check card with the deal filled in. The microphone is never opened.
-    private func showSample(onCard: Bool) {
+    private func showSample(onCard: Bool, pin: Bool = false) {
         let said = SampleSentence.text(lang)
         let words = said.split(separator: " ").map(String.init)
         if onCard {
@@ -161,13 +195,50 @@ extension AppModel {
             guard let self else { return }
             self.listening = .listening
             guard !onCard else { return }
+            self.syncBook()
+            self.live.begin()
             for n in 1...words.count {
                 try? await Task.sleep(for: .milliseconds(320))
                 guard self.listening == .listening else { return }
                 let heard = words.prefix(n).joined(separator: " ")
                 let stand = command.prefix(max(1, n * command.count / words.count)).joined(separator: " ")
                 self.liveText = heard
+                self.live.interim(own ? heard : stand)
                 self.sense = self.engine.settle(self.sense, own ? self.engine.sense(heard, uiLang: self.lang) : self.engine.sense(stand, uiLang: .hi))
+            }
+            // A chip tapped while speaking: the first suggestion is pinned (listening goes on).
+            try? await Task.sleep(for: .milliseconds(400))
+            if pin, self.listening == .listening, let first = self.live.top.first ?? self.live.bottom.first { self.live.toggle(first) }
+        }
+    }
+
+    /// A spoken order in the restaurant demo: on the live stage word by word (`live`), or taken onto its ticket with the
+    /// card for its vague ask ("kuch meetha").
+    private func showSampleOrder(live streaming: Bool) {
+        let said = SampleOrder.text(lang)
+        var reading = orderReading(said, hints: Hints())
+        let own = !reading.lines.isEmpty
+        if !own { reading = orderReading(SampleOrder.fallback, hints: Hints()) }
+        let words = said.split(separator: " ").map(String.init)
+        let stand = SampleOrder.fallback.split(separator: " ").map(String.init)
+        Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(600))
+            guard let self else { return }
+            guard streaming else {
+                _ = await self.takeOrder(said, reading: reading, heardAs: nil, lang: self.lang)
+                return
+            }
+            self.listening = .listening
+            self.syncBook()
+            self.live.begin()
+            for n in 1...words.count {
+                try? await Task.sleep(for: .milliseconds(320))
+                guard self.listening == .listening else { return }
+                let heard = words.prefix(n).joined(separator: " ")
+                self.liveText = heard
+                let text = own ? heard : stand.prefix(max(1, n * stand.count / words.count)).joined(separator: " ")
+                self.live.interim(text)
+                self.readLive(text)
             }
         }
     }

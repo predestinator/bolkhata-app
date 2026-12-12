@@ -28,8 +28,9 @@ final class NetworkMonitor {
     }
 }
 
-/// The BolKhata server: the AI voice (/api/tts), AI listening (/api/listen) and what it offers (/api/config).
-/// Every request carries an X-Request-ID that the server logs, so one sentence can be followed end to end.
+/// The BolKhata server: the AI voice (/api/tts), AI listening (/api/listen), early picks while speaking
+/// (/api/understand), the language probe (/api/lang) and what it offers (/api/config). Every request carries an
+/// X-Request-ID that the server logs, so one sentence can be followed end to end. No text or audio is logged here.
 @MainActor
 @Observable
 final class Server {
@@ -37,15 +38,61 @@ final class Server {
     struct Config: Decodable, Equatable, Sendable {
         var server: Bool
         var wispr: Bool
+        /// AI listening is configured (Sarvam or Gemini).
         var ai: Bool
+        /// Gemini Decisions is configured: /api/understand and /api/lang answer.
+        var gemini: Bool
+        /// The AI voice can speak; nil from a server older than v6, which then means the same as `ai`.
+        var tts: Bool?
 
-        init(server: Bool, wispr: Bool, ai: Bool) { self.server = server; self.wispr = wispr; self.ai = ai }
-        enum CodingKeys: String, CodingKey { case server, wispr, ai }
+        init(server: Bool, wispr: Bool, ai: Bool, gemini: Bool = false, tts: Bool? = nil) {
+            self.server = server; self.wispr = wispr; self.ai = ai; self.gemini = gemini; self.tts = tts
+        }
+        enum CodingKeys: String, CodingKey { case server, wispr, ai, gemini, tts }
         init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             server = (try? c.decodeIfPresent(Bool.self, forKey: .server)) ?? true
             wispr = (try? c.decodeIfPresent(Bool.self, forKey: .wispr)) ?? false
             ai = (try? c.decodeIfPresent(Bool.self, forKey: .ai)) ?? false
+            gemini = (try? c.decodeIfPresent(Bool.self, forKey: .gemini)) ?? false
+            tts = try? c.decodeIfPresent(Bool.self, forKey: .tts)
+        }
+    }
+
+    /// POST /api/lang: which of the eleven languages the start of a recording is in.
+    struct LangHeard: Decodable, Equatable, Sendable {
+        var lang: Lang
+        var prob: Double
+    }
+
+    /// The body of POST /api/understand, within the server's limits.
+    struct UnderstandRequest: Encodable, Equatable, Sendable {
+        struct Choice: Encodable, Equatable, Sendable {
+            var id: String
+            var name: String
+        }
+
+        var text: String
+        var lang: String
+        var people: [Choice]
+        var items: [Choice]
+        var kinds: [String]
+
+        static let maxChars = 500, maxPeople = 100, maxItems = 200, nameChars = 64
+
+        init(text: String, lang: Lang, people: [Choice], items: [Choice], kinds: [String]) {
+            func clip(_ s: String, _ n: Int) -> String {
+                String(s.split(whereSeparator: \.isWhitespace).joined(separator: " ").prefix(n))
+            }
+            func list(_ l: [Choice], _ max: Int) -> [Choice] {
+                l.filter { !$0.id.isEmpty && $0.id.count <= 64 }.map { Choice(id: $0.id, name: clip($0.name, Self.nameChars)) }.filter { !$0.name.isEmpty }
+                    .prefix(max).map { $0 }
+            }
+            self.text = clip(text, Self.maxChars)
+            self.lang = lang.rawValue
+            self.people = list(people, Self.maxPeople)
+            self.items = list(items, Self.maxItems)
+            self.kinds = kinds
         }
     }
 
@@ -109,6 +156,9 @@ final class Server {
 
     private(set) var config: Config?
     @ObservationIgnored private var configAt: Date?
+    /// After a failure the early picks and the language probe rest for a while (understand.js, stt.js LANG_PROBE).
+    @ObservationIgnored private var understandDownUntil = Date.distantPast
+    @ObservationIgnored private var langDownUntil = Date.distantPast
     @ObservationIgnored private var refreshing: Task<Void, Never>?
     private let session: URLSession
     private let log = Logger(subsystem: "com.sahilbhalerao.bolkhata", category: "server")
@@ -122,8 +172,17 @@ final class Server {
         session = URLSession(configuration: configuration)
     }
 
-    /// The server has the AI voice and AI listening: true or false once known, nil before the first answer.
+    /// The server has AI listening: true or false once known, nil before the first answer.
     var aiAvailable: Bool? { config?.ai }
+
+    /// The server has the AI voice (`tts ?? ai` in the contract): true or false once known, nil before the first answer.
+    var voiceAvailable: Bool? { config.map { $0.tts ?? $0.ai } }
+
+    /// Early picks can be asked for now: the server has Gemini Decisions and is not resting after a failure.
+    var understandReady: Bool { config?.gemini == true && Date.now >= understandDownUntil }
+
+    /// The language probe can be sent now.
+    var langProbeReady: Bool { config?.gemini == true && Date.now >= langDownUntil }
 
     // MARK: - Config
 
@@ -154,10 +213,25 @@ final class Server {
         }
     }
 
-    /// The server said 503: remember that AI is off until the next config fetch.
+    /// The server said 503 to AI listening: remember that it is off until the next config fetch.
     private func markNoAI() {
-        config = Config(server: true, wispr: config?.wispr ?? false, ai: false)
+        config = Config(server: true, wispr: config?.wispr ?? false, ai: false, gemini: config?.gemini ?? false, tts: config?.tts)
         configAt = .now
+    }
+
+    /// The server said 503 to the AI voice.
+    private func markNoVoice() {
+        config = Config(server: true, wispr: config?.wispr ?? false, ai: config?.ai ?? false, gemini: config?.gemini ?? false, tts: false)
+        configAt = .now
+    }
+
+    /// Seconds to rest after an HTTP failure: a 503 means no key (ten minutes), a 429 says how long, others back off.
+    private static func rest(after http: HTTPURLResponse, otherwise seconds: TimeInterval) -> TimeInterval {
+        switch http.statusCode {
+        case 503: return 600
+        case 429: return min(600, TimeInterval(http.value(forHTTPHeaderField: "Retry-After") ?? "") ?? 60)
+        default: return seconds
+        }
     }
 
     // MARK: - AI voice
@@ -172,7 +246,7 @@ final class Server {
         let (data, http) = try await send(request)
         switch http.statusCode {
         case 200: break
-        case 503: markNoAI(); throw Failure.notConfigured
+        case 503: markNoVoice(); throw Failure.notConfigured
         default: throw Failure.http(http.statusCode)
         }
         let type = (http.value(forHTTPHeaderField: "Content-Type") ?? "").lowercased()
@@ -206,6 +280,60 @@ final class Server {
         default: throw Failure.http(http.statusCode)
         }
         do { return try JSONDecoder().decode(Heard.self, from: data) } catch { throw Failure.badResponse }
+    }
+
+    // MARK: - Early picks and the language probe (Gemini Decisions)
+
+    /// The AI's early pick of the kind, the customer and the dishes for the words heard so far. Advisory only: the
+    /// rules still decide. Throws when not available, on any failure, and when the calling task is cancelled (a newer
+    /// call supersedes it), in which case nothing rests.
+    func understand(_ body: UnderstandRequest) async throws -> Understanding {
+        guard understandReady else { throw Failure.notConfigured }
+        var request = URLRequest(url: Self.base.appending(path: "api/understand"), timeoutInterval: 3)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.httpBody = try JSONEncoder().encode(body)
+        do {
+            let (data, http) = try await send(request)
+            guard http.statusCode == 200 else {
+                if http.statusCode == 429 || http.statusCode >= 500 { understandDownUntil = Date.now.addingTimeInterval(Self.rest(after: http, otherwise: 30)) }
+                throw Failure.http(http.statusCode)
+            }
+            do { return try JSONDecoder().decode(Understanding.self, from: data) } catch { throw Failure.badResponse }
+        } catch let error as URLError where error.code != .cancelled {
+            understandDownUntil = Date.now.addingTimeInterval(30)
+            throw error
+        }
+    }
+
+    /// The language of the start of a recording (16 kHz WAV, at most 1 MB). `current`: the app's language now.
+    func lang(wav: Data, current: Lang) async throws -> LangHeard {
+        guard langProbeReady else { throw Failure.notConfigured }
+        guard wav.count <= 1024 * 1024 else { throw Failure.tooLarge }
+        var form = MultipartForm()
+        form.field("current", current.rawValue)
+        form.file("audio", filename: "speech.wav", type: "audio/wav", data: wav)
+        var request = URLRequest(url: Self.base.appending(path: "api/lang"), timeoutInterval: 4)
+        request.httpMethod = "POST"
+        request.setValue(form.contentType, forHTTPHeaderField: "Content-Type")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.httpBody = form.finish()
+        do {
+            let (data, http) = try await send(request)
+            guard http.statusCode == 200 else {
+                if ![400, 413, 415].contains(http.statusCode) { langDownUntil = Date.now.addingTimeInterval(Self.rest(after: http, otherwise: 60)) }
+                throw Failure.http(http.statusCode)
+            }
+            struct Reply: Decodable { let lang: String; let prob: Double }
+            guard let r = try? JSONDecoder().decode(Reply.self, from: data), let l = Lang(rawValue: r.lang), r.prob.isFinite else {
+                throw Failure.badResponse
+            }
+            return LangHeard(lang: l, prob: r.prob)
+        } catch let error as URLError where error.code != .cancelled {
+            langDownUntil = Date.now.addingTimeInterval(60)
+            throw error
+        }
     }
 
     /// Non-empty, trimmed, first spelling kept.
@@ -246,6 +374,9 @@ final class Server {
             let ms = Int(Date.now.timeIntervalSince(started) * 1000)
             log.info("\(path, privacy: .public) \(id, privacy: .public) \(http.statusCode) \(data.count)B \(ms)ms")
             return (data, http)
+        } catch let error as URLError where error.code == .cancelled {
+            // Superseded by a newer request (early picks while speaking): not a failure.
+            throw error
         } catch {
             log.error("\(path, privacy: .public) \(id, privacy: .public) failed: \(error.localizedDescription, privacy: .public)")
             throw error

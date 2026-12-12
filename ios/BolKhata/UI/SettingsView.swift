@@ -11,6 +11,7 @@ struct SettingsView: View {
     @State private var pendingImport: Backup.Parsed?
     @State private var confirmFresh = false
     @State private var confirmDemo = false
+    @State private var confirmRestaurantDemo = false
     @State private var message: String?
 
     var body: some View {
@@ -35,6 +36,15 @@ struct SettingsView: View {
                     field(L10n.t(.shopPhone, lang), text: $profile.phone, keyboard: .phonePad)
                     field(L10n.t(.upiId, lang), text: $profile.vpa, keyboard: .emailAddress)
                 } header: { Text(verbatim: L10n.t(.shopSection, lang)) }
+
+                // Kirana or restaurant: a restaurant also has a menu and orders.
+                Section {
+                    Picker(selection: Binding(get: { model.profile.businessKind }, set: { model.setBusiness($0) })) {
+                        Text(verbatim: L10n.t(.kirana, lang)).tag(Business.kirana)
+                        Text(verbatim: L10n.t(.restaurant, lang)).tag(Business.restaurant)
+                    } label: { Text(verbatim: L10n.t(.business, lang)) }
+                    .pickerStyle(.menu)
+                }
 
                 Section {
                     Picker(selection: $profile.voice) {
@@ -98,6 +108,7 @@ struct SettingsView: View {
                 // Start again: a demo book to try things on, or an empty one and set-up from the beginning.
                 Section {
                     Button(L10n.t(.loadDemo, lang)) { confirmDemo = true }
+                    Button(L10n.t(.demoRestaurant, lang)) { confirmRestaurantDemo = true }
                     Button(L10n.t(.startFresh, lang), role: .destructive) { confirmFresh = true }
                 }
 
@@ -123,6 +134,8 @@ struct SettingsView: View {
         .navigationTitle(Text(verbatim: L10n.t(.settings, lang)))
         .navigationBarTitleDisplayMode(.inline)
         .task(id: lang) { await refreshSpeech(lang) }
+        // A language picked by hand: what was heard before no longer counts towards switching.
+        .onChange(of: profile.lang) { model.live.forget() }
         .task { model.refreshServer() }
         .onDisappear { model.ledger.save() }
         .fileExporter(isPresented: $exporting, document: exportDoc, contentType: .json, defaultFilename: "bolkhata-backup-\(Date.now.formatted(.iso8601.year().month().day()))") { result in
@@ -144,15 +157,19 @@ struct SettingsView: View {
         }
         .alert(Text(verbatim: L10n.t(.importBackup, lang)), isPresented: Binding(get: { pendingImport != nil }, set: { if !$0 { pendingImport = nil } })) {
             Button(L10n.t(.importBackup, lang), role: .destructive) {
-                if let p = pendingImport { Backup.restore(p, ledger: model.ledger, profile: model.profile); model.revision += 1; message = L10n.t(.importDone, lang) }
+                if let p = pendingImport { model.restore(p); message = L10n.t(.importDone, lang) }
                 pendingImport = nil
             }
             Button(L10n.t(.cancel, lang), role: .cancel) { pendingImport = nil }
         } message: { Text(verbatim: L10n.t(.importAsk, lang)) }
         .alert(Text(verbatim: L10n.t(.loadDemo, lang)), isPresented: $confirmDemo) {
-            Button(L10n.t(.loadDemo, lang), role: .destructive) { model.loadDemo() }
+            Button(L10n.t(.loadDemo, lang), role: .destructive) { model.loadDemo(.kirana) }
             Button(L10n.t(.cancel, lang), role: .cancel) {}
         } message: { Text(verbatim: L10n.t(.loadDemoAsk, lang)) }
+        .alert(Text(verbatim: L10n.t(.demoRestaurant, lang)), isPresented: $confirmRestaurantDemo) {
+            Button(L10n.t(.demoRestaurant, lang), role: .destructive) { model.loadDemo(.restaurant) }
+            Button(L10n.t(.cancel, lang), role: .cancel) {}
+        } message: { Text(verbatim: L10n.t(.loadDemoRestaurantAsk, lang)) }
         .alert(Text(verbatim: L10n.t(.startFresh, lang)), isPresented: $confirmFresh) {
             Button(L10n.t(.startFresh, lang), role: .destructive) { model.startFresh() }
             Button(L10n.t(.cancel, lang), role: .cancel) {}

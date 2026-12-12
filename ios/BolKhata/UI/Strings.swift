@@ -29,6 +29,11 @@ enum S: String, CaseIterable {
     case speechOnDevice, speechDownloadable, speechLegacyOnDevice, speechServer, speechUnavailableShort
     // reply voice and AI listening
     case voiceMode, vmAuto, vmAI, vmDevice, vmText, voiceNow, voiceHint, langSwitched, listenCloud
+    // suggestions while speaking, restaurants and menus
+    case kOrder, railHint, useNow, paidToday
+    case menu, todayOrders, noOrders, table, pickTable, total, payCash, payUpi, onKhata, notPaid, cancelOrder
+    case addItem, dishName, price, course, veg, nonveg, menuEmpty, cStarter, cSnack, cMain, cBread, cRice, cDessert, cDrink
+    case business, kirana, restaurant, demoRestaurant, loadDemoRestaurantAsk
     // onboarding
     case obLang, obShop, obOwner, obUpi, obUpiBad, obDone, obSkip, obSkipAll, obAgain, obOk, obTapToAnswer, obType, obWelcome
 }

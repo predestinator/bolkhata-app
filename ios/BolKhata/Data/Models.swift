@@ -55,8 +55,12 @@ final class LedgerEntry {
     /// Parsed items as JSON, the same shape as the web app's `items`.
     var itemsJSON: Data?
     var customer: Customer?
+    /// The restaurant order this credit was written for, when an order went on the customer's khata. Added in v6 with
+    /// a default, so an existing store migrates by itself.
+    var orderId: String? = nil
 
-    init(id: String, kind: EntryKind, amount: Double, note: String, raw: String, cat: String, at: Date = .now, items: [Item] = [], customer: Customer? = nil) {
+    init(id: String, kind: EntryKind, amount: Double, note: String, raw: String, cat: String, at: Date = .now, items: [Item] = [], customer: Customer? = nil,
+         orderId: String? = nil) {
         self.id = id
         self.kind = kind.rawValue
         self.amount = amount
@@ -66,6 +70,7 @@ final class LedgerEntry {
         self.at = at
         self.itemsJSON = items.isEmpty ? nil : try? JSONEncoder().encode(items)
         self.customer = customer
+        self.orderId = orderId
     }
 
     var entryKind: EntryKind { EntryKind(rawValue: kind) ?? .credit }
@@ -77,7 +82,7 @@ final class LedgerEntry {
     func engine(withItems: Bool = true) -> EngineEntry? {
         guard let cid = customer?.id else { return nil }
         return EngineEntry(id: id, customerId: cid, type: entryKind, amount: amount, items: withItems ? items : nil, note: note, raw: raw,
-                           at: at.formatted(EngineEntry.isoStyle), cat: cat)
+                           at: at.formatted(EngineEntry.isoStyle), cat: cat, orderId: orderId)
     }
 }
 
@@ -104,6 +109,8 @@ final class ShopProfile {
     /// falls back to it when it is not sure which language was spoken. Empty means not chosen yet, which reads as
     /// English. Added after 0.3.0 with a default, like `phone`.
     var defaultLang: String = ""
+    /// "kirana" or "restaurant" (`settings.business` in the web app). Added in v6 with a default, like `phone`.
+    var business: String = "kirana"
     /// Settings from a web backup that this app doesn't use, kept so a backup round-trips unchanged.
     var extraSettings: Data?
 
@@ -128,6 +135,11 @@ final class ShopProfile {
     }
 
     /// `defaultLang` as a language: English until the owner has chosen one.
+    var businessKind: Business {
+        get { Business(rawValue: business) ?? .kirana }
+        set { business = newValue.rawValue }
+    }
+
     var fallbackLanguage: Lang {
         get { Lang(tag: defaultLang) ?? .en }
         set { defaultLang = newValue.rawValue }
@@ -141,6 +153,7 @@ final class ShopProfile {
         phone = ""
         vpa = ""
         defaultLang = ""
+        business = Business.kirana.rawValue
         onboarded = false
         speak = true
         voiceMode = VoiceMode.auto.rawValue
@@ -167,4 +180,4 @@ final class ShopProfile {
 }
 
 /// The app's SwiftData schema.
-func bolKhataSchema() -> Schema { Schema([Customer.self, LedgerEntry.self, ShopProfile.self]) }
+func bolKhataSchema() -> Schema { Schema([Customer.self, LedgerEntry.self, ShopProfile.self, MenuItemRecord.self, OrderRecord.self]) }

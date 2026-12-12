@@ -92,6 +92,7 @@ enum Symbols {
         case .open: "person.crop.circle"
         case .confirm: "checkmark"
         case .cancel: "xmark"
+        case .order: "fork.knife"
         case nil: "waveform"
         }
     }
