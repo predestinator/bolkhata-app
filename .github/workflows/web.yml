@@ -32,5 +32,17 @@ jobs:
         if: env.FLY_API_TOKEN != ''
       - uses: superfly/flyctl-actions/setup-flyctl@master
         if: env.FLY_API_TOKEN != ''
+      - name: Copy app secrets from GitHub to fly (only the ones that are set; values never printed)
+        if: env.FLY_API_TOKEN != ''
+        env:
+          GEMINI_API_KEY: '${{ secrets.GEMINI_API_KEY }}'
+          SARVAM_API_KEY: '${{ secrets.SARVAM_API_KEY }}'
+          WISPR_API_KEY: '${{ secrets.WISPR_API_KEY }}'
+        run: |
+          args=()
+          for n in GEMINI_API_KEY SARVAM_API_KEY WISPR_API_KEY; do
+            if [ -n "${!n}" ]; then args+=("$n=${!n}"); echo "staging $n"; fi
+          done
+          if [ ${#args[@]} -gt 0 ]; then flyctl secrets set --stage -a bolkhata-app "${args[@]}" >/dev/null; fi
       - run: flyctl deploy --remote-only
         if: env.FLY_API_TOKEN != ''
