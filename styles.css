@@ -286,7 +286,7 @@ body[data-mic=live] .askline .q-mic { display: inline-block } body[data-mic=live
 @keyframes fade-out { to { opacity: 0 } }
 
 /* ---------- the day end: a tall receipt; stub on top, notches at the perforation, torn off at the bottom ---------- */
-.page.dayend { display: grid; grid-template-areas: "say" "rc" "acts"; gap: var(--s4); margin-top: var(--s2) }
+.page.dayend { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-areas: "say" "rc" "acts"; gap: var(--s4); margin-top: var(--s2) }
 .de-say { grid-area: say; display: flex; align-items: flex-start; gap: var(--s3); margin: 0; font-size: clamp(19px, 5.6vw, 22px); font-weight: 700; line-height: 1.4; text-wrap: pretty; overflow-wrap: anywhere }
 .de-play { flex: none; width: 48px; height: 48px; border-radius: 50%; display: grid; place-items: center; background: var(--accent-soft); color: var(--accent-text) }
 .de-play .ic { width: 24px; height: 24px }
@@ -315,7 +315,7 @@ body[data-mic=live] .askline .q-mic { display: inline-block } body[data-mic=live
 .rc-line > b { font-size: var(--t-xl); line-height: 1; letter-spacing: -.02em; color: var(--kc-text); font-variant-numeric: tabular-nums; white-space: nowrap }
 .rc-line .cash { grid-column: 1 / -1; --k: .38 }
 .rc-line:active, .rc-face:active, .rc-top:active, .rc-due:active { background: var(--sunk) }
-.rc-net { display: flex; align-items: center; gap: var(--s2); margin: 0; padding: var(--s3) var(--s4); border-radius: var(--r-m); background: var(--sunk); font-weight: 800; font-size: 18px }
+.rc-net { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); margin: 0; padding: var(--s3) var(--s4); border-radius: var(--r-m); background: var(--sunk); font-weight: 800; font-size: 18px }
 .rc-net .ic { width: 22px; height: 22px; stroke-width: 2.8 }
 .rc-net b { margin-left: auto; font-size: var(--t-l); font-variant-numeric: tabular-nums; white-space: nowrap }
 .rc-net.up { background: var(--out-soft); color: var(--out) } .rc-net.down { background: var(--in-soft); color: var(--in) }
@@ -334,7 +334,7 @@ body[data-mic=live] .askline .q-mic { display: inline-block } body[data-mic=live
 .rc-tn { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px }
 .rc-tn .nm { font-weight: 800; font-size: 18px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
 .rc-tn .bar { height: 8px }
-.rc-top b { color: var(--out); font-size: 19px; font-weight: 800; font-variant-numeric: tabular-nums; white-space: nowrap }
+.rc-top b { flex: none; color: var(--out); font-size: 19px; font-weight: 800; font-variant-numeric: tabular-nums; white-space: nowrap }
 .rc-due { display: flex; flex-direction: column; gap: var(--s2); width: 100%; padding-top: var(--s4); border-top: 2px dotted var(--line); text-align: left; color: var(--ink) }
 .rc-dl { font-weight: 800; font-size: 17px; color: var(--mute) }
 .rc-due > b { font-size: var(--t-xxl); line-height: 1; letter-spacing: -.035em; font-variant-numeric: tabular-nums }
@@ -364,13 +364,13 @@ body[data-mic=live] .askline .q-mic { display: inline-block } body[data-mic=live
 .typeseg button[aria-pressed=true] .flow { color: inherit }
 
 /* ---------- buttons ---------- */
-.btn { min-height: 60px; border-radius: var(--r-m); font-weight: 800; font-size: 20px; display: flex; align-items: center; justify-content: center; gap: var(--s2); padding: 0 var(--s4); width: 100%; text-decoration: none; text-align: center; cursor: pointer }
+.btn { min-width: 0; overflow-wrap: anywhere; min-height: 60px; border-radius: var(--r-m); font-weight: 800; font-size: 20px; display: flex; align-items: center; justify-content: center; gap: var(--s2); padding: 0 var(--s4); width: 100%; text-decoration: none; text-align: center; cursor: pointer }
 .btn .ic { width: 26px; height: 26px }
 .btn.yes { background: var(--yes); color: var(--yes-ink) } .btn.no { background: transparent; color: var(--out); box-shadow: inset 0 0 0 2px var(--out) }
 .btn.ink { background: var(--ink); color: var(--ground) } .btn.quiet { background: var(--sunk); color: var(--ink) }
 .btn.wa { background: var(--wa); color: #fff } .btn.danger { color: var(--out); margin-top: var(--s3) }
-.btns { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s3); margin-top: var(--s4) }
-.btns.big { grid-template-columns: 1fr 1.6fr }
+.btns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s3); margin-top: var(--s4) }
+.btns.big { grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr) }
 .btns.big .btn { min-height: 84px; flex-direction: column; gap: 0; font-size: 18px }
 .btns.big .btn.no { background: var(--paper) }
 .btns.big .btn .ic { width: 42px; height: 42px; stroke-width: 3 }
