@@ -20,7 +20,7 @@ import { needsOnboarding, question, answer } from './onboard.js';
 import { aiStatus, aiPrepare, aiRewrite } from './ai.js';
 import { loadPhotos, setPhoto, removePhoto, shrink, exportPhotos, importPhotos } from './photos.js';
 import { sceneHTML, kindHTML } from './stage.js';
-import { viewHome, viewCustomers, viewCustomer, viewCalendar, viewEntry, viewRegister, viewCheck, viewRegCheck, printedHTML, pickerHTML, examplesHTML } from './views.js';
+import { viewHome, viewCustomers, viewCustomer, viewCalendar, viewEntry, viewRegister, viewCheck, viewRegCheck, viewDayEnd, printedHTML, pickerHTML, examplesHTML } from './views.js';
 import { $, $$, esc, L, tt, cust, bal, nameOf, faceTile, catBadge, icon, tapArt } from './ui.js';
 
 let pending = null;          // { kind: 'entry' | 'register' } while a card waits for "haan"
@@ -30,6 +30,7 @@ let lastVia = 'tap';
 let demo = null;
 let ob = null;               // onboarding in progress: { profile, step }
 let lastInput = 'pointer';   // 'key' after keyboard use, so focus moves only for keyboard users
+let printDayEnd = false;     // the next day-end render feeds the receipt out of the machine
 const SEED_IDS = new Set(K.SEED_CUSTOMERS.map((c) => c.id));
 
 // ---------- feedback ----------
@@ -107,6 +108,7 @@ function render() {
   if (r.name === 'customers') v.innerHTML = viewCustomers(r.a || 'no');
   else if (r.name === 'customer') v.innerHTML = viewCustomer(r.a);
   else if (r.name === 'calendar') v.innerHTML = viewCalendar(r.a || 'month', r.b, r.c);
+  else if (r.name === 'dayend') { v.innerHTML = viewDayEnd({ lang: LANGS[r.a] ? r.a : L(), shop: shopLabel(), printing: printDayEnd }); printDayEnd = false; }
   else if (r.name === 'entry') {
     draft ||= blankDraft();
     if (pending?.kind === 'entry' && !draft.editing) { v.innerHTML = viewCheck(draft); view = 'check'; } else v.innerHTML = viewEntry(draft, pending?.kind === 'entry');
@@ -142,6 +144,7 @@ function wire(r) {
     $('#noHalf').onclick = () => cancelPending(L(), true);
     $('#ticket').onclick = () => { draft.editing = true; fx('tick'); render(); };
   } else if (r.name === 'entry') wireEntry();
+  else if (r.name === 'dayend') wireDayEnd(r);
   else if (r.name === 'register') wireRegister();
 }
 
@@ -302,6 +305,10 @@ export async function handleText(text, via = 'type', searchHit = null, heardAs =
       if (cmd.period === 'today') go('home'); else go('calendar', { m: cmd.period, r: K.dayKey(new Date()), s: K.dayKey(new Date()) });
       return speak(K.periodReply(cmd.period, tot, lang), lang);
     }
+    case 'close': { // the day end prints as a receipt; nothing in the ledger changes
+      printDayEnd = true; go('dayend', { l: lang }); fx('punch');
+      return speak(K.dayEndReply(K.dayEnd(st.customers, st.entries, new Date()), lang), lang);
+    }
     case 'calendar': go('calendar', { m: 'month', r: K.dayKey(new Date()) }); return;
     case 'dues': go('customers', { s: 'due' }); return speak(K.duesReply(K.dues(st.customers, st.entries), lang), lang);
     case 'home': go('home'); return;
@@ -430,6 +437,14 @@ function openReminder(c) {
   $('#remCopy').onclick = async () => { try { await navigator.clipboard.writeText(text); } catch { /* insecure context */ } toast(tt('copied')); };
   $('#remPlay').onclick = () => speak(text, c.lang || 'hi');
   $('#remShare').onclick = async () => { if ((await OD.shareText({ text })) === 'unsupported') $('#remWa').click(); };
+}
+
+/** The day-end receipt: share it as plain text (the phone's share sheet, else WhatsApp) or hear it again. */
+function wireDayEnd(r) {
+  const lang = LANGS[r.a] ? r.a : L();
+  const s = K.dayEnd(st.customers, st.entries, new Date());
+  $('#deShare').onclick = async () => { if ((await OD.shareText({ text: K.dayEndText(s, shopLabel(), lang) })) === 'unsupported') $('#deWa').click(); };
+  $('#dePlay').onclick = () => speak(K.dayEndReply(s, lang), lang);
 }
 
 const untouchedDemo = () => st.customers.every((c) => SEED_IDS.has(c.id)) && st.entries.every((e) => e.id.startsWith('seed'));
@@ -638,7 +653,11 @@ function paintChrome() {
   $('#shopName').textContent = shopLabel();
   $('#brand').setAttribute('aria-label', `${tt('home')} · ${shopLabel()}`);
   $('#langs').innerHTML = Object.entries(LANGS).map(([k, v]) => `<button data-lang="${k}" aria-pressed="${k === L()}" lang="${k}">${v}</button>`).join('');
-  $$('#langs button').forEach((b) => (b.onclick = async () => { st.settings.lang = b.dataset.lang; persist(); paintChrome(); render(); await V.refreshCaps(); }));
+  $$('#langs button').forEach((b) => (b.onclick = async () => {
+    st.settings.lang = b.dataset.lang; persist();
+    if (route().name === 'dayend' && route().a) history.replaceState(null, '', '#/dayend'); // the receipt follows the new language
+    paintChrome(); render(); await V.refreshCaps();
+  }));
   $('#setBtn').innerHTML = icon('settings'); $('#kbBtn').innerHTML = icon('keyboard'); $('#sIc').innerHTML = icon('search'); $('#qGo').innerHTML = icon('arrow-right');
   $('#demoStop').innerHTML = icon('circle-stop') + `<span>${tt('stop')}</span>`; $('#demoText').textContent = tt('demoOn');
   $('#kbBtn').setAttribute('aria-label', tt('type')); $('#setBtn').setAttribute('aria-label', tt('settings'));

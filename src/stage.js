@@ -8,7 +8,7 @@ import { cust, faceHTML, catBadge, cashHTML, icon, tt, bal, esc } from './ui.js'
 
 export const KIND_ICON = {
   credit: 'shopping-basket', payment: 'hand-coins', register: 'user-plus', balance: 'wallet', remind: 'bell', undo: 'undo-2',
-  period: 'calendar-days', dues: 'wallet', open: 'user-round', confirm: 'check', cancel: 'x', thinking: 'loader-circle',
+  period: 'calendar-days', close: 'store', dues: 'wallet', open: 'user-round', confirm: 'check', cancel: 'x', thinking: 'loader-circle',
 };
 
 function whoOf(d) {

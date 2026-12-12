@@ -19,7 +19,13 @@ export const W = {
   week: ks(['hafta', 'hafte', 'हफ्ता', 'हफ्ते', 'हफ़्ता', 'हफ़्ते', 'सप्ताह', 'saptah', 'week', 'aathavda', 'aathvada', 'आठवडा', 'आठवड्याचा', 'आठवड्यात', 'आठवड्याचे', 'aathvadyacha', 'weekly']),
   month: ks(['mahina', 'mahine', 'महीना', 'महीने', 'महिना', 'महिन्याचा', 'महिन्यात', 'महिन्याचे', 'month', 'monthly', 'maas', 'मास']),
   cal: ks(['calendar', 'कैलेंडर', 'कॅलेंडर', 'calender']),
-  today: ks(['aaj', 'आज', 'today']),
+  today: ks(['aaj', 'आज', 'today', 'आजचा', 'आजचे', 'आजची', 'आजच्या', 'aajcha', 'aajche', 'aajchi', 'aajchya']),
+  // Closing the day: a closing word ("band", "khatam", "संपला", "close", "end") said about the day, the shop or the
+  // day's hisaab. "band karo" alone, or "Ramesh ka hisaab band karo", is not a day end.
+  close: ks(['band', 'bandh', 'बंद', 'बन्द', 'khatam', 'khatm', 'khattam', 'ख़त्म', 'खत्म', 'खतम', 'ख़तम', 'samapt', 'समाप्त', 'sampla', 'sampli', 'sample',
+    'संपला', 'संपली', 'संपले', 'संपवा', 'sampva', 'close', 'closed', 'closing', 'end', 'ended', 'over', 'finish', 'finished']),
+  day: ks(['din', 'दिन', 'दिवस', 'divas', 'diwas', 'day', 'dukaan', 'dukan', 'dukhan', 'दुकान', 'shop', 'store', 'galla', 'gallaa', 'गल्ला']),
+  hisaab: ks(['hisaab', 'hisab', 'हिसाब', 'हिशोब', 'hishob', 'hisheb', 'हिशेब']),
   all: ks(['sab', 'sabka', 'sabhi', 'sabke', 'सब', 'सबका', 'सबके', 'सभी', 'total', 'kul', 'कुल', 'एकूण', 'ekun', 'sagle', 'सगळे', 'सगळ्यांचे', 'all', 'everyone', 'dues', 'kis', 'किस']),
   home: ks(['home', 'होम', 'dashboard', 'डैशबोर्ड', 'डॅशबोर्ड']),
   help: ks(['help', 'madad', 'मदद', 'मदत', 'madat', 'हेल्प']),
@@ -99,7 +105,7 @@ function parseRegister(raw, tokens, lang) {
   return out;
 }
 
-// intents: confirm, cancel, register, entry, balance, open, remind, undo, period, calendar, dues, home, help, notfound, unknown
+// intents: confirm, cancel, register, entry, balance, open, remind, undo, period, close, calendar, dues, home, help, notfound, unknown
 export function interpret(text, customers = [], opts = {}) {
   const raw = String(text || '').trim();
   const tokens = tokenize(raw);
@@ -141,6 +147,15 @@ export function interpret(text, customers = [], opts = {}) {
     return { customer: null, guessName: n?.name || null, guessDev: n?.nameDev || null };
   };
 
+  // Day end: a closing word about the day, the shop or the hisaab, with no amount and no customer in it.
+  // A lone "do"/"दो" is the verb ("band kar do"), not the number two.
+  if (!refCustomer && has(restKeys, W.close) && (has(restKeys, W.day) || has(restKeys, W.today) || has(restKeys, W.hisaab))
+    && !has(restKeys, W.week) && !has(restKeys, W.month) && !nums.some((g) => !(g.start === g.end && restKeys[g.start] === 'do'))) {
+    const words = [W.close, W.day, W.today, W.hisaab, W.query, W.verbs, W.poss, STOPK, HONK];
+    const left = restTokens.filter((_, i) => !words.some((s) => s.has(restKeys[i])));
+    const p = left.length ? parseUtterance(left.join(' '), customers, { lang }) : null;
+    if (!(p?.customer && !p.customer.isNew)) return { ...base, intent: 'close' };
+  }
   if (has(restKeys, W.undo) && !hasAmount) return { ...base, intent: 'undo' };
   if (has(restKeys, W.remind) && !hasAmount) return { ...base, intent: 'remind', ...resolve() };
   if (has(restKeys, W.week) && !hasAmount) return { ...base, intent: 'period', period: 'week' };

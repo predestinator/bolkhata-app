@@ -78,6 +78,43 @@ export function dues(customers, entries) {
 export const inr = (n) => '₹' + Number(n).toLocaleString('en-IN', { maximumFractionDigits: 2 });
 export function displayName(c, lang) { return lang === 'en' || !c.nameDev ? c.name : c.nameDev; }
 
+const paise = (n) => Math.round(n * 100) / 100;
+/**
+ * The day's close for the local day containing now: credit given and money received (total and count), the net change
+ * in dues, who paid (up to 8, biggest first), who took the most credit (top 3), and the dues outstanding at the close
+ * (every entry up to the end of that day). Pure: reads customers and entries, changes neither. Plain JSON out, so the
+ * iOS engine can call it too.
+ */
+export function dayEnd(customers, entries, now = new Date()) {
+  const { from, to } = periodRange('today', now);
+  const lo = from.getTime(), hi = to.getTime();
+  const byId = new Map(customers.map((c) => [c.id, c]));
+  const credit = { total: 0, count: 0 }, payment = { total: 0, count: 0 };
+  const took = new Map(), paid = new Map();
+  for (const e of entries) {
+    const t = new Date(e.at).getTime();
+    if (!(t >= lo && t < hi)) continue;
+    const out = e.type === 'credit';
+    const side = out ? credit : payment, who = out ? took : paid;
+    side.total += e.amount; side.count++;
+    const row = who.get(e.customerId) || { amount: 0, count: 0 };
+    row.amount += e.amount; row.count++;
+    who.set(e.customerId, row);
+  }
+  const people = (m) => [...m].map(([id, r]) => {
+    const c = byId.get(id);
+    return { id, no: c?.no ?? null, name: c?.name || '?', nameDev: c?.nameDev || null, amount: paise(r.amount), count: r.count };
+  }).sort((a, b) => b.amount - a.amount || (a.no ?? Infinity) - (b.no ?? Infinity));
+  const owing = dues(customers, entries.filter((e) => new Date(e.at).getTime() < hi));
+  const payers = people(paid), takers = people(took);
+  credit.total = paise(credit.total); payment.total = paise(payment.total);
+  return {
+    date: dayKey(from), credit, payment, count: credit.count + payment.count, net: paise(credit.total - payment.total),
+    payers: payers.slice(0, 8), payerCount: payers.length, takers: takers.slice(0, 3), takerCount: takers.length,
+    due: paise(owing.reduce((s, x) => s + x.bal, 0)), dueCount: owing.length,
+  };
+}
+
 // ---------- spoken replies (hi / mr / en) ----------
 const T = (lang, o) => o[lang] ?? o.hi;
 export function balanceReply(c, bal, lang) {
@@ -102,6 +139,40 @@ export function duesReply(list, lang) {
     mr: `एकूण ${inr(sum)} बाकी आहे, ${list.length} ग्राहकांकडे.` + (top ? ` सर्वात जास्त ${tn}, ${inr(top.bal)}.` : ''),
     en: `${inr(sum)} pending from ${list.length} customers.` + (top ? ` Highest: ${tn}, ${inr(top.bal)}.` : ''),
   });
+}
+/** The day end in one short spoken summary (see dayEnd). */
+export function dayEndReply(s, lang) {
+  const d = inr(s.due);
+  if (!s.count) return T(lang, { hi: `आज कोई एंट्री नहीं हुई। कुल बाकी ${d}।`, mr: `आज एकही नोंद झाली नाही. एकूण बाकी ${d}.`, en: `No entries today. Total due ${d}.` });
+  const c = inr(s.credit.total), p = inr(s.payment.total), n = inr(Math.abs(s.net));
+  const move = T(lang, s.net > 0 ? { hi: `बाकी ${n} बढ़ा।`, mr: `बाकी ${n} ने वाढली.`, en: `Dues up ${n}.` }
+    : s.net < 0 ? { hi: `बाकी ${n} घटा।`, mr: `बाकी ${n} ने कमी झाली.`, en: `Dues down ${n}.` }
+    : { hi: 'बाकी उतना ही रहा।', mr: 'बाकी तेवढीच राहिली.', en: 'Dues unchanged.' });
+  return T(lang, {
+    hi: `आज का हिसाब: ${c} उधार गया, ${p} जमा आया। ${move} कुल बाकी ${d}।`,
+    mr: `आजचा हिशोब: ${c} उधार गेले, ${p} जमा झाले. ${move} एकूण बाकी ${d}.`,
+    en: `Today: ${c} given on credit, ${p} received. ${move} Total due ${d}.`,
+  });
+}
+const DAY_END_WORDS = {
+  hi: { title: 'दिन का हिसाब', credit: 'उधार दिया', paid: 'जमा आया', up: 'बाकी बढ़ा', down: 'बाकी घटा', same: 'बाकी उतना ही', payers: 'आज जमा करने वाले', takers: 'आज सबसे ज़्यादा उधार', more: (k) => `और ${k}`, n: (k) => `${k} एंट्री`, due: 'कुल बाकी', cust: 'ग्राहक' },
+  mr: { title: 'दिवसाचा हिशोब', credit: 'उधार दिले', paid: 'जमा झाले', up: 'बाकी वाढली', down: 'बाकी कमी झाली', same: 'बाकी तेवढीच', payers: 'आज पैसे भरणारे', takers: 'आज सर्वात जास्त उधार', more: (k) => `आणखी ${k}`, n: (k) => `${k} ${k === 1 ? 'नोंद' : 'नोंदी'}`, due: 'एकूण बाकी', cust: 'ग्राहक' },
+  en: { title: 'Day end', credit: 'Credit given', paid: 'Received', up: 'Dues up', down: 'Dues down', same: 'Dues unchanged', payers: 'Paid today', takers: 'Most credit today', more: (k) => `${k} more`, n: (k) => `${k} ${k === 1 ? 'entry' : 'entries'}`, due: 'Total due', cust: 'customers' },
+};
+/** The words of the day-end receipt, shared by the screen and the shared text. */
+export const dayEndWords = (lang) => T(lang, DAY_END_WORDS);
+/** The day end as plain text for WhatsApp or the share sheet, in the shop owner's language. */
+export function dayEndText(s, shop, lang) {
+  const w = T(lang, DAY_END_WORDS);
+  const [y, m, d] = s.date.split('-').map(Number);
+  const when = new Date(y, m - 1, d).toLocaleDateString({ hi: 'hi-IN', mr: 'mr-IN', en: 'en-IN' }[lang] || 'hi-IN', { day: 'numeric', month: 'long', year: 'numeric' });
+  const who = (p) => `${p.no != null ? p.no + '. ' : ''}${displayName(p, lang)}: ${inr(p.amount)}`;
+  const net = s.net > 0 ? `${w.up}: ${inr(s.net)}` : s.net < 0 ? `${w.down}: ${inr(-s.net)}` : w.same;
+  const lines = [shop, `${w.title}, ${when}`, '', `${w.credit}: ${inr(s.credit.total)} (${w.n(s.credit.count)})`, `${w.paid}: ${inr(s.payment.total)} (${w.n(s.payment.count)})`, net];
+  if (s.payers.length) lines.push('', `${w.payers}:`, ...s.payers.map(who), ...(s.payerCount > s.payers.length ? [w.more(s.payerCount - s.payers.length)] : []));
+  if (s.takers.length) lines.push('', `${w.takers}:`, ...s.takers.map(who));
+  lines.push('', `${w.due}: ${inr(s.due)} (${s.dueCount} ${w.cust})`);
+  return lines.join('\n').trim();
 }
 export function savedReply(e, c, lang) {
   const n = displayName(c, lang);

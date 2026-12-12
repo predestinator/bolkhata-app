@@ -10,18 +10,18 @@ that fits in about 45 minutes, ships it with tests, and moves it to Done with th
 | 3 | Wispr Flow: set `WISPR_API_KEY` as a fly secret; check `hi` and `mr` with real audio; try `client_ws` streaming for long sentences | Better accuracy on final words | Owner's Wispr key |
 | 4 | Install the native app on the owner's iPhone (`bash ios/install.sh` on the Mac, or TestFlight) | The owner tests on device | The Mac with the iPhone plugged in |
 | 5 | iPhone Safari pass on the PWA: audio unlock, switch haptic, mic permission prompt, safe areas, home-screen install | Real-device behaviour differs from headless Chrome | |
-| 6 | README and PITCH for v4 (one-button counter, halves, tickets, onboarding, iOS app), new screenshots | The docs still describe v3 | |
-| 7 | GitHub Actions: move to `actions/checkout@v5` and `setup-node@v5` (Node 20 deprecation warning) | Keep CI clean | |
 | 8 | Native speaker check of the 16 greetings (Tamil, Telugu, Kannada, Odia, Malayalam, Bengali, Punjabi, Urdu flagged) | Wrong wording in someone's own language breaks trust | A reviewer |
 | 9 | Morph greeting performance on a low-end Android phone (target 45 fps or drop to crossfade) | Most shop phones are cheap | |
 | 10 | Onboarding: let the owner say the shop phone and use it as the WhatsApp sender name in reminders | Reminders look personal | |
-| 11 | Daily close: "aaj ka hisaab band karo" prints a day-end ticket (credit given, money received, who paid) and speaks it | Fits the ticket-machine idea | |
 | 12 | Customer photo from the camera in the native app; share faces between web backup and iOS backup | Faces are how illiterate owners find people | |
+| 13 | Day-end ticket in the iOS app (engine already has `dayEnd`; needs a SwiftUI receipt) | Parity with web | |
 
 ## Done
 
 | Date | Item |
 |---|---|
+| 12 Dec 2026 | Day-end ticket: "aaj ka hisaab band karo" / "dukaan band" / "close the day" prints and speaks today's receipt (100 unit tests, 19-group e2e) |
+| 12 Dec 2026 | README and PITCH for v4; GitHub Actions on Node 24 versions (checkout, setup-node, upload-artifact v5) |
 | 12 Dec 2026 | Live at https://bolkhata-app.fly.dev (Singapore; Mumbai takes no new machines). `FLY_API_TOKEN` in the repo: pushes to main deploy after tests |
 | 12 Dec 2026 | iOS CI green on the first build: Xcode 27.2, Swift 6.4.2, BUILD SUCCEEDED, 17 Swift tests passed on the simulator |
 | 12 Dec 2026 | Ticket-machine web UX, letter-morph greeting, voice onboarding, punch sounds and haptics, warm palette (88 unit tests, 18-group e2e) |

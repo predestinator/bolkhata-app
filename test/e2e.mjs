@@ -265,6 +265,32 @@ try {
   await hear('How much does Meena owe'); assert.match(await spoken(), /Meena Deshmukh owes ₹\d+/);
   await page.click('#langs [data-lang=hi]'); step('calendar, reminder, dues, mr, en');
 
+  // 13b. Day end: two more payments, then "aaj ka hisaab band karo" prints today's receipt, spoken and written; nothing changes
+  for (const t of ['Imran ne 500 jama kiye', 'Meena ne 100 jama kiye']) { await hear(t); await page.waitForSelector('#check.k-payment'); await hear('haan'); await page.waitForSelector('#custHero'); }
+  const want = await page.evaluate(() => {
+    const s = window.bolkhata.state(), d = new Date().toDateString(), payers = new Set();
+    let credit = 0, payment = 0;
+    for (const e of s.entries) if (new Date(e.at).toDateString() === d) { if (e.type === 'credit') credit += e.amount; else { payment += e.amount; payers.add(e.customerId); } }
+    const due = s.customers.reduce((a, c) => a + Math.max(0, s.entries.filter((e) => e.customerId === c.id).reduce((x, e) => x + (e.type === 'credit' ? e.amount : -e.amount), 0)), 0);
+    return { credit, payment, payers: Math.min(8, payers.size), due };
+  });
+  const inr = (n) => '₹' + n.toLocaleString('en-IN');
+  const ledger0 = JSON.stringify((await S()).entries);
+  await hear('aaj ka hisaab band karo'); await page.waitForSelector('#dayEnd');
+  assert.equal(await page.textContent('#deCredit'), inr(want.credit)); assert.equal(await page.textContent('#dePaid'), inr(want.payment));
+  assert.equal(await page.textContent('#deDue'), inr(want.due));
+  assert.ok(want.payers >= 2); assert.equal(await page.locator('#dePayers [data-cust]').count(), want.payers, 'a face for each payer');
+  assert.match(await spoken(), new RegExp(`^आज का हिसाब: ${inr(want.credit)} उधार गया, ${inr(want.payment)} जमा आया।`));
+  assert.equal(await page.textContent('#deSay'), await spoken(), 'written as well as spoken');
+  assert.match(decodeURIComponent(await page.getAttribute('#deWa', 'href')), /^https:\/\/wa\.me\/\?text=Shree Ganesh Kirana\nदिन का हिसाब, /);
+  assert.match(decodeURIComponent(await page.getAttribute('#deWa', 'href')), new RegExp(`कुल बाकी: ${inr(want.due)}`));
+  assert.ok(await page.locator('#deShare').isVisible());
+  assert.equal(JSON.stringify((await S()).entries), ledger0, 'the day end changes nothing');
+  assert.equal(await noSideways(page), 0);
+  // a tall viewport, so the whole receipt shows with the dock where it belongs
+  if (shots) { await page.setViewportSize({ width: 390, height: 1640 }); await page.waitForTimeout(1300); await page.screenshot({ path: `${shots}/20-day-end.png` }); await page.setViewportSize({ width: 390, height: 844 }); }
+  await page.click('#brand'); await page.waitForSelector('#punch'); step('day end receipt');
+
   // 14. Settings: shop profile, statuses for on-device speech and AI; backup out and back in, photos included
   await page.click('#setBtn'); await page.waitForSelector('#sDone');
   assert.equal(await page.inputValue('#sShop'), 'Shree Ganesh Kirana'); assert.ok(await page.isVisible('#sOwner')); assert.ok(await page.isVisible('#sSound'));
@@ -305,7 +331,7 @@ try {
     await c.addInitScript(FAKES);
     const p = await c.newPage(); watch(p);
     await boot(p, { check: async () => assert.equal(await noSideways(p), 0, `no sideways scroll at ${w}px onboarding`) });
-    for (const r of ['', '#/customers', '#/calendar/week', '#/register', `#/customer/${ramesh}`]) {
+    for (const r of ['', '#/customers', '#/calendar/week', '#/register', `#/customer/${ramesh}`, '#/dayend']) {
       await p.evaluate((h) => (location.hash = h), r); await p.waitForTimeout(200);
       assert.equal(await noSideways(p), 0, `no sideways scroll at ${w}px ${r || 'home'}`);
     }

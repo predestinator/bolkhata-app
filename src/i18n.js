@@ -74,6 +74,7 @@ const S = {
   kremind: { hi: 'याद दिलाना', mr: 'आठवण', en: 'Reminder' },
   kundo: { hi: 'हटाना', mr: 'काढणे', en: 'Undo' },
   kperiod: { hi: 'हिसाब', mr: 'हिशोब', en: 'Summary' },
+  kclose: { hi: 'दिन का हिसाब', mr: 'दिवसाचा हिशोब', en: 'Day end' },
   kdues: { hi: 'सबका बाकी', mr: 'सर्वांचे बाकी', en: 'All dues' },
   kopen: { hi: 'खाता', mr: 'खाते', en: 'Ledger' },
   kconfirm: { hi: 'हाँ', mr: 'हो', en: 'Yes' },
@@ -128,10 +129,13 @@ const S = {
   setupAgain: { hi: 'दुकान की जानकारी फिर से बोलें', mr: 'दुकानाची माहिती पुन्हा सांगा', en: 'Set up the shop again by voice' },
   typeAnswer: { hi: 'लिखकर जवाब दें', mr: 'लिहून उत्तर द्या', en: 'Type the answer' },
   ready: { hi: 'तैयार। अब बोलिए।', mr: 'तयार. आता बोला.', en: 'All set. Now speak.' },
+  // the day-end receipt
+  deNoPay: { hi: 'आज किसी ने जमा नहीं किया', mr: 'आज कोणी पैसे भरले नाहीत', en: 'Nobody paid today' },
+  deNoCredit: { hi: 'आज किसी ने उधार नहीं लिया', mr: 'आज कोणी उधार घेतले नाही', en: 'No credit given today' },
 };
 export const t = (key, lang = 'hi') => (S[key] ? S[key][lang] ?? S[key].en : key);
 export const EXAMPLES = {
-  hi: ['रमेश को 2 किलो चावल 120 उधार', '7 नंबर का कितना बाकी', 'नया ग्राहक सुरेश पवार फोन 9876543210', 'इमरान ने 500 जमा किए', 'इस हफ़्ते का हिसाब', 'रमेश को याद दिलाओ', 'अनडू'],
-  mr: ['रमेशला 2 किलो तांदूळ 120 उधार', '7 नंबरचे किती बाकी', 'नवीन ग्राहक सुरेश पवार फोन 9876543210', 'इमरानने 500 भरले', 'या आठवड्याचा हिशोब', 'रमेशला आठवण करा', 'अनडू'],
-  en: ['Ramesh 2 kg rice 120 credit', 'customer 7 balance', 'new customer Suresh Pawar phone 9876543210', 'Imran paid 500', 'this week', 'remind Ramesh', 'undo'],
+  hi: ['रमेश को 2 किलो चावल 120 उधार', '7 नंबर का कितना बाकी', 'नया ग्राहक सुरेश पवार फोन 9876543210', 'इमरान ने 500 जमा किए', 'इस हफ़्ते का हिसाब', 'रमेश को याद दिलाओ', 'अनडू', 'आज का हिसाब बंद करो'],
+  mr: ['रमेशला 2 किलो तांदूळ 120 उधार', '7 नंबरचे किती बाकी', 'नवीन ग्राहक सुरेश पवार फोन 9876543210', 'इमरानने 500 भरले', 'या आठवड्याचा हिशोब', 'रमेशला आठवण करा', 'अनडू', 'आजचा हिशोब बंद करा'],
+  en: ['Ramesh 2 kg rice 120 credit', 'customer 7 balance', 'new customer Suresh Pawar phone 9876543210', 'Imran paid 500', 'this week', 'remind Ramesh', 'undo', 'close the day'],
 };

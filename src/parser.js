@@ -16,7 +16,7 @@ const DAL_VERB_NEXT = keySet(['do', 'de', 'dena', 'diya', 'dijiye', 'दो', '�
 const MARATHI_SUFFIX = ['ला', 'चे', 'ची', 'चा', 'च्या', 'ने', 'कडे', 'ना', 'नी', 'चं', 'ं', 'भाऊ', 'जी', 'ताई', 'ताईंचे', 'काका', 'भाई', 'दादा', 'भाऊंचे', 'जींचे'];
 const LATIN_SUFFIX = ['la', 'che', 'chi', 'cha', 'chya', 'ne', 'kade', 'ko', 'ka', 'ki', 'ke', 'bhau', 'bhai', 'ji', 'tai', 'kaka', 'dada', 'bhaiya', 's'];
 
-const MR_MARK = keySet(['आहे', 'किती', 'लिहा', 'लिही', 'दोन', 'शंभर', 'तांदूळ', 'साखर', 'पीठ', 'डाळ', 'झाले', 'दिले', 'भरले', 'मध्ये', 'नावे', 'टाका', 'सांगा', 'बाकी आहे', 'ahe', 'aahe', 'kiti', 'liha', 'lihi', 'don', 'shambhar', 'tandul', 'sakhar', 'madhye', 'taka', 'sanga', 'bharle', 'dile', 'kara', 'ani', 'आणि', 'नको', 'nako', 'हो', 'बरोबर']);
+const MR_MARK = keySet(['आहे', 'किती', 'लिहा', 'लिही', 'दोन', 'शंभर', 'तांदूळ', 'साखर', 'पीठ', 'डाळ', 'झाले', 'दिले', 'भरले', 'मध्ये', 'नावे', 'टाका', 'सांगा', 'बाकी आहे', 'ahe', 'aahe', 'kiti', 'liha', 'lihi', 'don', 'shambhar', 'tandul', 'sakhar', 'madhye', 'taka', 'sanga', 'bharle', 'dile', 'kara', 'ani', 'आणि', 'नको', 'nako', 'हो', 'बरोबर', 'आजचा', 'आजचे', 'आजची', 'आजच्या', 'aajcha', 'दिवस', 'संपला', 'संपली', 'संपले', 'हिशोब']);
 const HI_MARK = keySet(['है', 'कितना', 'कितने', 'लिख', 'लिखो', 'में', 'दो', 'सौ', 'का', 'को', 'और', 'hai', 'kitna', 'kitne', 'likh', 'likho', 'mein', 'sau', 'ka', 'ko', 'aur', 'diye', 'dijiye', 'karo', 'haan', 'nahi', 'chawal', 'cheeni']);
 const EN_MARK = keySet(['how', 'much', 'owe', 'owes', 'balance', 'write', 'give', 'add', 'paid', 'rice', 'sugar', 'rupees', 'yes', 'no', 'kg', 'credit', 'the', 'for', 'to']);
 

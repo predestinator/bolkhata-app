@@ -74,7 +74,7 @@ test('entries still parse through the command layer', () => {
 });
 
 test('every on-screen example command does what it says', () => {
-  const want = ['entry', 'balance', 'register', 'entry', 'period', 'remind', 'undo'];
+  const want = ['entry', 'balance', 'register', 'entry', 'period', 'remind', 'undo', 'close'];
   for (const lang of ['hi', 'mr', 'en']) EXAMPLES[lang].forEach((s, i) => assert.equal(I(s, lang).intent, want[i], `${lang}: ${s}`));
 });
 

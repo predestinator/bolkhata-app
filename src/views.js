@@ -4,7 +4,7 @@
 import { st } from './store.js';
 import * as K from './ledger.js';
 import { CATEGORIES, CAT, catLabel, categorize } from './categories.js';
-import { EXAMPLES } from './i18n.js';
+import { EXAMPLES, t } from './i18n.js';
 import { groupByDay, monthGrid, weekDays, sameDay } from './calendar.js';
 import { padHTML } from './cash.js';
 import { interpret } from './commands.js';
@@ -234,6 +234,49 @@ export function pickerHTML() {
   const list = [...st.customers].sort((a, b) => bal(b.id) - bal(a.id) || a.no - b.no);
   return `<h2 class="sheet-h">${icon('users')}${tt('pick')}</h2><div class="faces grid" id="pickList">${list.map((c) => `<button class="ftile" data-pick="${c.id}" data-speak="${esc(nameOf(c))}">${faceHTML(c, { size: 'l' })}<span class="fname">${esc(nameOf(c).split(/\s+/)[0])}</span></button>`).join('')}</div>
   <button class="btn quiet" data-close>${icon('x')}${tt('close')}</button>`;
+}
+
+/**
+ * The day end: a tall printed receipt for today. Money out and in, the change in dues, who paid (faces), who took the
+ * most credit, and what is owed now. Reads the ledger, changes nothing. lang is the language the close was said in.
+ */
+export function viewDayEnd({ lang = L(), shop = '', printing = false } = {}) {
+  const s = K.dayEnd(st.customers, st.entries, new Date());
+  const w = K.dayEndWords(lang), T = (k) => t(k, lang);
+  const nm = (p) => K.displayName(p, lang);
+  const face = (p, size) => faceHTML(lang === 'en' ? { ...p, nameDev: null } : { ...p, name: p.nameDev || p.name }, { size }); // initial in the receipt's language
+  const when = new Date(s.date + 'T12:00:00').toLocaleDateString(LOCALE[lang], { weekday: 'long', day: 'numeric', month: 'long' });
+  const line = (kind, label, side, id) => {
+    const say = `${label} ${K.inr(side.total)}, ${w.n(side.count)}`;
+    return `<button class="rc-line k-${kind}" data-go-cal data-speak="${esc(say)}" aria-label="${esc(say)}">
+      <span class="rc-l">${flowIcon(kind === 'out' ? 'credit' : 'payment')}<span>${esc(label)}<small>${esc(w.n(side.count))}</small></span></span>
+      <b id="${id}">${K.inr(side.total)}</b>${side.total ? cashHTML(side.total, { cls: 'sm' }) : ''}</button>`;
+  };
+  const dir = s.net > 0 ? 'up' : s.net < 0 ? 'down' : 'same';
+  const netSay = dir === 'same' ? w.same : `${w[dir]} ${K.inr(Math.abs(s.net))}`;
+  const says = (p) => esc(`${nm(p)} ${K.inr(p.amount)}`);
+  const payers = s.payers.map((p) => `<button class="rc-face" data-cust="${esc(p.id)}" data-speak="${says(p)}">${face(p, 'm')}<span class="fname">${esc(nm(p).split(/\s+/)[0])}</span><b>${K.inr(p.amount)}</b></button>`).join('')
+    + (s.payerCount > s.payers.length ? `<span class="rc-more">${esc(w.more(s.payerCount - s.payers.length))}</span>` : '');
+  const most = s.takers[0]?.amount || 1;
+  const takers = s.takers.map((p) => `<li><button class="rc-top" data-cust="${esc(p.id)}" data-speak="${says(p)}">${face(p, 's')}
+    <span class="rc-tn"><span class="nm">${esc(nm(p))}</span><span class="bar out" style="width:${((p.amount / most) * 100).toFixed(1)}%"></span></span><b>${K.inr(p.amount)}</b></button></li>`).join('');
+  const dueSay = `${w.due} ${K.inr(s.due)}, ${s.dueCount} ${w.cust}`;
+  return `<div class="page dayend" lang="${lang}">
+  <p class="de-say"><button class="de-play" id="dePlay" aria-label="${esc(T('play'))}">${icon('volume-2')}</button><span id="deSay">${esc(K.dayEndReply(s, lang))}</span></p>
+  <article class="receipt k-close${printing ? ' printing' : ''}" id="dayEnd" aria-labelledby="deTitle">
+    <header class="rc-head"><i class="hole" aria-hidden="true"></i><i class="hole two" aria-hidden="true"></i>${icon('store', 'rc-ic')}
+      <h1 id="deTitle">${esc(w.title)}</h1>${shop ? `<span class="rc-shop">${esc(shop)}</span>` : ''}<time datetime="${s.date}">${esc(when)}</time></header>
+    <div class="rc-body">
+      ${line('out', w.credit, s.credit, 'deCredit')}
+      ${line('in', w.paid, s.payment, 'dePaid')}
+      <p class="rc-net ${dir}" data-speak="${esc(netSay)}">${icon(dir === 'down' ? 'arrow-down-left' : dir === 'up' ? 'arrow-up-right' : 'minus')}<span>${esc(dir === 'same' ? w.same : w[dir])}</span>${dir === 'same' ? '' : `<b id="deNet">${K.inr(Math.abs(s.net))}</b>`}</p>
+      <div class="rc-people"><section class="rc-sec"><h2>${esc(w.payers)}</h2>${s.payers.length ? `<div class="rc-faces" id="dePayers">${payers}</div>` : `<p class="rc-none">${esc(T('deNoPay'))}</p>`}</section>
+      <section class="rc-sec"><h2>${esc(w.takers)}</h2>${s.takers.length ? `<ol class="rc-tops" id="deTakers">${takers}</ol>` : `<p class="rc-none">${esc(T('deNoCredit'))}</p>`}</section></div>
+      <button class="rc-due" data-goto="customers/due" data-speak="${esc(dueSay)}" aria-label="${esc(dueSay)}"><span class="rc-dl">${esc(w.due)} · ${s.dueCount} ${esc(w.cust)}</span><b id="deDue">${K.inr(s.due)}</b>${s.due ? cashHTML(s.due, { cls: 'sm' }) : ''}</button>
+    </div>
+  </article>
+  <div class="btns de-acts"><button class="btn ink" id="deShare">${icon('share-2')}<span>${esc(T('share'))}</span></button><a class="btn wa" id="deWa" href="${esc(K.whatsappLink('', K.dayEndText(s, shop, lang)))}" target="_blank" rel="noopener">${icon('message-circle')}<span>${esc(T('whatsapp'))}</span></a></div>
+</div>`;
 }
 
 /** Example sentences that play through the same pipeline as the mic. */

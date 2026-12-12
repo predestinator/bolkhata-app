@@ -21,7 +21,7 @@ const GAVE = ks(L.GAVE_WORDS);
 const TO = ks(['ko', 'को', 'la', 'ला', 'to']);
 const BY = ks(['ne', 'ने', 'नी', 'ni', 'from']);
 
-export const KINDS = ['credit', 'payment', 'register', 'balance', 'remind', 'undo', 'period', 'dues', 'open', 'confirm', 'cancel'];
+export const KINDS = ['credit', 'payment', 'register', 'balance', 'remind', 'undo', 'period', 'close', 'dues', 'open', 'confirm', 'cancel'];
 export const FIRM = 0.75;
 
 const empty = (raw = '') => ({ raw, kind: null, sure: 0, firm: false, intent: 'unknown', lang: null, customer: null, guessName: null, amount: null, items: [], no: null, period: null, cmd: null });
@@ -62,6 +62,7 @@ export function senseDeal(text, customers = [], opts = {}) {
     case 'dues': return set('dues', 0.85);
     case 'balance': return set('balance', 0.85);
     case 'period': return set('period', 0.85);
+    case 'close': return set('close', 0.85);
     case 'calendar': return set('period', 0.7);
     case 'entry': {
       const items = out.items.length > 0;

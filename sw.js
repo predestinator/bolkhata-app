@@ -1,6 +1,6 @@
 // Offline cache. The app shell is cache-first (it must open with no network at a shop counter); a new version
 // ships by bumping C. Navigations fall back to the cached index.html. API calls always go to the network.
-const C = 'bolkhata-v4-0';
+const C = 'bolkhata-v4-1';
 const SHELL = ['./', 'index.html', 'styles.css', 'manifest.webmanifest', 'icon.svg', 'icons/icon-192.png', 'icons/icon-512.png',
   'src/app.js', 'src/commands.js', 'src/parser.js', 'src/lexicon.js', 'src/numbers.js', 'src/translit.js', 'src/ledger.js', 'src/categories.js',
   'src/calendar.js', 'src/i18n.js', 'src/icons.js', 'src/stt.js', 'src/deal.js', 'src/cash.js', 'src/ondevice.js', 'src/ai.js', 'src/store.js',
