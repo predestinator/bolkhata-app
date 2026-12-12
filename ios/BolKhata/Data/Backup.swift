@@ -42,6 +42,7 @@ enum Backup {
         settings["owner"] = profile.owner
         settings["phone"] = profile.phone
         settings["lang"] = profile.lang
+        if !profile.defaultLang.isEmpty { settings["defaultLang"] = profile.defaultLang }
         settings["speak"] = profile.speak
         settings["voice"] = profile.voice.rawValue
         settings["autoListen"] = profile.autoListen
@@ -152,6 +153,7 @@ enum Backup {
         if let v = s["owner"] as? String { profile.owner = v }
         if let v = s["phone"] as? String { profile.phone = v }
         if let v = s["lang"] as? String, Lang(rawValue: v) != nil { profile.lang = v }
+        if let v = s["defaultLang"] as? String, Lang(rawValue: v) != nil { profile.defaultLang = v }
         // voice before speak: a web backup has only speak, and speak off means text only either way.
         if let v = s["voice"] as? String, let mode = VoiceMode(rawValue: v) { profile.voice = mode }
         if let v = s["speak"] as? Bool { profile.speak = v }
@@ -159,7 +161,7 @@ enum Backup {
         if let v = s["ai"] as? Bool { profile.ai = v }
         if let v = s["sound"] as? Bool { profile.sound = v }
         if let v = s["haptics"] as? Bool { profile.haptics = v }
-        let known: Set<String> = ["shop", "vpa", "owner", "phone", "lang", "speak", "voice", "autoListen", "ai", "onboarded", "sound", "haptics"]
+        let known: Set<String> = ["shop", "vpa", "owner", "phone", "lang", "defaultLang", "speak", "voice", "autoListen", "ai", "onboarded", "sound", "haptics"]
         let extra = s.filter { !known.contains($0.key) }
         profile.extraSettings = extra.isEmpty ? nil : try? JSONSerialization.data(withJSONObject: extra)
         profile.onboarded = true

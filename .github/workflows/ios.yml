@@ -105,6 +105,21 @@ jobs:
             2>&1 | tee test.log | grep -E 'error:|✘|✔|Test (Suite|Case)|passed|failed|TEST (SUCCEEDED|FAILED)' || true
           grep -q 'TEST SUCCEEDED' test.log
 
+      - name: Screenshots (every screen in every language, largest text, jitter bursts)
+        timeout-minutes: 25
+        run: |
+          ls -d build/Build/Products/Debug-iphonesimulator/BolKhata.app
+          bash ios/scripts/screenshots.sh build/Build/Products/Debug-iphonesimulator/BolKhata.app screenshots
+
+      - name: Keep screenshots
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: ios-screenshots
+          path: screenshots
+          if-no-files-found: warn
+          retention-days: 14
+
       - name: Keep logs
         if: always()
         uses: actions/upload-artifact@v5

@@ -100,6 +100,10 @@ final class ShopProfile {
     /// How replies are spoken: a VoiceMode raw value. Added after 0.3.0 with a default, like `phone`. Read and
     /// written through `voice`, which keeps `speak` (the web app's setting) in step.
     var voiceMode: String = "auto"
+    /// The owner's own language (`settings.defaultLang` in the web app): set-up sets it, Settings changes it. The app
+    /// falls back to it when it is not sure which language was spoken. Empty means not chosen yet, which reads as
+    /// English. Added after 0.3.0 with a default, like `phone`.
+    var defaultLang: String = ""
     /// Settings from a web backup that this app doesn't use, kept so a backup round-trips unchanged.
     var extraSettings: Data?
 
@@ -121,6 +125,30 @@ final class ShopProfile {
     var language: Lang {
         get { Lang(code: lang) }
         set { lang = newValue.rawValue }
+    }
+
+    /// `defaultLang` as a language: English until the owner has chosen one.
+    var fallbackLanguage: Lang {
+        get { Lang(tag: defaultLang) ?? .en }
+        set { defaultLang = newValue.rawValue }
+    }
+
+    /// "Start fresh": every detail and setting back to a new install's, except the language on screen, so set-up
+    /// opens in a language the owner just read.
+    func reset() {
+        shop = ""
+        owner = ""
+        phone = ""
+        vpa = ""
+        defaultLang = ""
+        onboarded = false
+        speak = true
+        voiceMode = VoiceMode.auto.rawValue
+        autoListen = true
+        ai = true
+        sound = true
+        haptics = true
+        extraSettings = nil
     }
 
     /// The reply voice. Text only is the same as `speak` off, so a backup from the web app (which has only `speak`)

@@ -25,7 +25,7 @@ struct RootView: View {
                 }
                 .tint(Theme.accent)
             } else {
-                OnboardingView()
+                OnboardingView(start: model.onboardingStart ?? .lang)
             }
 
             if model.confirmation == nil && model.listening != .idle && model.profile.onboarded {

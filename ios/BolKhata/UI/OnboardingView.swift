@@ -4,14 +4,18 @@ import SwiftUI
 /// Every step can be skipped, typed instead, or answered by voice; the whole lower screen is the answer button.
 struct OnboardingView: View {
     @Environment(AppModel.self) private var model
-    @State private var step: Step = .lang
+    @State private var step: Step
     @State private var answer = ""
     @State private var typing = false
     @State private var typed = ""
     @State private var problem: String?
     @FocusState private var fieldFocused: Bool
 
-    enum Step: Int, CaseIterable { case lang, shop, owner, upi, done }
+    enum Step: Int, CaseIterable, Sendable { case lang, shop, owner, upi, done }
+
+    init(start: Step = .lang) {
+        _step = State(initialValue: start)
+    }
 
     var body: some View {
         let lang = model.lang
@@ -201,7 +205,7 @@ struct OnboardingView: View {
         problem = nil
         let lang = model.lang
         let line = step == .lang ? L10n.t(.obWelcome, lang) + " " + question(lang) : question(lang)
-        if model.profile.speak { await model.speaker.say(line, lang: lang) }
+        if model.profile.speak && !model.quiet { await model.speaker.say(line, lang: lang) }
     }
 
     private func listen() async {
@@ -219,6 +223,7 @@ struct OnboardingView: View {
 
     private func choose(_ l: Lang) {
         model.profile.language = l
+        model.profile.fallbackLanguage = l
         model.ledger.save()
         next()
     }

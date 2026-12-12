@@ -107,6 +107,11 @@ final class AppModel {
     var reminder: ReminderShare?
     /// Bumped when customers or entries change outside SwiftUI queries.
     var revision = 0
+    /// Nothing is spoken aloud: set by the screenshot launch arguments (LaunchOptions), so CI stays silent and offline
+    /// voices are never fetched.
+    @ObservationIgnored var quiet = false
+    /// The set-up step to open on, from the screenshot launch arguments; nil opens on the first one.
+    @ObservationIgnored var onboardingStart: OnboardingView.Step?
 
     @ObservationIgnored private var owner: Owner = .counter
     @ObservationIgnored private var undoStack: [(entryIds: [String], customerId: String?)] = []
@@ -356,7 +361,7 @@ final class AppModel {
         guard !text.isEmpty else { return }
         if listening == .thinking { listening = .idle }
         post(Reply(text: text, lang: l, note: takeNote()))
-        if speak && profile.speak {
+        if speak && profile.speak && !quiet {
             Task { await speaker.say(text, lang: l) }
         }
     }
@@ -365,7 +370,7 @@ final class AppModel {
         guard !text.isEmpty else { return }
         if listening == .thinking { listening = .idle }
         post(Reply(text: text, lang: l, note: takeNote()))
-        if profile.speak { await speaker.say(text, lang: l) }
+        if profile.speak && !quiet { await speaker.say(text, lang: l) }
     }
 
     /// Shows a reply for nine seconds.
@@ -664,7 +669,7 @@ final class AppModel {
         reply = nil
         play(.punch)
         path = [.dayEnd(l)]
-        guard profile.speak, let s = dayEndSummary() else { return }
+        guard profile.speak, !quiet, let s = dayEndSummary() else { return }
         await speaker.say(engine.dayEndReply(s, l), lang: l)
     }
 
@@ -690,17 +695,51 @@ final class AppModel {
 
     // MARK: - Data
 
-    func seedDemo() {
+    /// The shop name the demo book comes with (DEFAULT_SETTINGS.shop in src/ledger.js).
+    nonisolated static let demoShop = "Shree Ganesh Kirana"
+
+    /// "Load demo shop": the book is replaced by the web app's demo kirana, seven customers and a month of entries.
+    /// The shop keeps its own name if it has one.
+    func loadDemo(announce: Bool = true) {
+        clearScreens()
+        ledger.eraseAll()
         ledger.seedDemo(engine: engine)
+        if profile.shop.isEmpty { profile.shop = Self.demoShop }
+        ledger.save()
         revision += 1
-        show(t(.seedDone), lang, speak: false)
+        if announce { show(t(.demoLoaded), lang, speak: false) }
     }
 
-    func eraseAll() {
+    /// "Start fresh": every customer and entry, the shop's details and the settings are erased, and the app opens on
+    /// set-up again, in the language on screen now.
+    func startFresh() {
+        clearScreens()
         ledger.eraseAll()
-        undoStack.removeAll()
-        path = []
+        profile.reset()
+        ledger.save()
         revision += 1
+    }
+
+    /// Back to an empty counter: no sentence in progress, nothing waiting for "yes", no ticket, reply or page open.
+    private func clearScreens() {
+        silenceTask?.cancel()
+        watchTask?.cancel()
+        replyTask?.cancel()
+        speaker.stop()
+        if listening != .idle {
+            listening = .idle
+            Task { await speech.cancel() }
+        }
+        resumeOnce(Spoken(text: "", lang: nil))
+        undoStack.removeAll()
+        pendingNote = nil
+        path = []
+        confirmation = nil
+        sense = nil
+        liveText = ""
+        ticket = nil
+        reply = nil
+        reminder = nil
     }
 
     func deleteEntry(_ e: LedgerEntry) {

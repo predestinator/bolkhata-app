@@ -1,0 +1,149 @@
+import Foundation
+
+/// Launch arguments for screenshots on CI (docs/CONTRACTS-v6.md, iOS section):
+/// `-BKScreen onboarding|home|live|check|customer|settings|dayend`, `-BKLang <code>`, `-BKDemo kirana`, `-BKReset 1`,
+/// and `-BKStep lang|shop|owner|upi|done` to open set-up on a later question.
+/// `live` and `check` show a sample sentence as if it had just been spoken, without the microphone: `live` streams it
+/// in word by word as speech recognition does, `check` shows it on the card waiting for "yes".
+struct LaunchOptions: Equatable {
+    enum Screen: String, CaseIterable, Sendable { case onboarding, home, live, check, customer, settings, dayend }
+
+    var screen: Screen?
+    var lang: Lang?
+    var demo: String?
+    var reset = false
+    var step: OnboardingView.Step?
+
+    var isEmpty: Bool { screen == nil && lang == nil && demo == nil && !reset && step == nil }
+
+    init(screen: Screen? = nil, lang: Lang? = nil, demo: String? = nil, reset: Bool = false, step: OnboardingView.Step? = nil) {
+        self.screen = screen
+        self.lang = lang
+        self.demo = demo
+        self.reset = reset
+        self.step = step
+    }
+
+    /// Reads `-Key value` pairs from the process arguments; anything unknown is ignored.
+    init(arguments: [String]) {
+        func value(_ key: String) -> String? {
+            guard let i = arguments.firstIndex(of: "-" + key), i + 1 < arguments.count else { return nil }
+            return arguments[i + 1]
+        }
+        self.init(screen: value("BKScreen").flatMap(Screen.init(rawValue:)),
+                  lang: Lang(tag: value("BKLang")),
+                  demo: value("BKDemo"),
+                  reset: ["1", "yes", "true"].contains(value("BKReset")?.lowercased() ?? ""),
+                  step: value("BKStep").flatMap(OnboardingView.Step.init(name:)))
+    }
+}
+
+/// "Give Ramesh two kilos of rice on credit, 250 rupees", as a shopkeeper would say it in each language.
+enum SampleSentence {
+    static func text(_ lang: Lang) -> String {
+        switch lang {
+        case .hi: "रमेश को दो किलो चावल, 250 रुपये उधार"
+        case .bn: "রমেশকে দুই কেজি চাল, 250 টাকা ধার"
+        case .mr: "रमेशला दोन किलो तांदूळ, 250 रुपये उधार"
+        case .te: "రమేష్‌కి రెండు కిలోల బియ్యం, 250 రూపాయలు అప్పు"
+        case .ta: "ரமேஷுக்கு இரண்டு கிலோ அரிசி, 250 ரூபாய் கடன்"
+        case .gu: "રમેશને બે કિલો ચોખા, 250 રૂપિયા ઉધાર"
+        case .kn: "ರಮೇಶ್‌ಗೆ ಎರಡು ಕಿಲೋ ಅಕ್ಕಿ, 250 ರೂಪಾಯಿ ಸಾಲ"
+        case .or: "ରମେଶକୁ ଦୁଇ କିଲୋ ଚାଉଳ, 250 ଟଙ୍କା ଉଧାର"
+        case .ml: "രമേഷിന് രണ്ട് കിലോ അരി, 250 രൂപ കടം"
+        case .pa: "ਰਮੇਸ਼ ਨੂੰ ਦੋ ਕਿਲੋ ਚੌਲ, 250 ਰੁਪਏ ਉਧਾਰ"
+        case .en: "Ramesh, two kilos of rice, 250 rupees on credit"
+        }
+    }
+
+    /// The same deal in the engine's command form, used when the engine does not read the sentence in full.
+    static let command = "Ramesh ko do kilo chawal 250 udhaar"
+}
+
+extension OnboardingView.Step {
+    init?(name: String) {
+        switch name.lowercased() {
+        case "lang": self = .lang
+        case "shop": self = .shop
+        case "owner": self = .owner
+        case "upi": self = .upi
+        case "done": self = .done
+        default: return nil
+        }
+    }
+}
+
+extension AppModel {
+    /// Sets the app up as the launch arguments ask. Does nothing without them.
+    func apply(_ o: LaunchOptions) {
+        guard !o.isEmpty else { return }
+        quiet = o.screen != nil
+        if o.reset { startFresh() }
+        if let l = o.lang {
+            profile.language = l
+            profile.fallbackLanguage = l
+        }
+        if o.demo != nil { loadDemo(announce: false) }
+        onboardingStart = o.step
+        guard let screen = o.screen else {
+            ledger.save()
+            return
+        }
+        profile.onboarded = screen != .onboarding
+        ledger.save()
+        switch screen {
+        case .onboarding, .home: path = []
+        case .settings: path = [.settings]
+        case .dayend: path = [.dayEnd(lang)]
+        case .customer:
+            let all = ledger.customers()
+            if let c = all.first(where: { $0.id == "c1" }) ?? all.first { path = [.customer(c.id)] }
+        case .live: showSample(onCard: false)
+        case .check: showSample(onCard: true)
+        }
+    }
+
+    /// The sample sentence on screen as if just spoken: on the live stage, streaming in a word at a time, or on the
+    /// check card with the deal filled in. The microphone is never opened.
+    private func showSample(onCard: Bool) {
+        let said = SampleSentence.text(lang)
+        let words = said.split(separator: " ").map(String.init)
+        if onCard {
+            let cmd = readable(said)
+            let c = cmd.customer.flatMap { ledger.customer(id: $0.id) } ?? ledger.customer(id: "c1")
+            var draft = EntryDraft(type: cmd.type ?? .credit, amount: cmd.amount ?? 250, customerId: c?.id, newName: c == nil ? "Ramesh" : nil,
+                                   items: cmd.items ?? [], raw: said)
+            draft.note = draft.items.map(\.label).joined(separator: ", ")
+            draft.cat = engine.categorize(type: draft.type, items: draft.items, note: draft.note, raw: said)
+            confirmation = .entry(draft)
+            liveText = said
+        }
+        // The engine reads the sentence itself when it can; else the command form stands in, word for word in step,
+        // so the stage fills in the same way in every language.
+        let full = engine.sense(said, uiLang: lang)
+        let own = full.amount != nil && full.customer != nil
+        let command = SampleSentence.command.split(separator: " ").map(String.init)
+        // Started a moment after launch, so the scene settling into the foreground cannot cancel the pretend listening.
+        Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(600))
+            guard let self else { return }
+            self.listening = .listening
+            guard !onCard else { return }
+            for n in 1...words.count {
+                try? await Task.sleep(for: .milliseconds(320))
+                guard self.listening == .listening else { return }
+                let heard = words.prefix(n).joined(separator: " ")
+                let stand = command.prefix(max(1, n * command.count / words.count)).joined(separator: " ")
+                self.liveText = heard
+                self.sense = self.engine.settle(self.sense, own ? self.engine.sense(heard, uiLang: self.lang) : self.engine.sense(stand, uiLang: .hi))
+            }
+        }
+    }
+
+    /// The command the sample sentence reads as, or the command form's when the engine does not read it in full.
+    private func readable(_ said: String) -> Command {
+        let cmd = engine.interpret(said, uiLang: lang)
+        if cmd.intent == .entry, cmd.amount != nil, cmd.customer != nil { return cmd }
+        return engine.interpret(SampleSentence.command, uiLang: .hi)
+    }
+}

@@ -26,6 +26,8 @@ struct BolKhataApp: App {
             let engine = try Engine()
             let model = AppModel(container: container, engine: engine)
             if let storeProblem { model.show(storeProblem, .en, speak: false) }
+            // Screenshot launch arguments (-BKScreen, -BKLang, -BKDemo, -BKReset); none in normal use.
+            model.apply(LaunchOptions(arguments: ProcessInfo.processInfo.arguments))
             _model = State(initialValue: model)
             startupError = nil
         } catch {

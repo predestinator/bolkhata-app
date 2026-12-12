@@ -9,7 +9,8 @@ struct SettingsView: View {
     @State private var exportDoc = BackupDocument(data: Data())
     @State private var importing = false
     @State private var pendingImport: Backup.Parsed?
-    @State private var confirmErase = false
+    @State private var confirmFresh = false
+    @State private var confirmDemo = false
     @State private var message: String?
 
     var body: some View {
@@ -21,6 +22,13 @@ struct SettingsView: View {
                     ForEach(Lang.allCases) { Text(verbatim: $0.nativeName).tag($0.rawValue) }
                 } label: { Text(verbatim: L10n.t(.language, lang)) }
                 .pickerStyle(.menu)
+                Picker(selection: Binding(get: { profile.fallbackLanguage }, set: { profile.fallbackLanguage = $0 })) {
+                    ForEach(Lang.allCases) { Text(verbatim: $0.nativeName).tag($0) }
+                } label: { Text(verbatim: L10n.t(.defaultLang, lang)) }
+                .pickerStyle(.menu)
+            } footer: { Text(verbatim: L10n.t(.defaultLangHint, lang)) }
+
+            Section {
                 field(L10n.t(.shopName, lang), text: $profile.shop)
                 field(L10n.t(.ownerName, lang), text: $profile.owner)
                 field(L10n.t(.shopPhone, lang), text: $profile.phone, keyboard: .phonePad)
@@ -71,7 +79,12 @@ struct SettingsView: View {
             } header: { Text(verbatim: L10n.t(.aiSection, lang)) }
 
             Section {
-                Button(L10n.t(.seedDemo, lang)) { model.seedDemo() }
+                connect(.connectAPI, lang)
+                connect(.connectAutomations, lang)
+                connect(.connectPOS, lang)
+            } header: { Text(verbatim: L10n.t(.connectSection, lang)) }
+
+            Section {
                 Button(L10n.t(.exportBackup, lang)) {
                     do {
                         exportDoc = BackupDocument(data: try Backup.export(ledger: model.ledger, profile: model.profile))
@@ -79,8 +92,13 @@ struct SettingsView: View {
                     } catch { message = error.localizedDescription }
                 }
                 Button(L10n.t(.importBackup, lang)) { importing = true }
-                Button(L10n.t(.eraseAll, lang), role: .destructive) { confirmErase = true }
             } header: { Text(verbatim: L10n.t(.dataSection, lang)) }
+
+            // Start again: a demo book to try things on, or an empty one and set-up from the beginning.
+            Section {
+                Button(L10n.t(.loadDemo, lang)) { confirmDemo = true }
+                Button(L10n.t(.startFresh, lang), role: .destructive) { confirmFresh = true }
+            }
 
             Section {
                 Button(L10n.t(.setupAgain, lang)) {
@@ -123,13 +141,27 @@ struct SettingsView: View {
             }
             Button(L10n.t(.cancel, lang), role: .cancel) { pendingImport = nil }
         } message: { Text(verbatim: L10n.t(.importAsk, lang)) }
-        .alert(Text(verbatim: L10n.t(.eraseAll, lang)), isPresented: $confirmErase) {
-            Button(L10n.t(.eraseAll, lang), role: .destructive) { model.eraseAll() }
+        .alert(Text(verbatim: L10n.t(.loadDemo, lang)), isPresented: $confirmDemo) {
+            Button(L10n.t(.loadDemo, lang), role: .destructive) { model.loadDemo() }
             Button(L10n.t(.cancel, lang), role: .cancel) {}
-        } message: { Text(verbatim: L10n.t(.eraseAsk, lang)) }
+        } message: { Text(verbatim: L10n.t(.loadDemoAsk, lang)) }
+        .alert(Text(verbatim: L10n.t(.startFresh, lang)), isPresented: $confirmFresh) {
+            Button(L10n.t(.startFresh, lang), role: .destructive) { model.startFresh() }
+            Button(L10n.t(.cancel, lang), role: .cancel) {}
+        } message: { Text(verbatim: L10n.t(.startFreshAsk, lang)) }
         .alert(Text(verbatim: message ?? ""), isPresented: Binding(get: { message != nil }, set: { if !$0 { message = nil } })) {
             Button("OK", role: .cancel) { message = nil }
         }
+    }
+
+    /// A way to connect BolKhata to other systems that is not built yet: its name, and "Coming soon" in plain words.
+    private func connect(_ title: S, _ lang: Lang) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(verbatim: L10n.t(title, lang)).foregroundStyle(Theme.ink)
+            Text(verbatim: L10n.t(.comingSoon, lang)).font(.footnote).foregroundStyle(Theme.inkSoft)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
     }
 
     private func field(_ label: String, text: Binding<String>, keyboard: UIKeyboardType = .default) -> some View {
