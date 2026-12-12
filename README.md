@@ -7,7 +7,7 @@ The whole screen is one button. Touch it (katta-katta), say what happened, check
 lavender ₹100 note and a green ₹20 note, in red because goods went out on credit. Then the screen splits in two: ✗ on top, ✓ below.
 Touch ✓ (or say "हाँ") and the ticket is punched and torn off.
 
-Live: **https://bolkhata-app.fly.dev** (open on a phone, then Share › Add to Home Screen). Native iOS app: [`ios/`](ios/README.md).
+Live: **https://bolkhata-in.fly.dev** (open on a phone, then Share › Add to Home Screen). Native iOS app: [`ios/`](ios/README.md).
 
 | First run | The button | Speaking | Check | Saved ticket | Dark | Desktop |
 |---|---|---|---|---|---|---|
@@ -49,7 +49,7 @@ The language engine (deal sensing, commands, numbers and words in all 11 languag
 
 ```bash
 node server.js                    # http://localhost:8080, no dependencies, no keys needed
-fly deploy                        # app bolkhata-app, Singapore; CI deploys every push to main after tests
+fly deploy                        # app bolkhata-in, Singapore; CI deploys every push to main after tests
 fly secrets set SARVAM_API_KEY=... # optional; AI voice and AI listening in 11 languages (server-side only)
 fly secrets set WISPR_API_KEY=... # optional; the key stays on the server, browsers get 1-hour tokens
 bash ios/install.sh               # on a Mac with Xcode signed in and an iPhone connected

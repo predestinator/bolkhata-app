@@ -8,6 +8,6 @@ labels: ops
 
 **Why (what it turns on)**
 
-**Done when** (how to check, e.g. `curl -s https://bolkhata-app.fly.dev/api/config`)
+**Done when** (how to check, e.g. `curl -s https://bolkhata-in.fly.dev/api/config`)
 
-Secrets go into GitHub Actions secrets only (`gh secret set NAME -R Mayaverse-dev/bolkhata-app`). Never paste a value here. See docs/OPS.md.
+Secrets go into GitHub Actions secrets only (`gh secret set NAME -R predestinator/bolkhata-app`). Never paste a value here. See docs/OPS.md.

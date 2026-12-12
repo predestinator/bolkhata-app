@@ -1,6 +1,6 @@
 # BolKhata: 90-second pitch
 
-Open https://bolkhata-app.fly.dev on a phone (or the iOS app). Before going on stage: finish onboarding once (or tap skip), check Settings shows
+Open https://bolkhata-in.fly.dev on a phone (or the iOS app). Before going on stage: finish onboarding once (or tap skip), check Settings shows
 on-device speech as Ready, sound on. If the hall is noisy, Settings › Play demo plays the same story by itself and restores the data after.
 
 | Time | Say or do | What the room sees and hears |

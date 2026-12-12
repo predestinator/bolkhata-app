@@ -9,29 +9,29 @@ Sahil's rule (12 Dec 2026): Grok Bot runs operations (access, logins, accounts, 
 | Accounts and signups (Sarvam, Wispr, Google AI Studio, Apple Developer, POS vendors) | Creates and holds them with Sahil's logins | Says which service and why, in an `ops` issue |
 | API keys and tokens | Puts them into GitHub Actions secrets (below); rotates them | Reads only the secret names; wires the code |
 | Billing and plans | Decides with Sahil; never adds a payment method without his OK | Estimates cost in the issue |
-| fly.io app `bolkhata-app` | Watches health, billing, region, scaling in the dashboard | Code, Dockerfile, fly.toml, CI deploy |
+| fly.io app `bolkhata-in` (account dev@sahilbhalerao.com; the repository variable `FLY_APP` names it) | Watches health, billing, region, scaling in the dashboard | Code, Dockerfile, fly.toml, CI deploy |
 | iPhone installs | Runs or asks the Mac session to run `ios/install.sh`; renews the free profile every 7 days (next: before 19 Dec 2026) or sets up a paid Apple Developer team and TestFlight | install.sh, the app, signing settings in project.yml |
-| GitHub repo `Mayaverse-dev/bolkhata-app` | Issues, labels, access for collaborators | Code on `main`; reviews and merges `grok/*` pull requests |
-| Monitoring and incidents | Uptime check on `https://bolkhata-app.fly.dev/healthz`, alerts to Sahil, first response | Fixes code faults the incident points to |
+| GitHub repo `predestinator/bolkhata-app` | Issues, labels, access for collaborators | Code on `main`; reviews and merges `grok/*` pull requests |
+| Monitoring and incidents | Uptime check on `https://bolkhata-in.fly.dev/healthz`, alerts to Sahil, first response | Fixes code faults the incident points to |
 | Language review, live testing | Files findings as issues or `grok/*` pull requests (docs/GROK.md lanes) | Fixes, merges |
 | Design, UX, architecture, tests | Feedback only | Owns |
 
 ## Handing over a secret
 
-1. `gh secret set NAME -R Mayaverse-dev/bolkhata-app` and paste the value at the prompt (or pipe it from a file). Never in chat, an issue, a commit or a file in the repo.
+1. `gh secret set NAME -R predestinator/bolkhata-app` and paste the value at the prompt (or pipe it from a file). Never in chat, an issue, a commit or a file in the repo.
 2. Push anything to `main`, or re-run the latest "web" workflow: the deploy job copies these into fly secrets and redeploys.
-3. Check `curl -s https://bolkhata-app.fly.dev/api/config`.
+3. Check `curl -s https://bolkhata-in.fly.dev/api/config`.
 
 | Secret | Turns on | Status (12 Dec 2026) |
 |---|---|---|
-| `GEMINI_API_KEY` | Gemini Decisions (pick people, menu items and the spoken language fast), Gemini transcription when Sarvam is absent | Key exists on Sahil's Mac (`~/Downloads/geminidecisions.env`, field "API KEY"); waiting to be stored |
-| `SARVAM_API_KEY` | AI voice in 11 languages, AI listening | Account not created yet |
+| `GEMINI_API_KEY` | Gemini Decisions (pick people, menu items and the spoken language fast), Gemini transcription when Sarvam is absent | Set (shared key) |
+| `SARVAM_API_KEY` | AI voice in 11 languages, AI listening | Not set yet (account on dev@sahilbhalerao.com) |
 | `WISPR_API_KEY` | Wispr Flow speech-to-text | Not set |
-| `FLY_API_TOKEN` | CI deploys | Set |
+| `FLY_API_TOKEN` | CI deploys to `bolkhata-in` | Set |
 
 ## Asking each other for work
 
-GitHub issues on `Mayaverse-dev/bolkhata-app`:
+GitHub issues on `predestinator/bolkhata-app`:
 
 | Label | Meaning | Who picks it up |
 |---|---|---|

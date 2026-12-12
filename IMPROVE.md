@@ -30,8 +30,8 @@ that fits in about 45 minutes, ships it with tests, and moves it to Done with th
 | 12 Dec 2026 | Reminders signed by the owner: last line "— name, 98765 43210" on web and iOS (105 unit tests, e2e checks sheet and WhatsApp text) |
 | 12 Dec 2026 | Day-end ticket: "aaj ka hisaab band karo" / "dukaan band" / "close the day" prints and speaks today's receipt (100 unit tests, 19-group e2e) |
 | 12 Dec 2026 | README and PITCH for v4; GitHub Actions on Node 24 versions (checkout, setup-node, upload-artifact v5) |
-| 12 Dec 2026 | Live at https://bolkhata-app.fly.dev (Singapore; Mumbai takes no new machines). `FLY_API_TOKEN` in the repo: pushes to main deploy after tests |
+| 12 Dec 2026 | Live at https://bolkhata-in.fly.dev (Singapore; Mumbai takes no new machines). `FLY_API_TOKEN` in the repo: pushes to main deploy after tests |
 | 12 Dec 2026 | iOS CI green on the first build: Xcode 27.2, Swift 6.4.2, BUILD SUCCEEDED, 17 Swift tests passed on the simulator |
 | 12 Dec 2026 | Ticket-machine web UX, letter-morph greeting, voice onboarding, punch sounds and haptics, warm palette (88 unit tests, 18-group e2e) |
 | 12 Dec 2026 | Wispr client-token minting on the server; speech client talks to Wispr directly with short-lived tokens |
-| 12 Dec 2026 | Native iOS app written (SwiftUI, SpeechAnalyzer, Foundation Models, Core Haptics, shared JS engine); private repo `Mayaverse-dev/bolkhata-app`; web CI green |
+| 12 Dec 2026 | Native iOS app written (SwiftUI, SpeechAnalyzer, Foundation Models, Core Haptics, shared JS engine); private repo `predestinator/bolkhata-app`; web CI green |

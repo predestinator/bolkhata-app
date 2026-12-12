@@ -94,7 +94,7 @@ final class Server {
     /// The server's address: the one place it is set. An Info.plist value `BKServerURL` (https only) overrides it,
     /// for a staging build.
     static let base: URL = {
-        let fallback = URL(string: "https://bolkhata-app.fly.dev")!
+        let fallback = URL(string: "https://bolkhata-in.fly.dev")!
         guard let raw = Bundle.main.object(forInfoDictionaryKey: "BKServerURL") as? String,
               let url = URL(string: raw), url.scheme == "https", url.host() != nil
         else { return fallback }
