@@ -48,7 +48,7 @@ The app takes these launch arguments for it (`App/LaunchOptions.swift`); without
 
 | Argument | Effect |
 |---|---|
-| `-BKScreen onboarding\|home\|live\|check\|customer\|settings\|dayend\|live-rail\|live-order\|order\|menu` | Opens on that screen. `live` streams a sample sentence onto the live stage with its suggestions, `live-rail` also pins the first one, `check` shows it on the card waiting for "yes"; `live-order` streams a spoken order (restaurant demo), `order` shows it on its ticket with the card for its vague ask, `menu` opens the menu. None opens the microphone. Nothing is spoken aloud and nothing is sent to the server. |
+| `-BKScreen onboarding\|home\|live\|check\|customer\|settings\|dayend\|live-rail\|live-lang\|live-order\|order\|menu` | Opens on that screen. `live` streams a sample sentence onto the live stage with its suggestions, `live-rail` also pins the first one, `live-lang` shows the language probe unsure whether it heard Bengali, `check` shows it on the card waiting for "yes"; `live-order` streams a spoken order (restaurant demo), `order` shows it on its ticket with the card for its vague ask, `menu` opens the menu. None opens the microphone. Nothing is spoken aloud and nothing is sent to the server. |
 | `-BKLang <code>` | The app's language and the default language (`hi`, `ta`, `od-IN` ...). |
 | `-BKDemo kirana\|restaurant` | Replaces the book with the demo shop or the demo restaurant. |
 | `-BKReset 1` | Start fresh first: book, shop details and settings erased. |

@@ -475,5 +475,6 @@ struct V6LaunchOptionsTests {
         #expect(LaunchOptions(arguments: ["BolKhata", "-BKScreen", "live-order"]).screen == .liveOrder)
         #expect(LaunchOptions(arguments: ["BolKhata", "-BKScreen", "order", "-BKDemo", "restaurant"]) == LaunchOptions(screen: .order, demo: "restaurant"))
         #expect(LaunchOptions(arguments: ["BolKhata", "-BKScreen", "menu"]).screen == .menu)
+        #expect(LaunchOptions(arguments: ["BolKhata", "-BKScreen", "live-lang"]).screen == .liveLang)
     }
 }

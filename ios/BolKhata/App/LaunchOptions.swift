@@ -7,13 +7,14 @@ import Foundation
 /// `-BKScroll connect` to scroll Settings down to that section, and `-BKTicket 1` to print the sample deal's ticket.
 /// `live` and `check` show a sample sentence as if it had just been spoken, without the microphone: `live` streams it
 /// in word by word as speech recognition does, `check` shows it on the card waiting for "yes". `live-rail` is `live` with
-/// the first suggestion pinned; `live-order` streams a spoken order (restaurant demo); `order` shows that order on its
+/// the first suggestion pinned, `live-lang` with the language probe unsure whether it heard Bengali; `live-order` streams a spoken order (restaurant demo); `order` shows that order on its
 /// ticket with the card for its vague ask; `menu` opens the menu.
 struct LaunchOptions: Equatable {
     enum Screen: String, CaseIterable, Sendable {
         case onboarding, home, live, check, customer, settings, dayend, menu, order
         case liveRail = "live-rail"
         case liveOrder = "live-order"
+        case liveLang = "live-lang"
     }
 
     var screen: Screen?
@@ -144,6 +145,7 @@ extension AppModel {
         case .live: showSample(onCard: false)
         case .check: showSample(onCard: true)
         case .liveRail: showSample(onCard: false, pin: true)
+        case .liveLang: showSample(onCard: false, probe: .bn)
         case .liveOrder: showSampleOrder(live: true)
         case .order: showSampleOrder(live: false)
         case .menu: path = [.menu]
@@ -171,7 +173,7 @@ extension AppModel {
 
     /// The sample sentence on screen as if just spoken: on the live stage, streaming in a word at a time, or on the
     /// check card with the deal filled in. The microphone is never opened.
-    private func showSample(onCard: Bool, pin: Bool = false) {
+    private func showSample(onCard: Bool, pin: Bool = false, probe: Lang? = nil) {
         let said = SampleSentence.text(lang)
         let words = said.split(separator: " ").map(String.init)
         if onCard {
@@ -214,6 +216,11 @@ extension AppModel {
                 if !own {
                     self.sense = self.engine.sense(SampleSentence.command, uiLang: .hi, hints: self.live.hints, restaurant: false)
                 }
+            }
+            // The language probe answers, unsure: the language being confirmed shows by the kind, nothing switches.
+            if let probe, self.listening == .listening {
+                try? await Task.sleep(for: .seconds(2))
+                self.live.langHeard(probe, prob: 0.6, ms: 2500)
             }
         }
     }

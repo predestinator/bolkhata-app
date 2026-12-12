@@ -88,6 +88,12 @@ for l in $LANGS; do
   done
 done
 
+# The language probe unsure (Bengali at 0.6) while Hindi is spoken: the language being confirmed shows, quietly.
+for l in hi en; do
+  # shellcheck disable=SC2046
+  shot "live-lang-$l" 7 $(args_for live-lang "$l")
+done
+
 # A spoken order on the live stage (restaurant demo): dishes on the rail and the ticket.
 for l in hi ta ml en; do
   # shellcheck disable=SC2046
