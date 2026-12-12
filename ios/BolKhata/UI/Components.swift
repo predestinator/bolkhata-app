@@ -234,6 +234,23 @@ struct PunchStyle: ButtonStyle {
     }
 }
 
+/// A short label that has to stay whole, such as a button's one word: on one line at its own size if it fits, else
+/// on one line a size smaller, else on two lines. Never shrunk by scaling, which cuts the tops off Indian vowel signs,
+/// and broken mid-word only when nothing else fits.
+struct FitLabel: View {
+    let text: String
+    var font: Font = .subheadline.weight(.bold)
+    var smaller: Font = .caption.weight(.bold)
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            Text(verbatim: text).font(font).lineLimit(1).fixedSize()
+            Text(verbatim: text).font(smaller).lineLimit(1).fixedSize()
+            Text(verbatim: text).font(smaller).multilineTextAlignment(.center).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
 /// For buttons as big as the screen (the counter, the answer area, the save and cancel halves): they darken a little
 /// under the thumb but never change size, so nothing on the screen shifts when it is tapped.
 struct PressStyle: ButtonStyle {

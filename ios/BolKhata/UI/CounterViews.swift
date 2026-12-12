@@ -34,6 +34,9 @@ struct RootView: View {
             if phase != .active && model.listening == .listening { Task { await model.cancelListening() } }
         }
         .fontDesign(.rounded)
+        // Indian scripts reach above and below the Latin line; a little more leading everywhere keeps two lines of
+        // Kannada or Malayalam from touching. Text that sets its own spacing keeps it.
+        .lineSpacing(model.lang.extraLineSpacing)
         .environment(\.locale, model.lang.locale)
     }
 
@@ -152,9 +155,7 @@ struct HomeView: View {
         } label: {
             VStack(spacing: 4) {
                 Image(systemName: symbol).font(.title2)
-                // Two lines rather than shrinking: shrunk Indian scripts lose the tops of their vowel signs.
-                Text(verbatim: label).font(.footnote.weight(.semibold)).multilineTextAlignment(.center).lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
+                FitLabel(text: label, font: .footnote.weight(.semibold), smaller: .caption2.weight(.semibold))
             }
             .foregroundStyle(Theme.ink)
             .frame(maxWidth: .infinity, minHeight: 58)

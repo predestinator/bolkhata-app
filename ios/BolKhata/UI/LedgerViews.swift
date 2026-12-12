@@ -192,8 +192,8 @@ struct CustomerView: View {
         } label: {
             VStack(spacing: 6) {
                 Image(systemName: symbol).font(.title2.weight(.bold))
-                Text(verbatim: label).font(.subheadline.weight(.bold)).multilineTextAlignment(.center).lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
+                FitLabel(text: label, font: .subheadline.weight(.bold), smaller: .caption.weight(.bold))
+                    .padding(.horizontal, 4)
             }
             .foregroundStyle(disabled ? Theme.line : color)
             .frame(maxWidth: .infinity, minHeight: 74)

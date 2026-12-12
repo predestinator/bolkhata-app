@@ -54,3 +54,5 @@ The app takes these launch arguments for it (`App/LaunchOptions.swift`); without
 | `-BKReset 1` | Start fresh first: book, shop details and settings erased. |
 | `-BKStep shop\|owner\|upi\|done` | Set-up opens on that question. |
 | `-BKReply 1` | Shows a reply as after a save. |
+| `-BKTicket 1` | Prints the ticket of the sample deal (nothing is written to the book). |
+| `-BKScroll connect` | Scrolls Settings down to Connect. |

@@ -24,8 +24,20 @@ struct OnboardingView: View {
             prompt(lang)
             switch mode {
             case .languages:
-                languages(lang)
-                answerButton(lang, compact: true)
+                // All eleven languages in view and the answer button filling the rest; when the type is too large
+                // for that, the grid scrolls above a fixed band.
+                ViewThatFits(in: .vertical) {
+                    VStack(spacing: 0) {
+                        languageGrid(lang)
+                        answerButton(lang, band: .grows)
+                    }
+                    VStack(spacing: 0) {
+                        ScrollView { languageGrid(lang) }
+                            .scrollBounceBehavior(.basedOnSize)
+                            .frame(maxHeight: .infinity)
+                        answerButton(lang, band: .fixed)
+                    }
+                }
                 bottomBar(lang)
             case .done:
                 MorphGreeting(startLang: lang.rawValue)
@@ -69,7 +81,7 @@ struct OnboardingView: View {
                 .padding(24)
                 Spacer(minLength: 0)
             case .ask:
-                answerButton(lang, compact: false)
+                answerButton(lang, band: .whole)
                     .padding(.top, 20)
                 bottomBar(lang)
             }
@@ -138,40 +150,39 @@ struct OnboardingView: View {
         .frame(maxWidth: .infinity)
     }
 
-    /// Eleven languages, each in its own script: a grid that scrolls when the type is large, so the answer button
-    /// stays in reach.
-    private func languages(_ lang: Lang) -> some View {
-        ScrollView {
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 100), spacing: 10)], spacing: 10) {
-                ForEach(Lang.allCases) { l in
-                    Button {
-                        model.play(.tick)
-                        choose(l)
-                    } label: {
-                        Text(verbatim: l.nativeName)
-                            .font(.title3.weight(.bold))
-                            .multilineTextAlignment(.center)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .padding(.vertical, 12)
-                            .padding(.horizontal, 6)
-                            .frame(maxWidth: .infinity, minHeight: 60)
-                            .foregroundStyle(l == lang ? Theme.onAccent : Theme.ink)
-                            .background(RoundedRectangle(cornerRadius: 16).fill(l == lang ? Theme.accent : Theme.paper))
-                    }
-                    .buttonStyle(PunchStyle())
-                    .accessibilityLabel(Text(verbatim: l == .en ? l.nativeName : "\(l.nativeName), \(l.englishName)"))
+    /// Eleven languages, each in its own script.
+    private func languageGrid(_ lang: Lang) -> some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 100), spacing: 10)], spacing: 10) {
+            ForEach(Lang.allCases) { l in
+                Button {
+                    model.play(.tick)
+                    choose(l)
+                } label: {
+                    Text(verbatim: l.nativeName)
+                        .font(.title3.weight(.bold))
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.vertical, 12)
+                        .padding(.horizontal, 6)
+                        .frame(maxWidth: .infinity, minHeight: 60)
+                        .foregroundStyle(l == lang ? Theme.onAccent : Theme.ink)
+                        .background(RoundedRectangle(cornerRadius: 16).fill(l == lang ? Theme.accent : Theme.paper))
                 }
+                .buttonStyle(PunchStyle())
+                .accessibilityLabel(Text(verbatim: l == .en ? l.nativeName : "\(l.nativeName), \(l.englishName)"))
             }
-            .padding(.horizontal, 20)
-            .padding(.vertical, 12)
         }
-        .scrollBounceBehavior(.basedOnSize)
-        .frame(maxHeight: .infinity)
+        .padding(.horizontal, 20)
+        .padding(.vertical, 12)
     }
+
+    /// How much of the screen the answer button takes: all that is left (`grows`, `whole`) or a fixed band.
+    private enum Band { case grows, fixed, whole }
 
     /// Tap and say the answer. Under the language grid it is a band; on the other questions it is the whole lower
     /// screen. While listening, the words appear in it as they are heard, in a space that does not change size.
-    private func answerButton(_ lang: Lang, compact: Bool) -> some View {
+    private func answerButton(_ lang: Lang, band: Band) -> some View {
+        let compact = band != .whole
         let listening = model.listening == .listening
         let words = listening ? (model.liveText.isEmpty ? L10n.t(.listening, lang) : model.liveText) : L10n.t(.obTapToAnswer, lang)
         return Button { Task { await listen() } } label: {
@@ -189,9 +200,9 @@ struct OnboardingView: View {
                     .animation(nil, value: words)
             }
             .foregroundStyle(Theme.onAccent)
-            .frame(maxWidth: .infinity, maxHeight: compact ? nil : .infinity)
-            .frame(height: compact ? 150 : nil)
-            .frame(minHeight: compact ? nil : 220)
+            .frame(maxWidth: .infinity, maxHeight: band == .fixed ? nil : .infinity)
+            .frame(height: band == .fixed ? 150 : nil)
+            .frame(minHeight: band == .grows ? 150 : band == .whole ? 220 : nil)
             .background(Theme.accent)
             .contentShape(Rectangle())
         }

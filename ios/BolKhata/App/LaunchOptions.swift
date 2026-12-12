@@ -3,7 +3,7 @@ import Foundation
 /// Launch arguments for screenshots on CI (docs/CONTRACTS-v6.md, iOS section):
 /// `-BKScreen onboarding|home|live|check|customer|settings|dayend`, `-BKLang <code>`, `-BKDemo kirana`, `-BKReset 1`,
 /// `-BKStep lang|shop|owner|upi|done` to open set-up on a later question, and `-BKReply 1` to show a reply as after a save,
-/// and `-BKScroll connect` to scroll Settings down to that section.
+/// `-BKScroll connect` to scroll Settings down to that section, and `-BKTicket 1` to print the sample deal's ticket.
 /// `live` and `check` show a sample sentence as if it had just been spoken, without the microphone: `live` streams it
 /// in word by word as speech recognition does, `check` shows it on the card waiting for "yes".
 struct LaunchOptions: Equatable {
@@ -16,11 +16,12 @@ struct LaunchOptions: Equatable {
     var step: OnboardingView.Step?
     var reply = false
     var scroll: String?
+    var ticket = false
 
-    var isEmpty: Bool { screen == nil && lang == nil && demo == nil && !reset && step == nil && !reply && scroll == nil }
+    var isEmpty: Bool { screen == nil && lang == nil && demo == nil && !reset && step == nil && !reply && scroll == nil && !ticket }
 
     init(screen: Screen? = nil, lang: Lang? = nil, demo: String? = nil, reset: Bool = false, step: OnboardingView.Step? = nil, reply: Bool = false,
-         scroll: String? = nil) {
+         scroll: String? = nil, ticket: Bool = false) {
         self.screen = screen
         self.lang = lang
         self.demo = demo
@@ -28,6 +29,7 @@ struct LaunchOptions: Equatable {
         self.step = step
         self.reply = reply
         self.scroll = scroll
+        self.ticket = ticket
     }
 
     /// Reads `-Key value` pairs from the process arguments; anything unknown is ignored.
@@ -43,7 +45,8 @@ struct LaunchOptions: Equatable {
                   reset: flag("BKReset"),
                   step: value("BKStep").flatMap(OnboardingView.Step.init(name:)),
                   reply: flag("BKReply"),
-                  scroll: value("BKScroll"))
+                  scroll: value("BKScroll"),
+                  ticket: flag("BKTicket"))
     }
 }
 
@@ -112,6 +115,18 @@ extension AppModel {
         case .check: showSample(onCard: true)
         }
         if o.reply { showSampleReply() }
+        if o.ticket { showSampleTicket() }
+    }
+
+    /// The ticket that prints after saving the sample deal (nothing is written to the book).
+    private func showSampleTicket() {
+        guard let c = ledger.customer(id: "c1") ?? ledger.customers().first else { return }
+        let cmd = readable(SampleSentence.text(lang))
+        let items = cmd.items ?? []
+        let note = items.map(\.label).joined(separator: ", ")
+        ticket = Ticket(serial: ledger.entries().count + 1, kind: .credit, amount: 250, note: note,
+                        cat: engine.categorize(type: .credit, items: items, note: note, raw: SampleSentence.command), at: .now,
+                        customerId: c.id, dueAfter: c.balance + 250, shop: profile.shop, isNewCustomer: false)
     }
 
     /// The reply after saving the sample deal: "₹250 credit written for Ramesh Patil. Now due ₹…".

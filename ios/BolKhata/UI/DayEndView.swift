@@ -15,6 +15,8 @@ struct DayEndView: View {
 
     @State private var printout: Printout?
     @State private var failed = false
+    /// The receipt has fed out of the machine.
+    @State private var fed = false
     @ScaledMetric(relativeTo: .largeTitle) private var sideAmount: CGFloat = 36
     @ScaledMetric(relativeTo: .largeTitle) private var dueAmount: CGFloat = 54
     @ScaledMetric(relativeTo: .body) private var faceColumn: CGFloat = 84
@@ -34,7 +36,11 @@ struct DayEndView: View {
                 VStack(spacing: 18) {
                     if let p = printout {
                         spoken(p)
-                        receipt(p).transition(printing)
+                        receipt(p)
+                            // Fed out of a slot at its own top edge: it slides down from inside its frame and never
+                            // passes over the summary above it. The mask leaves room at the sides and below for the shadow.
+                            .visualEffect { [fed] content, proxy in content.offset(y: fed ? 0 : -proxy.size.height) }
+                            .mask { Rectangle().padding(.horizontal, -30).padding(.bottom, -40) }
                         actions(p)
                     } else if failed {
                         ContentUnavailableView(L10n.t(.dayEndFailed, lang), systemImage: "storefront")
@@ -65,11 +71,16 @@ struct DayEndView: View {
         failed = false
         // The first time the receipt feeds out of the machine; later changes to the book only update it.
         let first = printout == nil
-        withAnimation(first && !reduceMotion ? .timingCurve(0.2, 0.9, 0.3, 1, duration: 0.8) : nil) { printout = next }
-    }
-
-    private var printing: AnyTransition {
-        reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity)
+        printout = next
+        guard first else { return }
+        if reduceMotion {
+            fed = true
+            return
+        }
+        Task {
+            try? await Task.sleep(for: .milliseconds(60))
+            withAnimation(.timingCurve(0.2, 0.9, 0.3, 1, duration: 0.8)) { fed = true }
+        }
     }
 
     /// Label beside amount; stacked at the largest text sizes so neither is cut.
