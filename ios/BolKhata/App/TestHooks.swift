@@ -8,6 +8,11 @@ import Foundation
 enum TestHooks {
     static let start = "com.sahilbhalerao.bolkhata.hold.start"
     static let end = "com.sahilbhalerao.bolkhata.hold.end"
+    /// Plays Documents/inject.wav (16 kHz mono 16-bit PCM WAV) into the stream as one held sentence, with the microphone
+    /// shut meanwhile: a test line without the room (voice-qa at a noisy venue heard the people around it).
+    static let inject = "com.sahilbhalerao.bolkhata.inject"
+    /// True while a file is being played in: the microphone's frames are dropped.
+    static var injecting = false
     private static weak var model: AppModel?
     private static var installed = false
 
@@ -25,6 +30,43 @@ enum TestHooks {
                 }
             }, name as CFString, nil, .deliverImmediately)
         }
+        CFNotificationCenterAddObserver(center, nil, { _, _, _, _, _ in
+            Task { @MainActor in await TestHooks.playInject() }
+        }, inject as CFString, nil, .deliverImmediately)
+    }
+
+    /// The PCM samples of a WAV file (its `data` chunk), or nil.
+    nonisolated static func pcm(wav: Data) -> Data? {
+        guard wav.count > 12, String(decoding: wav[0..<4], as: UTF8.self) == "RIFF" else { return nil }
+        var i = 12
+        while i + 8 <= wav.count {
+            let id = String(decoding: wav[i..<i + 4], as: UTF8.self)
+            let size = Int(wav[i + 4]) | Int(wav[i + 5]) << 8 | Int(wav[i + 6]) << 16 | Int(wav[i + 7]) << 24
+            if id == "data" { return wav.subdata(in: (i + 8)..<min(wav.count, i + 8 + size)) }
+            i += 8 + size + (size & 1)
+        }
+        return nil
+    }
+
+    static func playInject() async {
+        guard let m = model, !injecting else { return }
+        let url = URL.documentsDirectory.appending(path: "inject.wav")
+        guard let wav = try? Data(contentsOf: url), let pcm = pcm(wav: wav) else {
+            blog("test.inject", .warn, ["error": "no inject.wav"]); return
+        }
+        injecting = true
+        defer { injecting = false }
+        blog("test.inject", .debug, ["bytes": pcm.count])
+        m.holdBegan()
+        var off = 0
+        let frame = 3200 // 100 ms
+        while off < pcm.count {
+            m.stream.send(audio: pcm.subdata(in: off..<min(pcm.count, off + frame)))
+            off += frame
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        for _ in 0..<5 { m.stream.send(audio: Data(count: frame)); try? await Task.sleep(for: .milliseconds(100)) }
+        m.holdEnded()
     }
 }
 #endif

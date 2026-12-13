@@ -73,6 +73,9 @@ extension AppModel {
     /// One 100 ms frame from the microphone. Not while the app speaks, nor for 400 ms after (its echo).
     private func streamAudio(_ frame: Data) {
         guard muteDepth == 0, !echo.deaf(at: .now) else { return }
+        #if DEBUG
+        if TestHooks.injecting { return } // a test file is being played in instead
+        #endif
         stream.send(audio: frame)
     }
 
