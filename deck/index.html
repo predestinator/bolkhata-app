@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BolKhata: the shop’s khata, spoken</title>
+<meta name="description" content="BolKhata, a voice-first ledger and order app for Indian shops. Competition deck: live link, stack, APIs, what is different.">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<style>
+:root { --ground:#F5F0E8; --paper:#FFFCF7; --sunk:#ECE3D5; --line:#DDD0BD; --ink:#2A1E17; --mute:#6E5D50;
+  --accent:#C15F3C; --credit:#B23A2E; --payment:#3F7D4E; --accent-light:#E58B68; --cream:#F5F0E8; --cream-mute:#C9B8A6;
+  color-scheme: light; }
+* { box-sizing: border-box; }
+html, body { margin: 0; background: #1A1411; }
+body { font-family: "Noto Sans", "Segoe UI", system-ui, -apple-system, Roboto, "Nirmala UI", sans-serif; color: var(--ink);
+  -webkit-text-size-adjust: 100%; }
+.deck { display: grid; gap: 24px; justify-items: center; padding: 24px 0; }
+.slide { --u: calc(100cqw / 1600); container-type: size; width: min(100vw, calc(100svh * 16 / 9)); aspect-ratio: 16 / 9;
+  background: var(--ground); overflow: hidden; position: relative; print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+.slide.dark { background: var(--ink); color: var(--cream); }
+.in { position: absolute; inset: 0; padding: calc(64 * var(--u)) calc(88 * var(--u)); }
+h1, h2, h3, p, ul, ol, dl, dd, figure { margin: 0; }
+h2 { font-size: calc(60 * var(--u)); line-height: 1.1; font-weight: 750; letter-spacing: -0.01em; margin-bottom: calc(40 * var(--u)); }
+h3 { font-size: calc(34 * var(--u)); line-height: 1.2; font-weight: 700; }
+a { color: inherit; text-underline-offset: 0.12em; text-decoration-thickness: 0.06em; }
+ul { padding: 0; list-style: none; }
+.points li { font-size: calc(32 * var(--u)); line-height: 1.35; padding-left: calc(34 * var(--u)); position: relative; }
+.points li + li { margin-top: calc(24 * var(--u)); }
+.points li::before { content: ""; position: absolute; left: 0; top: 0.55em; width: calc(12 * var(--u)); height: calc(12 * var(--u)); border-radius: 50%; background: var(--accent); }
+.points.small li { font-size: calc(28 * var(--u)); }
+.points.small li + li { margin-top: calc(16 * var(--u)); }
+
+/* 1 title */
+.title-grid { display: grid; grid-template-columns: 1fr auto; gap: calc(80 * var(--u)); align-items: center; height: calc(680 * var(--u)); }
+.brand { font-size: calc(160 * var(--u)); line-height: 1; font-weight: 800; letter-spacing: -0.02em; }
+.sub { font-size: calc(54 * var(--u)); margin-top: calc(24 * var(--u)); font-weight: 600; }
+.line { font-size: calc(42 * var(--u)); margin-top: calc(12 * var(--u)); color: var(--accent-light); }
+.big-link { font-size: calc(68 * var(--u)); font-weight: 750; margin-top: calc(64 * var(--u)); }
+.qr { width: calc(330 * var(--u)); background: #fff; border-radius: calc(16 * var(--u)); padding: calc(18 * var(--u)); }
+.qr svg { display: block; width: 100%; height: auto; }
+.foot { font-size: calc(24 * var(--u)); color: var(--cream-mute); }
+
+/* 2 problem */
+.problem-grid { display: grid; grid-template-columns: calc(560 * var(--u)) 1fr; gap: calc(88 * var(--u)); align-items: start; margin-top: calc(40 * var(--u)); }
+.huge { font-size: calc(200 * var(--u)); line-height: 0.95; font-weight: 800; color: var(--credit); letter-spacing: -0.02em; }
+.huge-label { font-size: calc(30 * var(--u)); line-height: 1.35; margin-top: calc(20 * var(--u)); color: var(--mute); }
+
+.source { font-size: calc(22 * var(--u)); line-height: 1.35; margin-top: calc(28 * var(--u)); color: var(--mute); }
+
+/* 3 flow */
+.flow { list-style: none; padding: 0; display: grid; grid-template-columns: repeat(3, 1fr); gap: calc(48 * var(--u)); counter-reset: step; }
+.flow li { counter-increment: step; background: var(--paper); border: 1px solid var(--line); border-radius: calc(16 * var(--u)); padding: calc(32 * var(--u)); }
+.flow h3 { font-size: calc(40 * var(--u)); }
+.flow h3::before { content: counter(step) ". "; color: var(--accent); }
+.flow p { font-size: calc(28 * var(--u)); line-height: 1.4; margin-top: calc(14 * var(--u)); }
+.also { margin-top: calc(48 * var(--u)); }
+.also h3 { font-size: calc(30 * var(--u)); color: var(--mute); font-weight: 600; margin-bottom: calc(12 * var(--u)); }
+.also li { font-size: calc(30 * var(--u)); line-height: 1.45; }
+
+/* 4 shots */
+.s-shots .in { padding-top: calc(52 * var(--u)); }
+.s-shots h2 { margin-bottom: calc(10 * var(--u)); }
+.lede { font-size: calc(30 * var(--u)); color: var(--mute); }
+.shots { display: grid; grid-template-columns: repeat(4, calc(262 * var(--u))); justify-content: space-between; margin-top: calc(28 * var(--u)); }
+.shots img { display: block; width: 100%; height: auto; border-radius: calc(26 * var(--u)); border: 1px solid var(--line); background: var(--paper); }
+.shots figcaption { font-size: calc(24 * var(--u)); line-height: 1.3; margin-top: calc(12 * var(--u)); }
+
+/* 5 two */
+.two { display: grid; grid-template-columns: calc(560 * var(--u)) 1fr; gap: calc(64 * var(--u)); align-items: start; }
+.two h3 { margin-bottom: calc(24 * var(--u)); }
+.panel { background: var(--sunk); border-radius: calc(16 * var(--u)); padding: calc(36 * var(--u)); }
+
+/* 6 diagram */
+.arrows { position: absolute; inset: 0; width: 100%; height: 100%; }
+.box { position: absolute; background: var(--paper); border: 2px solid var(--line); border-radius: calc(14 * var(--u)); padding: calc(20 * var(--u)) calc(24 * var(--u)); }
+.box h3 { font-size: calc(27 * var(--u)); line-height: 1.2; }
+.box p { font-size: calc(22 * var(--u)); line-height: 1.35; color: var(--mute); margin-top: calc(8 * var(--u)); }
+.box-llm, .box-stt { border-color: var(--accent); }
+.diagram-notes { position: absolute; left: calc(960 * var(--u)); top: calc(600 * var(--u)); width: calc(560 * var(--u)); }
+.diagram-notes li { font-size: calc(24 * var(--u)); line-height: 1.4; color: var(--mute); }
+.diagram-notes li + li { margin-top: calc(12 * var(--u)); }
+
+/* 7 table */
+.stack { border-collapse: collapse; width: 100%; }
+.stack th, .stack td { text-align: left; vertical-align: top; padding: calc(18 * var(--u)) 0; border-bottom: 1px solid var(--line); line-height: 1.35; }
+.stack tr:last-child th, .stack tr:last-child td { border-bottom: 0; }
+.stack th { width: calc(300 * var(--u)); font-size: calc(28 * var(--u)); color: var(--accent); font-weight: 700; padding-right: calc(24 * var(--u)); }
+.stack td { font-size: calc(28 * var(--u)); }
+
+/* 8 usp */
+.usp { display: grid; grid-template-columns: 1fr 1fr; gap: calc(52 * var(--u)) calc(88 * var(--u)); }
+.usp h3 { font-size: calc(38 * var(--u)); }
+.usp p { font-size: calc(28 * var(--u)); line-height: 1.4; margin-top: calc(12 * var(--u)); }
+
+/* 9 numbers */
+.stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: calc(56 * var(--u)) calc(72 * var(--u)); margin: 0; }
+.stats dt { font-size: calc(104 * var(--u)); line-height: 1; font-weight: 800; color: var(--accent); letter-spacing: -0.02em; }
+.stats dd { font-size: calc(25 * var(--u)); line-height: 1.35; margin-top: calc(14 * var(--u)); color: var(--ink); }
+
+/* 10 links */
+.links { margin: 0; display: grid; gap: calc(36 * var(--u)); }
+.links dt { font-size: calc(28 * var(--u)); color: var(--cream-mute); }
+.links dd { font-size: calc(54 * var(--u)); font-weight: 700; margin-top: calc(4 * var(--u)); }
+.builder { font-size: calc(32 * var(--u)); margin-top: calc(52 * var(--u)); }
+.download { display: inline-block; margin-top: calc(32 * var(--u)); font-size: calc(32 * var(--u)); font-weight: 700; text-decoration: none;
+  background: var(--accent); color: #FFF8F0; padding: calc(18 * var(--u)) calc(32 * var(--u)); border-radius: calc(12 * var(--u)); }
+.download:focus-visible, a:focus-visible { outline: 3px solid var(--accent-light); outline-offset: 4px; }
+
+/* One slide at a time when deck.js runs; without it the slides stack and scroll. */
+.js body { overflow: hidden; }
+.js .deck { height: 100svh; place-items: center; padding: 0; touch-action: pan-y pinch-zoom; }
+.js .slide { display: none; grid-area: 1 / 1; }
+.js .slide.on { display: block; }
+.count { position: fixed; right: 16px; bottom: 10px; margin: 0; font: 14px/1 system-ui, sans-serif; color: #C9B8A6; }
+
+@page { size: 13.333in 7.5in; margin: 0; }
+@media print {
+  html, body, .js body { background: none; overflow: visible; }
+  .deck, .js .deck { display: block; height: auto; padding: 0; }
+  .slide, .js .slide { display: block; width: 13.333in; height: 7.5in; aspect-ratio: auto; break-after: page; }
+  .count { display: none; }
+}
+</style>
+<script src="deck.js" defer></script>
+</head>
+<body>
+<main class="deck">
+<section class="slide s-title dark" id="s1" aria-label="Slide 1 of 10">
+  <div class="in">
+    <div class="title-grid">
+      <div>
+        <h1 class="brand">BolKhata</h1>
+        <p class="sub">The shop’s khata, spoken.</p>
+        <p class="line">Say it. It’s written.</p>
+        <p class="big-link"><a href="https://bolkhata-in.fly.dev">bolkhata-in.fly.dev</a></p>
+      </div>
+      <div class="qr"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 33 33" shape-rendering="crispEdges" role="img" aria-label="QR code for https://bolkhata-in.fly.dev"><rect width="33" height="33" fill="#fff"/><path fill="#2A1E17" d="M2 2h7v1h-7zM10 2h1v1h-1zM17 2h3v1h-3zM21 2h2v1h-2zM24 2h7v1h-7zM2 3h1v1h-1zM8 3h1v1h-1zM10 3h1v1h-1zM13 3h1v1h-1zM16 3h2v1h-2zM19 3h1v1h-1zM22 3h1v1h-1zM24 3h1v1h-1zM30 3h1v1h-1zM2 4h1v1h-1zM4 4h3v1h-3zM8 4h1v1h-1zM11 4h1v1h-1zM13 4h5v1h-5zM20 4h3v1h-3zM24 4h1v1h-1zM26 4h3v1h-3zM30 4h1v1h-1zM2 5h1v1h-1zM4 5h3v1h-3zM8 5h1v1h-1zM10 5h3v1h-3zM18 5h4v1h-4zM24 5h1v1h-1zM26 5h3v1h-3zM30 5h1v1h-1zM2 6h1v1h-1zM4 6h3v1h-3zM8 6h1v1h-1zM12 6h2v1h-2zM15 6h1v1h-1zM21 6h1v1h-1zM24 6h1v1h-1zM26 6h3v1h-3zM30 6h1v1h-1zM2 7h1v1h-1zM8 7h1v1h-1zM12 7h2v1h-2zM16 7h1v1h-1zM19 7h3v1h-3zM24 7h1v1h-1zM30 7h1v1h-1zM2 8h7v1h-7zM10 8h1v1h-1zM12 8h1v1h-1zM14 8h1v1h-1zM16 8h1v1h-1zM18 8h1v1h-1zM20 8h1v1h-1zM22 8h1v1h-1zM24 8h7v1h-7zM10 9h1v1h-1zM15 9h2v1h-2zM19 9h1v1h-1zM21 9h1v1h-1zM2 10h1v1h-1zM4 10h2v1h-2zM7 10h3v1h-3zM11 10h1v1h-1zM14 10h3v1h-3zM18 10h4v1h-4zM24 10h1v1h-1zM27 10h1v1h-1zM29 10h2v1h-2zM2 11h2v1h-2zM5 11h3v1h-3zM10 11h3v1h-3zM14 11h1v1h-1zM17 11h2v1h-2zM20 11h7v1h-7zM30 11h1v1h-1zM3 12h1v1h-1zM8 12h1v1h-1zM10 12h1v1h-1zM12 12h1v1h-1zM16 12h2v1h-2zM19 12h2v1h-2zM22 12h1v1h-1zM24 12h1v1h-1zM26 12h1v1h-1zM28 12h2v1h-2zM2 13h1v1h-1zM4 13h4v1h-4zM11 13h1v1h-1zM15 13h3v1h-3zM22 13h1v1h-1zM24 13h1v1h-1zM26 13h1v1h-1zM30 13h1v1h-1zM2 14h1v1h-1zM4 14h1v1h-1zM6 14h1v1h-1zM8 14h1v1h-1zM14 14h1v1h-1zM18 14h2v1h-2zM21 14h1v1h-1zM27 14h2v1h-2zM3 15h3v1h-3zM7 15h1v1h-1zM9 15h2v1h-2zM15 15h1v1h-1zM19 15h1v1h-1zM21 15h2v1h-2zM24 15h1v1h-1zM28 15h3v1h-3zM2 16h2v1h-2zM7 16h3v1h-3zM12 16h3v1h-3zM16 16h1v1h-1zM20 16h2v1h-2zM24 16h1v1h-1zM28 16h3v1h-3zM3 17h2v1h-2zM6 17h2v1h-2zM9 17h2v1h-2zM13 17h3v1h-3zM17 17h1v1h-1zM21 17h2v1h-2zM25 17h1v1h-1zM29 17h1v1h-1zM2 18h1v1h-1zM5 18h9v1h-9zM20 18h4v1h-4zM25 18h3v1h-3zM29 18h1v1h-1zM3 19h1v1h-1zM7 19h1v1h-1zM10 19h3v1h-3zM14 19h2v1h-2zM20 19h1v1h-1zM22 19h2v1h-2zM25 19h1v1h-1zM27 19h3v1h-3zM2 20h1v1h-1zM4 20h3v1h-3zM8 20h1v1h-1zM11 20h1v1h-1zM13 20h1v1h-1zM19 20h1v1h-1zM22 20h1v1h-1zM25 20h1v1h-1zM28 20h1v1h-1zM4 21h3v1h-3zM10 21h1v1h-1zM14 21h1v1h-1zM17 21h3v1h-3zM22 21h1v1h-1zM26 21h1v1h-1zM28 21h1v1h-1zM3 22h2v1h-2zM8 22h3v1h-3zM13 22h1v1h-1zM15 22h1v1h-1zM17 22h1v1h-1zM22 22h7v1h-7zM10 23h1v1h-1zM13 23h5v1h-5zM19 23h2v1h-2zM22 23h1v1h-1zM26 23h5v1h-5zM2 24h7v1h-7zM10 24h1v1h-1zM15 24h1v1h-1zM18 24h1v1h-1zM20 24h3v1h-3zM24 24h1v1h-1zM26 24h2v1h-2zM29 24h1v1h-1zM2 25h1v1h-1zM8 25h1v1h-1zM10 25h1v1h-1zM13 25h2v1h-2zM18 25h2v1h-2zM22 25h1v1h-1zM26 25h2v1h-2zM29 25h1v1h-1zM2 26h1v1h-1zM4 26h3v1h-3zM8 26h1v1h-1zM16 26h2v1h-2zM22 26h5v1h-5zM28 26h3v1h-3zM2 27h1v1h-1zM4 27h3v1h-3zM8 27h1v1h-1zM10 27h1v1h-1zM13 27h4v1h-4zM18 27h2v1h-2zM21 27h3v1h-3zM25 27h3v1h-3zM29 27h1v1h-1zM2 28h1v1h-1zM4 28h3v1h-3zM8 28h1v1h-1zM10 28h2v1h-2zM13 28h2v1h-2zM17 28h2v1h-2zM22 28h1v1h-1zM25 28h1v1h-1zM28 28h1v1h-1zM30 28h1v1h-1zM2 29h1v1h-1zM8 29h1v1h-1zM13 29h1v1h-1zM18 29h1v1h-1zM22 29h2v1h-2zM27 29h1v1h-1zM29 29h1v1h-1zM2 30h7v1h-7zM10 30h2v1h-2zM17 30h3v1h-3zM22 30h2v1h-2zM25 30h1v1h-1zM29 30h1v1h-1z"/></svg></div>
+    </div>
+    <p class="foot">Wispr x Scalar, 13 December 2026. Sahil Bhalerao.</p></div>
+</section>
+<section class="slide s-problem" id="s2" aria-label="Slide 2 of 10">
+  <div class="in">
+    <h2>Udhaar still lives in a paper book</h2>
+    <div class="problem-grid">
+      <div><p class="huge">63M</p><p class="huge-label">small businesses in India. At the kirana counter, credit (udhaar) is still written in a notebook.</p><p class="source">Source: Ministry of MSME, NSS 73rd round (2015-16): 633.88 lakh MSMEs.</p></div>
+      <ul class="points"><li>The owner serves three people at once. Writing waits, and entries get missed.</li><li>Many owners read little. The paper book works because it asks nothing of them.</li><li>Ledger apps ask for typing, in English, on small keys.</li></ul>
+    </div></div>
+</section>
+<section class="slide s-flow" id="s3" aria-label="Slide 3 of 10">
+  <div class="in">
+    <h2>From a spoken sentence to a saved entry</h2>
+    <ol class="flow"><li><h3>Speak</h3><p>In any of 11 Indian languages, mixed the way people talk: “Ramesh ko do sau udhaar”.</p></li><li><h3>See it</h3><p>The entry builds on screen while you talk: the customer’s face, a credit or paid arrow, the amount as notes.</p></li><li><h3>Say haan</h3><p>“Haan” or a tap saves it to the book on the phone. “Nahi” clears it.</p></li></ol>
+    <div class="also"><h3>Also by voice</h3><ul class=""><li>Questions: “kisse kitne lene baaki hain?” is answered on screen and out loud.</li><li>WhatsApp reminders and receipts with a UPI pay link.</li><li>Restaurant orders: “do masala dosa”.</li></ul></div></div>
+</section>
+<section class="slide s-shots" id="s4" aria-label="Slide 4 of 10">
+  <div class="in">
+    <h2>How it feels</h2>
+    <p class="lede">Top half: the app thinking out loud. Bottom half: the final card, which waits for you.</p>
+    <div class="shots"><figure><img src="img/board-asks-amount.png" alt="The top half shows Ramesh with a red credit arrow and an empty amount box, and asks: Ramesh Patil, how much?" width="1206" height="2622" loading="lazy"><figcaption>It heard Ramesh and credit, and asks how much.</figcaption></figure><figure><img src="img/card-ready.png" alt="The bottom card shows Ramesh Patil, a red arrow, 200 rupees as a 200 note, and: say yes or tap the card to save." width="1206" height="2622" loading="lazy"><figcaption>The final card waits for “haan” or a tap.</figcaption></figure><figure><img src="img/saved.png" alt="A green tick and Saved on top; the card below shows Ramesh Patil, 500 rupees, now due 715 rupees, and an Undo button." width="1206" height="2622" loading="lazy"><figcaption>Saved, with the new balance and an undo.</figcaption></figure><figure><img src="img/board-asks-who.png" alt="The top half shows 120 rupees as a 100 and a 20 note with a credit arrow, an empty face, and asks: Who?" width="1206" height="2622" loading="lazy"><figcaption>Amount as notes, name missing: it asks who.</figcaption></figure></div></div>
+</section>
+<section class="slide s-two" id="s5" aria-label="Slide 5 of 10">
+  <div class="in">
+    <h2>Why the UX is the product</h2>
+    <div class="two">
+      <div class="panel"><h3>At the counter</h3><ul class="points"><li>About 3 seconds of attention, often with wet or full hands.</li><li>Every extra tap or misread entry costs trust in the book.</li><li>So: voice first, pictures to confirm, text last.</li></ul></div>
+      <div><h3>So BolKhata</h3><ul class="points small"><li>Shows one view at a time on top. The bottom card changes only when final, with no jitter.</li><li>Press and hold to make your words primary; the mic keeps listening for context.</li><li>Asks you to repeat when unsure instead of guessing.</li><li>Takes corrections by voice: “Ramesh nahi, Ganesh”, “chawal nahi daal”.</li><li>Uses big type, faces, arrows and notes for people who read little.</li><li>Saves nothing without “haan” or a tap.</li></ul></div>
+    </div></div>
+</section>
+<section class="slide s-diagram" id="s6" aria-label="Slide 6 of 10">
+  <div class="in">
+    <h2>How a sentence becomes an entry</h2>
+    <svg class="arrows" viewBox="0 0 1600 900" aria-hidden="true">
+      <defs><marker id="head" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#C15F3C"/></marker></defs>
+      <line x1="410" y1="345" x2="520" y2="345" stroke="#C15F3C" stroke-width="4" marker-end="url(#head)"/><line x1="850" y1="300" x2="960" y2="260" stroke="#C15F3C" stroke-width="4" marker-end="url(#head)"/><line x1="1240" y1="330" x2="1240" y2="380" stroke="#C15F3C" stroke-width="4" marker-end="url(#head)"/><line x1="960" y1="500" x2="850" y2="640" stroke="#C15F3C" stroke-width="4" marker-end="url(#head)"/><line x1="520" y1="685" x2="410" y2="685" stroke="#C15F3C" stroke-width="4" marker-end="url(#head)"/>
+    </svg>
+    <div class="box box-dev" style="left:5.000%;top:27.778%;width:20.625%;height:21.111%"><h3>iPhone app (SwiftUI) or web PWA</h3><p>Streams the mic; shows the board and the card</p></div><div class="box box-srv" style="left:32.500%;top:27.778%;width:20.625%;height:21.111%"><h3>Node server on fly.io, Singapore</h3><p>wss /api/stream; keys stay here</p></div><div class="box box-stt" style="left:60.000%;top:21.111%;width:35.000%;height:15.556%"><h3>Sarvam saaras:v4 realtime STT</h3><p>Auto language; customer names sent as key terms</p></div><div class="box box-llm" style="left:60.000%;top:42.222%;width:35.000%;height:18.889%"><h3>Gemini 3.5 Flash-Lite reading</h3><p>JSON: intent, who, kind, amount, items, corrections</p></div><div class="box box-rules" style="left:32.500%;top:65.556%;width:20.625%;height:21.111%"><h3>The deal rules (src/session.js)</h3><p>One engine: iOS runs it in JavaScriptCore, the web natively</p></div><div class="box box-book" style="left:5.000%;top:65.556%;width:20.625%;height:21.111%"><h3>Local-first ledger</h3><p>Saved on the phone at once; undo stays available</p></div>
+    <ul class="diagram-notes"><li>Held audio is re-transcribed whole in the detected language.</li><li>Devices send structured logs to /api/log.</li></ul></div>
+</section>
+<section class="slide s-table" id="s7" aria-label="Slide 7 of 10">
+  <div class="in">
+    <h2>Stack and APIs</h2>
+    <table class="stack"><tbody><tr><th scope="row">iPhone</th><td>SwiftUI, Swift 6, iOS 26; JavaScriptCore runs the shared engine; ActivityKit Live Activity (Dynamic Island); Core Haptics</td></tr><tr><th scope="row">Web</th><td>Vanilla JavaScript PWA, no build step, no framework; installable, works offline</td></tr><tr><th scope="row">Server</th><td>Node.js with one dependency (ws), on fly.io in Singapore</td></tr><tr><th scope="row">Speech</th><td>Sarvam saaras:v4 STT (realtime WebSocket and REST), bulbul:v3 TTS in 11 languages</td></tr><tr><th scope="row">Understanding</th><td>Google Gemini 3.5 Flash-Lite with structured output; Gemini Decisions API for language detection</td></tr><tr><th scope="row">Messages and pay</th><td>WhatsApp Cloud API for reminders and receipts; UPI deep links (upi://pay)</td></tr></tbody></table></div>
+</section>
+<section class="slide s-usp" id="s8" aria-label="Slide 8 of 10">
+  <div class="in">
+    <h2>What is different</h2>
+    <div class="usp"><div><h3>One brain on every surface</h3><p>The same deal rules run on the iPhone and the web, so both behave the same.</p></div><div><h3>Gemini understands, the rules decide</h3><p>Deterministic and testable: 482 unit tests. A phone-free brain check runs the spoken script through live Gemini and the rules: 11/11.</p></div><div><h3>Hold to talk, context always on</h3><p>11 languages, code-mixed speech included. Holding makes your words primary; the rest still adds context.</p></div><div><h3>Safe with money</h3><p>Never saves by itself. Large amounts and doubles need a spoken “haan”.</p></div></div></div>
+</section>
+<section class="slide s-numbers" id="s9" aria-label="Slide 9 of 10">
+  <div class="in">
+    <h2>Numbers</h2>
+    <dl class="stats"><div><dt>≈1.0 s</dt><dd>end of speech to the card on the server path (measured: Sarvam final plus Gemini reading)</dd></div><div><dt>11</dt><dd>Indian languages, code-mixed speech included</dd></div><div><dt>482</dt><dd>unit tests on the engine and server</dd></div><div><dt>~260</dt><dd>iOS unit tests</dd></div><div><dt>11/11</dt><dd>brain check: the spoken script through live Gemini and the rules</dd></div><div><dt>≈₹0.10</dt><dd>per spoken entry, an estimate: about 10 s of Sarvam STT at ₹0.49 a minute plus one Flash-Lite reading</dd></div></dl></div>
+</section>
+<section class="slide s-links dark" id="s10" aria-label="Slide 10 of 10">
+  <div class="in">
+    <h2>Try it</h2>
+    <dl class="links"><div><dt>Live app</dt><dd><a href="https://bolkhata-in.fly.dev">bolkhata-in.fly.dev</a></dd></div><div><dt>This deck</dt><dd><a href="https://bolkhata-in.fly.dev/deck">bolkhata-in.fly.dev/deck</a></dd></div><div><dt>GitHub</dt><dd><a href="https://github.com/predestinator/bolkhata-app">github.com/predestinator/bolkhata-app</a></dd></div></dl>
+    <p class="builder">Built by Sahil Bhalerao</p>
+    <p><a class="download" href="/deck/BolKhata.pptx" download>Download PowerPoint</a></p></div>
+</section>
+</main>
+</body>
+</html>
