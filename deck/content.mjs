@@ -35,6 +35,7 @@ const ALL = [
     line: 'Say it. It’s written.',
     link: LINKS.live,
     linkText: 'bolkhata-in.fly.dev',
+    ios: 'Try the iOS build for the experience. The web build is there only for parity.',
     foot: 'Wispr x Scalar, 13 December 2026 · Sahil Bhalerao',
     notes: 'Open the live link on a phone and speak a deal: "Ramesh ko do sau udhaar". The card builds while you talk; "haan" saves it.',
   },
@@ -170,7 +171,7 @@ const ALL = [
       [{ text: 'On the iPhone: Settings › General › VPN & Device Management › trust the developer.' }],
     ],
     shortcut: [{ text: 'Or in one command: ' }, { text: 'DEVELOPMENT_TEAM=<Team ID> bash ios/install.sh', mono: true }],
-    foot: 'Free-team installs last 7 days; TestFlight comes when the Apple Developer membership is active. No Mac? Open bolkhata-in.fly.dev/app in Safari or Chrome, hold the button and speak.',
+    foot: 'Free-team installs last 7 days; TestFlight comes when the Apple Developer membership is active. Try the iOS build for the experience. The web build is there only for parity.',
   },
   {
     type: 'close',
@@ -181,6 +182,7 @@ const ALL = [
       { label: 'GitHub', href: LINKS.github, text: 'github.com/predestinator/bolkhata-app' },
     ],
     builder: 'Built by Sahil Bhalerao',
+    ios: 'Try the iOS build for the experience. The web build is there only for parity.',
     download: { href: 'BolKhata.pptx', abs: LINKS.pptx, text: 'Download PowerPoint' },
   },
   {
