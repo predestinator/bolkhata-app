@@ -55,6 +55,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { WebSocket, WebSocketServer } from 'ws';
+import { createDevLog } from './devlog.js';
 import { LANG, LANG_LIST, isLang, fromAiTag } from './src/langs.js';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
@@ -586,7 +587,10 @@ export const READ_SYSTEM = [
   'whoId: the id of the one customer meant, picked from the customers list (or the customers in play) by how the name sounds: Latin '
     + 'spellings and native-script names (nameDev) alike, a first name or a surname alone, or the number in the book (no) said as a name '
     + '("7 number"). Ignore honorifics and kin words such as bhai, bhaiya, ji, tai, didi, seth, saheb, kaka, mama, anna, akka, dada. null '
-    + 'when no customer is named, when none fits, or when two fit equally well. Only ids from the lists.',
+    + 'when no customer is named, when none fits, or when two fit equally well. Only ids from the lists. Never take who from the last '
+    + 'saved entry, the waiting deals or the customers in play unless the words name that customer or plainly point back to them (usko, '
+    + 'wahi, same, unka): "ek sau bees udhaar" alone has no who. A number said as rupees (do sau, ek sau bees) is the amount, never a '
+    + 'customer number; the book number counts only as "N number" or "number N".',
   'newName: a person\'s name clearly said that matches no one on the list (or the name to register), as said; otherwise null.',
   'amount: rupees as a number, taken only from the words said; null when no amount was said. Never take it from prices, the usual amount '
     + 'or the open deal. Number words in any of the languages count: "do sau" = 200, "dedh sau" = 150, "dhai sau" = 250, "sava sau" = 125, '
@@ -1620,6 +1624,7 @@ export function createServer({ key = process.env.WISPR_API_KEY || '', wisprUrl =
   sarvamKey = String(process.env.SARVAM_API_KEY || '').trim(), sarvamBase = process.env.SARVAM_API_URL || SARVAM_HOST,
   ttsSpeaker = process.env.SARVAM_SPEAKER, ttsLimit = 120, listenLimit = 120, listenPartialLimit = 600, aiWindowMs = 600000,
   ttsCacheEntries = 300, ttsCacheBytes = 20e6, sarvamTimeoutMs = null, logger = log,
+  logReaders = String(process.env.LOG_READERS || '').split(','), githubFetch = fetch,
   geminiKey = String(process.env.GEMINI_API_KEY || '').trim(), geminiBase = process.env.GEMINI_API_URL || GEMINI_HOST,
   langLimit = 240, understandLimit = 600, decideTimeoutMs = 2500, geminiTimeoutMs = 15000, askLimit = 60, askTimeoutMs = 15000,
   parseLimit = 300, parseTimeoutMs = 6000, readLimit = 300, readTimeoutMs = 6000, readModels = READ_MODELS,
@@ -1641,6 +1646,7 @@ export function createServer({ key = process.env.WISPR_API_KEY || '', wisprUrl =
   // Minted Wispr client tokens cost money if abused: at most tokenLimit per client IP per 10 minutes.
   const mintTake = rateLimiter(tokenLimit, 600000);
   // Sarvam costs per call: synthesis (cache misses only) and transcription are limited per client IP.
+  const devlog = createDevLog({ readers: logReaders, githubFetch, out: quiet ? () => {} : (line) => process.stdout.write(line + '\n') });
   const ttsTake = rateLimiter(ttsLimit, aiWindowMs), listenTake = rateLimiter(listenLimit, aiWindowMs);
   // Partial transcripts come every ~1.5 s while the owner talks (at most 28 s a sentence): their own, larger bucket.
   const partialTake = rateLimiter(listenPartialLimit, aiWindowMs);
@@ -1953,6 +1959,11 @@ export function createServer({ key = process.env.WISPR_API_KEY || '', wisprUrl =
         Object.assign(meta, { intent: got.reading.intent, confidence: got.reading.confidence, upstreamMs: got.ms,
           ...(got.dropped ? { dropped: got.dropped } : {}), ...(got.tries > 1 ? { tries: got.tries } : {}) });
         return send(200, JSON.stringify(got.reading), JSON_T, NO_STORE);
+      }
+      if (url.pathname === '/api/log') {
+        // Device logs from the iOS app (POST) and the owner's tools reading them back (GET, GitHub token): devlog.js.
+        const r = await devlog.handle(req, url, { ip: clientIp(req), meta });
+        return send(r.status, r.body, JSON_T, { ...NO_STORE, ...r.headers });
       }
       if (url.pathname === '/api/read') {
         if (req.method !== 'POST') return send(405, JSON.stringify({ error: 'POST only' }), JSON_T, { Allow: 'POST' });
