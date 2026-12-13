@@ -89,6 +89,7 @@ function judge(raw, customers, opts) {
     case 'balance': return set('balance', 0.85);
     case 'period': return set('period', 0.85);
     case 'close': return set('close', 0.85);
+    case 'question': return set('question', 0.8); // asked, not a deal: the answer goes to the top half, no card
     case 'calendar': return set('period', 0.7);
     case 'order':
       out.order = { lines: cmd.lines, vague: cmd.vague, done: cmd.done, table: cmd.table, total: cmd.total, status: cmd.status };

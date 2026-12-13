@@ -396,6 +396,102 @@ export function startVad(stream, level = AI_LISTEN.vadLevel) {
 const within = (p, ms) => { let t; return Promise.race([p, new Promise((r) => { t = setTimeout(r, ms); })]).finally(() => clearTimeout(t)); };
 
 /**
+ * What the live ticket shows: the live recognizer's words (fastest) while it writes and agrees with the AI on the
+ * language; the AI's partial transcript when the recognizer writes nothing or hears another language.
+ */
+export function pickInterim({ recText = '', recLang = null, recLive = false, ai = null } = {}) {
+  const wrong = !!(ai?.lang && recLang && ai.lang !== recLang);
+  if (ai?.text && (!recLive || wrong)) return { text: ai.text, meta: { lang: ai.lang, prob: ai.prob, source: 'ai-partial' } };
+  return { text: recText, meta: { lang: recLang, prob: null, source: 'browser' } };
+}
+
+/**
+ * The AI's extras while one sentence is recorded: partial transcripts (api/listen partial=1, see AI_PARTIAL) and the
+ * language probe (api/lang, see LANG_PROBE). Shared by the single-sentence 'ai' provider and the continuous session.
+ *   chunks         the recording so far (the caller pushes to it); mime() its type
+ *   speechSince()  when speech began (null: not yet); t0() when the recording began (the partials' 28 s cap)
+ *   onPartial(ai)  a partial transcript with text arrived: { text, lang, prob } (also kept as lastAi)
+ * tick() after each recorder chunk; finish() when recording stops; final() once the final text is out (no more language
+ * reports); settle() when the app settled the language (restartIn); close() aborts a probe still out.
+ */
+function aiExtras({ chunks, mime, post, keyterms = [], partials = false, langProbe = false, current = null, onLangHeard, speechSince, t0, onPartial }) {
+  let finished = false, settled = false, finalSent = false;
+  const readings = [];
+  const x = { lastAi: null, partialReplies: 0 };
+  const heardLang = (r, source, ms) => {
+    if (typeof onLangHeard !== 'function' || settled || finalSent || !isLang(r?.lang) || typeof r.prob !== 'number') return;
+    readings.push({ lang: r.lang, prob: r.prob });
+    const sure = langSure(readings);
+    if (sure) probe.done = true;
+    onLangHeard({ lang: r.lang, prob: r.prob, ms, probabilities: r.probabilities || { [r.lang]: r.prob }, source, sure });
+  };
+
+  // The language probe: stage = samples sent so far (at most 3); done = no more samples.
+  const probe = { on: !!langProbe && typeof onLangHeard === 'function' && langProbeReady(), stage: 0, busy: false, done: false, ctrl: new AbortController() };
+  const maybeProbe = () => {
+    if (!probe.on || probe.done || probe.busy || finished) return;
+    const since = speechSince();
+    if (since == null) return;
+    const at = [LANG_PROBE.firstMs, LANG_PROBE.secondMs, LANG_PROBE.thirdMs];
+    if (probe.stage >= at.length) { probe.done = true; return; }
+    const ms = Date.now() - since;
+    if (ms < at[probe.stage]) return;
+    const blob = new Blob(chunks, { type: mime() });
+    if (!blob.size || blob.size > LANG_PROBE.maxBytes) { probe.done = true; return; }
+    probe.stage++; probe.busy = true;
+    postLang(blob, { current, fetchImpl: post(), signal: probe.ctrl.signal }).then((r) => {
+      probe.busy = false;
+      if (probe.stage >= at.length) probe.done = true;
+      heardLang(r, 'probe', ms);
+    }, (e) => { probe.busy = false; probe.done = true; noteLangFailure(e); });
+  };
+
+  // Partials: the recording so far to api/listen (partial=1), one in flight, the stale one aborted.
+  const part = { on: !!partials && partialsReady(), ctrl: null, n: 0, sentAt: 0, stale: 0 };
+  const stopPartials = () => { part.on = false; part.ctrl?.abort(); part.ctrl = null; };
+  const maybePartial = () => {
+    if (!part.on || finished) return;
+    const now = Date.now();
+    if (globalThis.navigator?.onLine === false || now - t0() >= AI_PARTIAL.maxMs) return stopPartials();
+    const since = speechSince();
+    if (since == null) return;
+    const ms = now - since;
+    if (part.n >= AI_PARTIAL.maxCount) return stopPartials();
+    const gap = ms > AI_PARTIAL.slowAfterMs ? AI_PARTIAL.slowEveryMs : AI_PARTIAL.everyMs;
+    if (part.n === 0 ? ms < AI_PARTIAL.firstMs : now - part.sentAt < gap * Math.min(AI_PARTIAL.maxSlowdown, 1 + part.stale)) return;
+    const blob = new Blob(chunks, { type: mime() });
+    if (!blob.size) return;
+    if (blob.size > AI_LISTEN.maxBytes) return stopPartials();
+    if (part.ctrl) { part.ctrl.abort(); part.stale++; }
+    const ctrl = part.ctrl = new AbortController();
+    part.n++; part.sentAt = Date.now();
+    postListen(blob, { keyterms, partial: true, signal: ctrl.signal, timeoutMs: AI_PARTIAL.timeoutMs, fetchImpl: post() }).then((r) => {
+      if (part.ctrl !== ctrl || finished) return; // superseded, or the sentence is over
+      part.ctrl = null; part.stale = 0; x.partialReplies++;
+      if (!r.text) return;
+      x.lastAi = { text: r.text, lang: r.lang, prob: r.prob };
+      onPartial?.(x.lastAi);
+      heardLang(r.lang && r.prob != null ? { lang: r.lang, prob: r.prob } : null, 'partial', ms);
+    }, (e) => {
+      if (part.ctrl === ctrl) part.ctrl = null;
+      if (e?.name === 'AbortError') return;
+      notePartialFailure(e); stopPartials();
+    });
+  };
+
+  return Object.assign(x, {
+    /** true when the recorder should cut fine slices (a probe or partials will be sent). */
+    fine: probe.on || part.on,
+    partialsOn: () => part.on,
+    tick() { maybeProbe(); maybePartial(); },
+    finish() { finished = true; stopPartials(); },
+    final() { finalSent = true; },
+    settle() { probe.done = true; settled = true; },
+    close() { probe.ctrl.abort(); },
+  });
+}
+
+/**
  * Records the sentence for the AI (Sarvam or Gemini behind api/listen) while the browser recognizer (on-device when local)
  * writes the live ticket. The sentence ends when the recognizer ends, or (no recognizer) on silence, or at 28 s, or on stop().
  * Final text: the AI transcript with its language; the live recognizer's text when the AI fails or there was no voice
@@ -428,96 +524,32 @@ export function aiProvider({ local = false, fetchImpl } = {}) {
       const recStopped = new Promise((r) => { rec.onstop = r; });
       const vad = startVad(stream);
       const mime = () => rec.mimeType || type || 'audio/webm';
-      const post = () => fetchImpl || g.fetch;
-      let t0 = Date.now(), finalSent = false, settled = false;
+      let t0 = Date.now();
       const speechSince = () => (vad?.ok() ? vad.heardAt : t0); // with no working level meter, from the start of the recording
-
-      // Language evidence (probes and partial transcripts) -> onLangHeard, with the sure rule over the readings so far.
-      const readings = [];
-      const heardLang = (r, source, ms) => {
-        if (typeof onLangHeard !== 'function' || settled || finalSent || !isLang(r?.lang) || typeof r.prob !== 'number') return;
-        readings.push({ lang: r.lang, prob: r.prob });
-        const sure = langSure(readings);
-        if (sure) probe.done = true;
-        onLangHeard({ lang: r.lang, prob: r.prob, ms, probabilities: r.probabilities || { [r.lang]: r.prob }, source, sure });
-      };
-
-      // The language probe: stage = samples sent so far (at most 3); done = no more samples.
-      const probe = { on: !!langProbe && typeof onLangHeard === 'function' && langProbeReady(), stage: 0, busy: false, done: false, ctrl: new AbortController() };
-      const maybeProbe = () => {
-        if (!probe.on || probe.done || probe.busy || finished) return;
-        const since = speechSince();
-        if (since == null) return;
-        const at = [LANG_PROBE.firstMs, LANG_PROBE.secondMs, LANG_PROBE.thirdMs];
-        if (probe.stage >= at.length) { probe.done = true; return; }
-        const ms = Date.now() - since;
-        if (ms < at[probe.stage]) return;
-        const blob = new Blob(chunks, { type: mime() });
-        if (!blob.size || blob.size > LANG_PROBE.maxBytes) { probe.done = true; return; }
-        probe.stage++; probe.busy = true;
-        postLang(blob, { current, fetchImpl: post(), signal: probe.ctrl.signal }).then((r) => {
-          probe.busy = false;
-          if (probe.stage >= at.length) probe.done = true;
-          heardLang(r, 'probe', ms);
-        }, (e) => { probe.busy = false; probe.done = true; noteLangFailure(e); });
-      };
 
       // What the ticket shows: the live recognizer's words (fastest) unless the AI hears another language than the
       // recognizer listens in, or the recognizer writes nothing (failed, not started, restarted and silent so far).
-      let recText = '', recTag = lang, recFresh = false, lastAi = null, aiShown = false, lastOut = null;
+      let recText = '', recTag = lang, recFresh = false, aiShown = false, lastOut = null;
       const emit = (text, meta) => {
         const key = meta.source + '\n' + text;
         if (key === lastOut) return;
         lastOut = key; onInterim?.(text, meta);
       };
       const showInterim = () => {
-        const rl = fromAiTag(recTag);
-        const recLive = innerOn && !innerFailed && recFresh && !!recText;
-        const wrong = !!(lastAi?.lang && rl && lastAi.lang !== rl);
-        if (lastAi?.text && (!recLive || wrong)) { aiShown = true; return emit(lastAi.text, { lang: lastAi.lang, prob: lastAi.prob, source: 'ai-partial' }); }
-        aiShown = false;
-        emit(recText, { lang: rl, prob: null, source: 'browser' });
+        const pick = pickInterim({ recText, recLang: fromAiTag(recTag), recLive: innerOn && !innerFailed && recFresh && !!recText, ai: ext.lastAi });
+        aiShown = pick.meta.source === 'ai-partial';
+        emit(pick.text, pick.meta);
       };
-
-      // Partials: the recording so far to api/listen (partial=1), one in flight, the stale one aborted.
-      const part = { on: !!partials && partialsReady(), ctrl: null, n: 0, sentAt: 0, stale: 0 };
-      const stopPartials = () => { part.on = false; part.ctrl?.abort(); part.ctrl = null; };
-      const maybePartial = () => {
-        if (!part.on || finished) return;
-        const now = Date.now();
-        if (g.navigator?.onLine === false || now - t0 >= AI_PARTIAL.maxMs) return stopPartials();
-        const since = speechSince();
-        if (since == null) return;
-        const ms = now - since;
-        if (part.n >= AI_PARTIAL.maxCount) return stopPartials();
-        const gap = ms > AI_PARTIAL.slowAfterMs ? AI_PARTIAL.slowEveryMs : AI_PARTIAL.everyMs;
-        if (part.n === 0 ? ms < AI_PARTIAL.firstMs : now - part.sentAt < gap * Math.min(AI_PARTIAL.maxSlowdown, 1 + part.stale)) return;
-        const blob = new Blob(chunks, { type: mime() });
-        if (!blob.size) return;
-        if (blob.size > AI_LISTEN.maxBytes) return stopPartials();
-        if (part.ctrl) { part.ctrl.abort(); part.stale++; }
-        const ctrl = part.ctrl = new AbortController();
-        part.n++; part.sentAt = Date.now();
-        postListen(blob, { keyterms, partial: true, signal: ctrl.signal, timeoutMs: AI_PARTIAL.timeoutMs, fetchImpl: post() }).then((r) => {
-          if (part.ctrl !== ctrl || finished) return; // superseded, or the sentence is over
-          part.ctrl = null; part.stale = 0;
-          if (!r.text) return;
-          lastAi = { text: r.text, lang: r.lang, prob: r.prob };
-          showInterim();
-          heardLang(r.lang && r.prob != null ? { lang: r.lang, prob: r.prob } : null, 'partial', ms);
-        }, (e) => {
-          if (part.ctrl === ctrl) part.ctrl = null;
-          if (e?.name === 'AbortError') return;
-          notePartialFailure(e); stopPartials();
-        });
-      };
+      // Partial transcripts and the language probe (shared with the continuous session).
+      const ext = aiExtras({ chunks, mime, post: () => fetchImpl || g.fetch, keyterms, partials, langProbe, current, onLangHeard,
+        speechSince, t0: () => t0, onPartial: () => showInterim() });
 
       let finished = false; // set before any work: stopping the recognizer can call finish() again synchronously
       const finish = () => { if (!finished) { finished = true; finishing = wrapUp(); } return finishing; };
-      const final = (text, heard) => { finalSent = true; onFinal?.(text, heard); };
+      const final = (text, heard) => { ext.final(); onFinal?.(text, heard); };
       const wrapUp = async () => {
         clearInterval(tick);
-        stopPartials();
+        ext.finish();
         try { if (rec.state !== 'inactive') rec.stop(); } catch { /* already stopped */ }
         if (innerOn) inner?.stop();
         await within(recStopped, 1500);
@@ -525,16 +557,17 @@ export function aiProvider({ local = false, fetchImpl } = {}) {
         const voiced = vad ? vad.heard || !vad.ok() : true;
         vad?.stop();
         await within(innerDone, AI_LISTEN.innerGraceMs);
+        const lastAi = ext.lastAi;
         const fallback = () => {
           if (browserText) final(browserText, { text: browserText, lang: null, aiLang: null, prob: null, english: null, source: 'browser' });
           else if (lastAi?.text) final(lastAi.text, { text: lastAi.text, lang: lastAi.lang, aiLang: null, prob: lastAi.prob, english: null, source: 'ai-partial' });
         };
-        const done = () => { probe.ctrl.abort(); onEnd?.(); };
+        const done = () => { ext.close(); onEnd?.(); };
         const blob = chunks.length ? new Blob(chunks, { type: mime() }) : null;
         if (!blob?.size || !voiced || blob.size > AI_LISTEN.maxBytes) { fallback(); return done(); }
         onWorking?.(true);
         try {
-          const heard = await postListen(blob, { keyterms, fetchImpl: post() });
+          const heard = await postListen(blob, { keyterms, fetchImpl: fetchImpl || g.fetch });
           if (heard.text) final(heard.text, heard); else fallback();
         } catch (e) {
           if (![400, 413, 415].includes(e?.status)) aiListenDownUntil = Date.now() + AI_LISTEN.backoffMs;
@@ -546,8 +579,9 @@ export function aiProvider({ local = false, fetchImpl } = {}) {
       endFn = finish;
       restartFn = (tag) => {
         if (finished) return false;
-        probe.done = true; settled = true; // the app has settled the language for this sentence
+        ext.settle(); // the app has settled the language for this sentence
         // The old recognizer heard the wrong language and the AI's text was on the ticket: the new one continues from that.
+        const lastAi = ext.lastAi;
         const carry = aiShown && lastAi?.text && lastAi.lang === fromAiTag(tag) ? lastAi.text : null;
         recTag = tag; recFresh = false;
         if (carry) recText = carry;
@@ -556,10 +590,9 @@ export function aiProvider({ local = false, fetchImpl } = {}) {
       };
       rec.ondataavailable = (e) => {
         if (e.data?.size) { chunks.push(e.data); bytes += e.data.size; if (bytes > AI_LISTEN.maxBytes) return finish(); }
-        maybeProbe();
-        maybePartial();
+        ext.tick();
       };
-      try { rec.start(probe.on || part.on ? LANG_PROBE.sliceMs : 1000); } catch { release(); vad?.stop(); onError?.('audio-capture'); onEnd?.(); return; }
+      try { rec.start(ext.fine ? LANG_PROBE.sliceMs : 1000); } catch { release(); vad?.stop(); onError?.('audio-capture'); onEnd?.(); return; }
       t0 = Date.now();
       if (browserSupported()) {
         innerOn = true;
@@ -567,7 +600,7 @@ export function aiProvider({ local = false, fetchImpl } = {}) {
         inner.start({ lang, hints,
           onInterim: (t) => { recText = t; recFresh = true; showInterim(); },
           onFinal: (t) => { browserText = t; },
-          onError: () => { innerFailed = true; if (lastAi?.text) showInterim(); }, // e.g. the recognizer cannot share the mic: the AI carries on alone
+          onError: () => { innerFailed = true; if (ext.lastAi?.text) showInterim(); }, // e.g. the recognizer cannot share the mic: the AI carries on alone
           onEnd: () => { innerOn = false; innerEnded(); if (!innerFailed) finish(); } });
         p.local = inner.local;
       } else innerEnded();
@@ -575,7 +608,7 @@ export function aiProvider({ local = false, fetchImpl } = {}) {
         const ms = Date.now() - t0;
         if (ms >= AI_LISTEN.maxMs) return finish();
         if (innerOn || !vad?.ok()) return; // the live recognizer decides when the sentence is over
-        if (shown !== vad.heard) { shown = vad.heard; if (!lastAi?.text) onInterim?.(vad.heard ? '…' : ''); }
+        if (shown !== vad.heard) { shown = vad.heard; if (!ext.lastAi?.text) onInterim?.(vad.heard ? '…' : ''); }
         if (vad.heard ? vad.quietMs() > AI_LISTEN.silenceMs : ms > AI_LISTEN.noSpeechMs) finish();
       }, 100);
       if (stopped) finish();
@@ -599,4 +632,557 @@ export function pickProvider(setting, cfg, localState = 'unsupported') {
   if (aiListenReady(cfg)) return aiProvider({ local: localState === 'available' }); // 'auto' and 'ai'
   if (localState === 'available') return browserProvider({ local: true });
   return wisprReady(cfg) ? wisprProvider() : browserProvider();
+}
+
+// ---------- continuous listening (v7) ----------
+// One session hears sentence after sentence until it is paused (voice.js startContinuous). A sentence ends only at an
+// endpoint, never because the recognizer stopped, dropped out or timed out:
+//   energy    an RMS meter on the open mic stream with an adaptive noise floor (createEndpointer): speech starts after
+//             minSpeechMs above the floor; the sentence ends after endSilenceMs below it (and wordQuietMs without new words).
+//   words     no usable meter (no stream of ours, the AudioContext not running, or the meter hearing nothing while the
+//             recognizer writes): endSilenceMs without new words.
+//   end word  "bas", "that's all", "ho gaya" ... (END_WORDS) as the last thing said, then endWordMs of quiet.
+//   AI alone  (iPhone Safari before its meter runs): aiQuietMs without a new partial transcript.
+// The Web Speech recognizer is restarted within restartMs when it ends or errs (no-speech, network, aborted, audio-capture);
+// the words heard so far stay with the sentence; hard errors in a row back off (backoffMs). With the AI (api/config ai) the
+// open stream is recorded (MediaRecorder, re-armed after armMs of quiet so a recording starts near its first word); each
+// sentence gets the partials and the language probe of the single-sentence provider, and at the endpoint its recording
+// goes to api/listen: that text is the sentence's when it comes within aiWaitMs, else the recognizer's (or the last
+// partial). iPhone Safari cannot run Web Speech beside a recording: there the AI path alone writes preview and sentence.
+
+/** Endpointing, restart and AI timings of the continuous session (adjustable in tests). */
+export const VAD = {
+  frameMs: 50,            // the meter is read this often
+  minSpeechMs: 300,       // this much voice above the floor starts a sentence; a sentence with less voice is dropped
+  endSilenceMs: 1200,     // this much below the floor (or without new words, when going by words) ends it
+  gapMs: 150,             // a dip this short inside minSpeechMs does not reset it
+  wordQuietMs: 500,       // no endpoint while the recognizer is still writing new words
+  endWordMs: 400,         // an end word as the last thing said ends the sentence after this much quiet
+  onRatio: 3,             // speech starts above floor x onRatio (and above minLevel) ...
+  offRatio: 2,            // ... and goes on while above floor x offRatio
+  minLevel: 0.01,         // RMS: anything quieter is never speech
+  floorMin: 0.0005,
+  floorWindowMs: 2000,    // the noise floor is the quietest frame of the last 2 s (speech always has gaps; a fan does not)
+  noiseMs: 4000,          // voice energy this long with no words at all (and the recognizer or the AI listening) is noise
+  meterDeadMs: 1500,      // words for this long with no voice energy: the meter is not hearing, go by the words
+  lookbackMs: 2000,       // the recognizer writes after the sound: voice this recent belongs to the words that open a sentence
+  aiQuietMs: 3500,        // AI alone with no meter: this long without a new partial transcript ends the sentence
+  blindMs: 8000,          // nothing to go by at all: a sentence is cut after this long (and a blind recording re-armed)
+  maxSentenceMs: 27000,   // the AI's 30 s limit
+  aiWaitMs: 2500,         // the AI's final text is taken when it comes within this long of the endpoint
+  armMs: 3000,            // with no sentence, the AI recording is restarted after this much quiet
+  restartMs: 150,         // the recognizer is restarted this soon after it ends or errs
+  backoffMs: [1000, 2000, 5000], // ... but the 2nd, 3rd, 4th+ hard error in a row wait this long
+  giveUpAfter: 4,         // with the AI recording, the recognizer is dropped after this many hard errors in a row
+  rapidMs: 300,           // a recognizer that ends this quickly without a word, three times in a row, backs off too
+  resumeMs: 250,          // capture resumes this long after a spoken reply ends (voice.js)
+};
+
+/** Words that end a sentence at once when they are the last thing said, per language. The one list for the voice engine. */
+export const END_WORDS = {
+  hi: ['bas', 'bass', 'बस', 'बस्स', 'ho gaya', 'हो गया', 'itna hi', 'इतना ही', 'bas itna', 'बस इतना', 'aur kuch nahi', 'और कुछ नहीं'],
+  en: ["that's all", 'thats all', 'that is all', "that's it", 'thats it', 'that is it', 'nothing else', 'done', 'over'],
+  mr: ['बस', 'झालं', 'झाले', 'zala', 'jhala', 'पुरे', 'इतकंच', 'एवढंच', 'itkach', 'evdhach'],
+  bn: ['ব্যস', 'বাস', 'হয়ে গেছে', 'এইটুকুই', 'আর কিছু না'],
+  te: ['అంతే', 'చాలు', 'అయిపోయింది'],
+  ta: ['போதும்', 'அவ்வளவுதான்', 'அவ்வளவு தான்', 'முடிஞ்சது'],
+  gu: ['બસ', 'આટલું જ', 'થઈ ગયું'],
+  kn: ['ಸಾಕು', 'ಅಷ್ಟೇ', 'ಆಯ್ತು'],
+  or: ['ବାସ୍', 'ବସ୍', 'ଏତିକି', 'ହେଇଗଲା'],
+  ml: ['മതി', 'അത്രയേ ഉള്ളൂ', 'കഴിഞ്ഞു'],
+  pa: ['ਬਸ', 'ਬੱਸ', 'ਇੰਨਾ ਹੀ', 'ਹੋ ਗਿਆ'],
+};
+const tokens = (s) => String(s || '').normalize('NFC').toLowerCase().replace(/[’`]/g, "'").replace(/[^\p{L}\p{M}\p{N}'\s]/gu, ' ').split(/\s+/).filter(Boolean);
+const END_LIST = [...new Set(Object.values(END_WORDS).flat())].map(tokens).filter((t) => t.length).sort((a, b) => b.length - a.length);
+/** The end word (or phrase) the text ends with, or null. Only the last words count: "bas do kilo" is not an end. */
+export function endWordIn(text) {
+  const t = tokens(text);
+  for (const w of END_LIST) if (w.length <= t.length && w.every((x, i) => t[t.length - w.length + i] === x)) return w.join(' ');
+  return null;
+}
+
+/**
+ * Energy endpointing over RMS frames with an adaptive noise floor (pure; times in ms). The floor is the quietest frame of
+ * the last floorWindowMs (minimum statistics): the gaps between words keep it at the room's noise while someone talks, and
+ * a fan or a TV that starts becomes the floor within that window. Until the window has heard the room, the floor is capped
+ * so that a voice is never missed. push(rms, t) returns 'start' once minSpeechMs of voice is in (startedAt = its first
+ * frame), 'end' after endSilenceMs below the floor, else null. burstFrom/burstTo: the latest run of loud frames (for words
+ * that arrive after their sound). absorb(): what is heard now is noise, make it the floor.
+ */
+export function createEndpointer(o = VAD) {
+  let floor = null, state = 'quiet', lastT = null, t0 = null, level = 0, loud = false;
+  let maybeFrom = 0, loudMs = 0, dipMs = 0, startedAt = null, lastLoudAt = null, burstFrom = null, burstTo = null;
+  const win = []; // [t, rms] over the last floorWindowMs
+  return {
+    get state() { return state; }, get floor() { return floor; }, get level() { return level; }, get loud() { return loud; },
+    get startedAt() { return startedAt; }, get lastLoudAt() { return lastLoudAt; }, get burstFrom() { return burstFrom; }, get burstTo() { return burstTo; },
+    push(rms, t) {
+      const dt = lastT == null ? o.frameMs : Math.max(0, Math.min(t - lastT, o.frameMs * 4));
+      lastT = t; level = rms; t0 ??= t;
+      win.push([t, rms]);
+      while (win.length > 1 && t - win[0][0] > o.floorWindowMs) win.shift();
+      let m = Infinity;
+      for (const w of win) if (w[1] < m) m = w[1];
+      if (t - t0 < o.floorWindowMs) m = Math.min(m, o.minLevel / o.onRatio); // still learning the room
+      floor = Math.max(o.floorMin, m);
+      const on = Math.max(o.minLevel, floor * o.onRatio), off = Math.max(o.minLevel * 0.7, floor * o.offRatio);
+      loud = rms > (state === 'speech' ? off : on);
+      if (loud) { if (burstTo == null || t - burstTo > o.gapMs * 2) burstFrom = t - dt; burstTo = t; }
+      if (state === 'quiet') {
+        if (!loud) return null;
+        state = 'maybe'; maybeFrom = t - dt; loudMs = 0; dipMs = 0;
+      }
+      if (state === 'maybe') {
+        if (loud) { loudMs += dt; dipMs = 0; } else if ((dipMs += dt) > o.gapMs) { state = 'quiet'; return null; }
+        if (loudMs < o.minSpeechMs) return null;
+        state = 'speech'; startedAt = maybeFrom; lastLoudAt = t;
+        return 'start';
+      }
+      if (loud) { lastLoudAt = t; return null; }
+      if (t - lastLoudAt < o.endSilenceMs) return null;
+      state = 'quiet';
+      return 'end';
+    },
+    reset() { state = 'quiet'; loudMs = 0; dipMs = 0; },
+    absorb() { win.length = 0; if (lastT != null) { win.push([lastT, level]); t0 = lastT - o.floorWindowMs; } floor = Math.max(o.floorMin, level); state = 'quiet'; loudMs = 0; dipMs = 0; },
+  };
+}
+
+/** An RMS meter on a mic stream (AnalyserNode). read(): the RMS now, or null while the AudioContext is not running. */
+export function createMeter(stream) {
+  const AC = globalThis.AudioContext || globalThis.webkitAudioContext;
+  if (!AC) return null;
+  try {
+    const ctx = new AC(), src = ctx.createMediaStreamSource(stream), an = ctx.createAnalyser();
+    an.fftSize = 2048; src.connect(an);
+    const buf = new Float32Array(an.fftSize);
+    const resume = () => { try { ctx.resume?.()?.catch?.(() => {}); } catch { /* needs a gesture first */ } };
+    resume();
+    return {
+      ok: () => ctx.state === 'running',
+      read() {
+        if (ctx.state !== 'running') return null;
+        an.getFloatTimeDomainData(buf);
+        let s = 0; for (let i = 0; i < buf.length; i++) s += buf[i] * buf[i];
+        return Math.sqrt(s / buf.length);
+      },
+      resume,
+      stop() { try { src.disconnect(); } catch { /* gone */ } try { ctx.close?.()?.catch?.(() => {}); } catch { /* closed */ } },
+    };
+  } catch { return null; }
+}
+
+/** iPhone or iPad (every browser there is WebKit): Web Speech cannot share the mic with a recording. */
+export function appleTouch(nav = globalThis.navigator) {
+  const ua = String(nav?.userAgent || '');
+  return /iP(hone|ad|od)/.test(ua) || (/Macintosh/.test(ua) && (nav?.maxTouchPoints || 0) > 1);
+}
+const android = () => /Android/i.test(String(globalThis.navigator?.userAgent || ''));
+const srClass = () => globalThis.SpeechRecognition || globalThis.webkitSpeechRecognition || null;
+const HARD_HOLDS = new Set(['user', 'hidden']); // these let go of the mic; 'speaking' and 'script' only mute it
+const HOLD_ORDER = ['user', 'hidden', 'speaking', 'script'];
+
+/**
+ * The continuous session. Options (values or getters, read when needed):
+ *   lang() recognizer tag ('hi-IN'); hints() names to boost; keyterms() names for the AI; local() ask for on-device Web Speech;
+ *   ai() the AI path may be used now (voice.js: api/config ai and aiListenReady); partials(); langProbe(); current() app language;
+ *   appleTouch (default: detected); fetchImpl.
+ * Hooks: onInterim(text, meta) preview only, meta { lang, prob, source: 'browser' | 'ai-partial' };
+ *   onUtterance(text, meta) once per sentence, meta { lang, prob, english, source: 'ai' | 'browser' | 'ai-partial', ms, aiLang, endWord };
+ *   onListening(state, reason) 'on' | 'paused' (reason 'user' | 'hidden' | 'speaking' | 'script') | 'off' (reason 'not-allowed' |
+ *   'nomic' | 'language-not-supported' | 'stopped'); onSentence('start' | 'end', { id, cause | dropped, why }); onWorking(bool);
+ *   onLangHeard(h) as the provider's; onNotice('nolocal') when on-device speech was refused and the cloud recognizer took over.
+ * Returns { start() -> Promise<state>, pause(), resume(), stop(), hold(reason), release(reason), restartIn(tag), endNow(),
+ *   unlock(), replan(), state(), engine(), debug() }.
+ */
+export function continuousSession(o = {}) {
+  const g = globalThis;
+  const get = (v, d) => (typeof v === 'function' ? v : () => (v === undefined ? d : v));
+  const tagNow = get(o.lang, 'hi-IN'), hintsNow = get(o.hints, []), keytermsNow = get(o.keyterms, []), localNow = get(o.local, false);
+  const aiNow = get(o.ai, false), partialsNow = get(o.partials, false), probeNow = get(o.langProbe, false), currentNow = get(o.current, null);
+  const apple = o.appleTouch ?? appleTouch();
+  const noop = () => {};
+  const cb = { onInterim: noop, onUtterance: noop, onListening: noop, onSentence: noop, onWorking: noop, onLangHeard: noop, onNotice: noop };
+  for (const k of Object.keys(cb)) if (typeof o[k] === 'function') cb[k] = o[k];
+  const post = () => o.fetchImpl || g.fetch;
+  const safe = (f, ...a) => { try { return f(...a); } catch (e) { console.warn('voice hook', e); return undefined; } };
+
+  const holds = new Set();
+  let started = false, offReason = null, reported = '', mode = null, wakeSeq = 0, waking = null;
+  let stream = null, meter = null, streamError = null, meterOff = false, meterProven = false, localOff = false, recorderBroken = false;
+  const ep = createEndpointer(VAD);
+  let frameT = 0, replanAt = 0;
+  let rec = null, recResults = [], recBase = 0, carry = '', recStartedAt = 0, recWrote = false, restartT = 0;
+  let srFails = 0, rapid = 0, srOff = false, tagOverride = null, tailInterim = false;
+  let take = null, s = null, seq = 0, chain = Promise.resolve(), lastInterim = '', lastEndAt = 0;
+
+  // ----- state -----
+  const state = () => (offReason || !started ? 'off' : holds.size ? 'paused' : 'on');
+  const reason = () => offReason || (!started ? 'stopped' : HOLD_ORDER.find((h) => holds.has(h)) || [...holds][0] || null);
+  const wanted = () => started && !offReason && holds.size === 0;
+  function report() {
+    const st = state(), why = st === 'on' ? null : reason();
+    if (st + ':' + why === reported) return;
+    reported = st + ':' + why;
+    safe(cb.onListening, st, why);
+  }
+  /** What can run now: the AI recording, the Web Speech recognizer, and a meter on our own stream. */
+  function plan() {
+    const gum = typeof g.navigator?.mediaDevices?.getUserMedia === 'function';
+    const ai = !!aiNow() && typeof g.MediaRecorder === 'function' && gum && !streamError && !recorderBroken;
+    const sr = !!srClass() && !srOff && (!ai || !apple);
+    return { ai, sr, meter: gum && !streamError && (ai || (sr && !apple && !meterOff)) };
+  }
+
+  // ----- the mic stream -----
+  const stopTracks = (st) => st?.getTracks?.().forEach((t) => { try { t.stop(); } catch { /* stopped */ } });
+  const setTracks = (on) => stream?.getTracks?.().forEach((t) => { try { t.enabled = on; } catch { /* gone */ } });
+  async function acquire() {
+    try {
+      const st = await g.navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+      if (stream) { stopTracks(st); return true; }
+      stream = st;
+      for (const t of st.getTracks?.() || []) t.addEventListener?.('ended', trackEnded);
+      return true;
+    } catch (e) {
+      streamError = ['NotAllowedError', 'SecurityError'].includes(e?.name) ? 'not-allowed' : 'nomic';
+      return false;
+    }
+  }
+  function releaseStream() {
+    meter?.stop(); meter = null;
+    const st = stream; stream = null;
+    if (!st) return;
+    for (const t of st.getTracks?.() || []) t.removeEventListener?.('ended', trackEnded);
+    stopTracks(st);
+  }
+  function trackEnded() { // the system took the mic (a call, another app): let go, and take it again shortly
+    if (!stream) return;
+    const was = !!mode;
+    sleep(true);
+    if (was) setTimeout(() => { if (wanted() && !mode) wake(); }, VAD.backoffMs[0]);
+  }
+
+  // ----- awake / asleep -----
+  function wake() {
+    if (!wanted() || mode) return Promise.resolve();
+    if (waking) return waking;
+    const my = ++wakeSeq;
+    const run = (async () => {
+      let p = plan();
+      if ((p.ai || p.meter) && !stream) {
+        await acquire();
+        if (my !== wakeSeq || !wanted()) { if (!started || offReason || [...holds].some((h) => HARD_HOLDS.has(h))) releaseStream(); return; }
+        p = plan();
+      }
+      if (!p.sr && !p.ai) { goOff(streamError || 'nomic'); return; }
+      if (!p.ai && !p.meter && stream) releaseStream(); // the recognizer alone needs no stream of ours
+      mode = p;
+      setTracks(true);
+      if (p.meter && stream && !meter) meter = createMeter(stream);
+      ep.reset(); carry = ''; tagOverride = null;
+      frameT = setInterval(frame, VAD.frameMs);
+      if (p.sr) startRec();
+      if (p.ai) arm();
+      report();
+    })().catch((e) => { console.warn('voice session', e); });
+    waking = run;
+    run.finally(() => { if (waking === run) waking = null; });
+    return run;
+  }
+  function sleep(hard) {
+    wakeSeq++; waking = null;
+    if (s) dropSentence('paused');
+    clearInterval(frameT); frameT = 0;
+    closeRec(); carry = '';
+    const t = take; take = null;
+    if (t) { t.ext?.finish(); t.ext?.close(); stopTake(t); }
+    mode = null;
+    if (hard) releaseStream(); else setTracks(false);
+  }
+  function goOff(why) { offReason = why; sleep(true); report(); }
+  function hold(why) {
+    if (holds.has(why)) return;
+    holds.add(why);
+    if (mode || waking) sleep(HARD_HOLDS.has(why)); else if (HARD_HOLDS.has(why)) releaseStream();
+    report();
+  }
+  function release(why) {
+    if (!holds.delete(why)) return Promise.resolve();
+    if (wanted()) return wake();
+    report();
+    return Promise.resolve();
+  }
+  async function start() {
+    started = true; offReason = null; streamError = null; srOff = false; srFails = 0; rapid = 0; meterOff = false; recorderBroken = false;
+    holds.delete('user');
+    if (wanted()) await wake(); else report();
+    return state();
+  }
+  function stop() { started = false; holds.clear(); sleep(true); report(); }
+  function replan() {
+    if (!mode || s) return;
+    const p = plan();
+    if (p.ai === mode.ai && p.sr === mode.sr && p.meter === mode.meter) return;
+    sleep(false); wake();
+  }
+
+  // ----- the meter clock -----
+  function frame() {
+    if (!mode) return;
+    const now = Date.now();
+    const lvl = mode.meter && meter ? meter.read() : null;
+    if (lvl != null && ep.push(lvl, now) === 'start') { meterProven = true; if (!s) openSentence(now, ep.startedAt, 'voice'); }
+    if (s) {
+      if (lvl != null) {
+        if (ep.loud) { s.voiceFrom ??= now - VAD.frameMs; s.voiceTo = now; }
+        if (ep.state === 'speech') { s.voiced = true; s.lastVoiceAt = ep.lastLoudAt; }
+      }
+      checkEnd(now, lvl);
+      return;
+    }
+    if (take && ep.state === 'quiet' && now - take.at > (take.blind ? VAD.blindMs : VAD.armMs)) rearm();
+    if (now >= replanAt) { replanAt = now + 1000; replan(); }
+  }
+
+  // ----- the sentence -----
+  function openSentence(now, at, cause) {
+    const sen = s = { id: ++seq, at: at ?? now, cause, words: '', firstWordAt: null, lastWordAt: null, lastAiText: '', lastAiAt: null,
+      endWord: null, endWordFinal: false, voiced: false, lastVoiceAt: null, voiceFrom: null, voiceTo: null, meterDead: false,
+      recFresh: false, aiShown: false, take: null };
+    if (ep.state === 'speech') { sen.voiced = true; sen.lastVoiceAt = ep.lastLoudAt; }
+    if (cause === 'voice') { sen.voiceFrom = ep.startedAt; sen.voiceTo = ep.lastLoudAt; }
+    else if (ep.burstTo != null && ep.burstTo > lastEndAt && now - ep.burstTo <= VAD.lookbackMs) { // never the voice of the sentence before
+      sen.voiceFrom = Math.max(ep.burstFrom, lastEndAt); sen.voiceTo = ep.burstTo; sen.at = Math.min(sen.at, sen.voiceFrom);
+    }
+    lastInterim = '';
+    if (take) { sen.take = take; take.sen = sen; take.speechAt = sen.at; take.ext ??= extFor(take); }
+    safe(cb.onSentence, 'start', { id: sen.id, cause });
+    return sen;
+  }
+  function checkEnd(now, lvl) {
+    const sen = s;
+    if (now - sen.at >= VAD.maxSentenceMs) return endSentence('max');
+    if (lvl != null && !sen.voiced && sen.firstWordAt != null && now - sen.firstWordAt >= VAD.meterDeadMs) sen.meterDead = true;
+    const byVoice = lvl != null && !sen.meterDead && sen.voiced;
+    const wordsQuiet = sen.lastWordAt == null ? Infinity : now - sen.lastWordAt;
+    const voiceQuiet = byVoice ? now - sen.lastVoiceAt : Infinity;
+    if (sen.endWord && (sen.endWordFinal || wordsQuiet >= VAD.endWordMs) && voiceQuiet >= VAD.endWordMs) return endSentence('word');
+    if (byVoice) {
+      if (voiceQuiet >= VAD.endSilenceMs && wordsQuiet >= VAD.wordQuietMs) return endSentence('silence');
+      const evidence = mode.ai ? (sen.take?.ext?.partialReplies || 0) >= 2 : mode.sr && !srOff; // the AI heard nothing twice, or the recognizer nothing at all
+      if (!sen.words && !sen.take?.ext?.lastAi?.text && evidence && now - sen.at >= VAD.noiseMs) { ep.absorb(); return dropSentence('noise'); }
+      return undefined;
+    }
+    if (sen.words) return wordsQuiet >= VAD.endSilenceMs ? endSentence('silence') : undefined;
+    if (sen.lastAiAt != null) return now - sen.lastAiAt >= VAD.aiQuietMs ? endSentence('silence') : undefined;
+    return now - sen.at >= VAD.blindMs ? endSentence('silence') : undefined;
+  }
+  /** The sentence is over: the next one starts now; its text is settled (the AI's or the recognizer's) and emitted in order. */
+  function endSentence(why) {
+    const sen = s;
+    if (!sen) return;
+    s = null;
+    const now = lastEndAt = Date.now();
+    if (ep.state !== 'quiet') ep.reset();
+    carry = ''; recBase = recResults.length; tagOverride = null;
+    if (tailInterim && rec) cycleRec(); // a word still being written would land in the next sentence
+    const t = sen.take;
+    if (t) { t.sen = null; t.ext?.finish(); if (take === t) { take = null; arm(); } }
+    const blob = t ? stopTake(t) : Promise.resolve(null);
+    const span = sen.voiceFrom != null ? sen.voiceTo - sen.voiceFrom + VAD.frameMs : null;
+    const ms = span ?? (sen.firstWordAt != null ? sen.lastWordAt - sen.firstWordAt : 0);
+    const judged = meterProven && !!meter?.ok() && !!mode?.meter && !sen.meterDead;
+    const short = judged && (span == null || span < VAD.minSpeechMs);
+    chain = chain.then(() => settle(sen, blob, { why, ms, short, endedAt: now })).catch((e) => console.warn('voice sentence', e));
+  }
+  function dropSentence(why) {
+    const sen = s;
+    if (!sen) return;
+    s = null; lastEndAt = Date.now();
+    carry = ''; recBase = recResults.length; tagOverride = null;
+    const t = sen.take;
+    if (t) {
+      t.sen = null; t.ext?.finish(); t.ext?.final(); t.ext?.close();
+      if (take === t) { take = null; stopTake(t); if (mode?.ai && why !== 'paused') arm(); }
+    }
+    safe(cb.onSentence, 'end', { id: sen.id, dropped: true, why });
+  }
+  async function settle(sen, blobP, { why, ms, short, endedAt }) {
+    const ext = sen.take?.ext;
+    let out = null;
+    try { if (!short) out = await bestText(sen, blobP, ext, endedAt); } finally { ext?.final(); ext?.close(); }
+    if (!out?.text) { safe(cb.onSentence, 'end', { id: sen.id, dropped: true, why: short ? 'short' : 'empty' }); return; }
+    safe(cb.onUtterance, out.text, { lang: out.lang ?? null, prob: out.prob ?? null, english: out.english ?? null, source: out.source,
+      ms: Math.max(0, Math.round(ms)), aiLang: out.aiLang ?? null, endWord: sen.endWord || null });
+    safe(cb.onSentence, 'end', { id: sen.id, dropped: false, why });
+  }
+  async function bestText(sen, blobP, ext, endedAt) {
+    const words = sen.words, ai = ext?.lastAi;
+    const fallback = () => (words ? { text: words, lang: null, aiLang: null, prob: null, english: null, source: 'browser' }
+      : ai?.text ? { text: ai.text, lang: ai.lang, aiLang: null, prob: ai.prob, english: null, source: 'ai-partial' } : null);
+    if (!sen.take || g.navigator?.onLine === false || Date.now() < aiListenDownUntil) return fallback();
+    const blob = await blobP;
+    if (!blob?.size || blob.size > AI_LISTEN.maxBytes) return fallback();
+    const left = (fallback() ? VAD.aiWaitMs : AI_LISTEN.uploadMs) - (Date.now() - endedAt);
+    if (left <= 0) return fallback();
+    const ctrl = new AbortController();
+    safe(cb.onWorking, true);
+    try {
+      const req = postListen(blob, { keyterms: keytermsNow(), fetchImpl: post(), signal: ctrl.signal });
+      req.catch(() => {}); // aborted below when it comes too late
+      const heard = await within(req, left);
+      if (heard?.text) return heard;
+      if (!heard) ctrl.abort(); // too slow: the recognizer's words now
+      return fallback();
+    } catch (e) {
+      if (e?.name !== 'AbortError' && ![400, 413, 415].includes(e?.status)) aiListenDownUntil = Date.now() + AI_LISTEN.backoffMs;
+      return fallback();
+    } finally { safe(cb.onWorking, false); }
+  }
+  function showInterim() {
+    const sen = s;
+    if (!sen) return;
+    const pick = pickInterim({ recText: sen.words, recLang: fromAiTag(tagOverride || tagNow()), recLive: !!(mode?.sr && sen.recFresh && sen.words), ai: sen.take?.ext?.lastAi });
+    sen.aiShown = pick.meta.source === 'ai-partial';
+    const key = pick.meta.source + '\n' + pick.text;
+    if (!pick.text || key === lastInterim) return;
+    lastInterim = key;
+    safe(cb.onInterim, pick.text, pick.meta);
+  }
+
+  // ----- the Web Speech recognizer -----
+  const recText = () => recResults.slice(recBase).map((x) => x.t).join(' ').replace(/\s+/g, ' ').trim();
+  const wordsNow = () => join(carry, recText());
+  function startRec() {
+    clearTimeout(restartT); restartT = 0;
+    if (!mode?.sr || rec) return;
+    const SR = srClass();
+    let r;
+    try { r = new SR(); } catch { recEnded('start-failed', 0); return; }
+    r.lang = tagOverride || tagNow(); r.interimResults = true; r.maxAlternatives = 1;
+    r.continuous = !android(); // Android's recognizer repeats itself in continuous mode: one phrase per run there, restarted at once
+    if (localNow() && !localOff) makeLocal(r);
+    if (!phrasesRefused) biasPhrases(r, hintsNow());
+    rec = r; recResults = []; recBase = 0; recStartedAt = Date.now(); recWrote = false; tailInterim = false;
+    let err = null;
+    r.onresult = (e) => {
+      if (rec !== r) return;
+      recResults = Array.from(e.results || [], (x) => ({ t: String(x?.[0]?.transcript || ''), f: !!x?.isFinal }));
+      recWrote = true; srFails = 0; rapid = 0;
+      wordsChanged();
+    };
+    r.onerror = (e) => { if (rec === r) err = e?.error || 'error'; };
+    r.onend = () => { if (rec !== r) return; rec = null; recEnded(err, Date.now() - recStartedAt); };
+    try { r.start(); } catch { if (rec === r) { rec = null; recEnded('start-failed', 0); } }
+  }
+  function wordsChanged() {
+    if (!mode) return;
+    const now = Date.now(), text = wordsNow(), last = recResults.at(-1);
+    tailInterim = !!last && !last.f;
+    if (!text) return;
+    const sen = s || openSentence(now, null, 'words');
+    if (text !== sen.words) { sen.words = text; sen.firstWordAt ??= now; sen.lastWordAt = now; }
+    sen.recFresh = true;
+    sen.endWord = endWordIn(text); sen.endWordFinal = !!(sen.endWord && last?.f);
+    showInterim();
+  }
+  const backoff = (i) => VAD.backoffMs[Math.min(Math.max(0, i), VAD.backoffMs.length - 1)];
+  function later(ms) { clearTimeout(restartT); restartT = setTimeout(startRec, ms); }
+  function dropRecognizer() { srOff = true; if (mode) mode.sr = false; if (s) { s.recFresh = false; showInterim(); } }
+  /** The recognizer ended or failed: restart it, keeping the sentence's words; back off only on hard errors in a row. */
+  function recEnded(err, lived) {
+    if (!mode?.sr) return;
+    carry = s ? wordsNow() : '';
+    recResults = []; recBase = 0; tailInterim = false;
+    if (err === 'not-allowed' || err === 'service-not-allowed' || err === 'language-not-supported') {
+      if (localNow() && !localOff && err !== 'not-allowed') { localOff = true; safe(cb.onNotice, 'nolocal'); return later(VAD.restartMs); }
+      if (mode.ai) return dropRecognizer(); // the AI recording carries on alone
+      return goOff(err === 'language-not-supported' ? err : 'not-allowed');
+    }
+    if (err === 'phrases-not-supported') { phrasesRefused = true; return later(0); }
+    if (!err || err === 'no-speech' || err === 'aborted') {
+      rapid = !recWrote && lived < VAD.rapidMs ? rapid + 1 : 0;
+      return later(rapid >= 3 ? backoff(rapid - 3) : VAD.restartMs);
+    }
+    srFails++;
+    if (err === 'audio-capture' && !mode.ai && mode.meter && srFails >= 2) { meterOff = true; mode.meter = false; releaseStream(); } // our stream and the recognizer fight over the mic: the recognizer wins
+    if (mode.ai && srFails >= VAD.giveUpAfter) return dropRecognizer();
+    return later(srFails <= 1 ? VAD.restartMs : backoff(srFails - 2));
+  }
+  function closeRec() {
+    clearTimeout(restartT); restartT = 0;
+    const r = rec; rec = null;
+    if (r) { try { if (typeof r.abort === 'function') r.abort(); else r.stop(); } catch { /* already ended */ } }
+    recResults = []; recBase = 0; tailInterim = false;
+  }
+  function cycleRec() { if (!mode?.sr) return; closeRec(); startRec(); }
+  /** The recognizer continues in another language mid-sentence; the sentence keeps its words (or the AI's, when they were shown). */
+  function restartIn(tag) {
+    if (!mode || !tag) return false;
+    const sen = s, ai = sen?.take?.ext?.lastAi;
+    sen?.take?.ext?.settle();
+    tagOverride = tag;
+    if (mode.sr) {
+      const keep = sen && sen.aiShown && ai?.text && ai.lang === fromAiTag(tag) ? ai.text : null;
+      carry = sen ? keep ?? wordsNow() : '';
+      if (sen) { sen.recFresh = false; if (keep) sen.words = keep; }
+      cycleRec();
+    }
+    return !!(mode.sr || mode.ai);
+  }
+
+  // ----- the AI recording -----
+  function extFor(t) {
+    return aiExtras({ chunks: t.chunks, mime: t.mime, post, keyterms: keytermsNow(), partials: partialsNow(), langProbe: probeNow(), current: currentNow(),
+      onLangHeard: (h) => safe(cb.onLangHeard, h), speechSince: () => t.speechAt ?? null, t0: () => t.speechAt ?? t.at, onPartial: (ai) => partialHeard(t, ai) });
+  }
+  function partialHeard(t, ai) {
+    if (!mode) return;
+    let sen = t.sen;
+    if (!sen) { if (s || t !== take) return; sen = openSentence(Date.now(), t.speechAt ?? t.at, 'ai'); }
+    if (sen !== s) return;
+    if (ai.text !== sen.lastAiText) { sen.lastAiText = ai.text; sen.lastAiAt = Date.now(); }
+    showInterim();
+  }
+  function arm() {
+    if (!mode?.ai || !stream || take) return;
+    const type = recorderType(g.MediaRecorder);
+    let mr;
+    try { mr = new g.MediaRecorder(stream, type ? { mimeType: type } : undefined); } catch { recorderBroken = true; mode.ai = false; return; }
+    const t = { mr, chunks: [], bytes: 0, at: Date.now(), sen: null, speechAt: null, ext: null, blind: false };
+    t.mime = () => mr.mimeType || type || 'audio/webm';
+    t.stopped = new Promise((r) => { mr.onstop = r; });
+    mr.ondataavailable = (e) => {
+      if (e.data?.size) { t.chunks.push(e.data); t.bytes += e.data.size; }
+      if (t !== take) return;
+      if (t.sen && t.sen === s && t.bytes > AI_LISTEN.maxBytes) { endSentence('max'); return; }
+      t.ext?.tick();
+    };
+    // AI alone with no meter running (an iPhone before its audio is unlocked): the partial transcripts find the speech.
+    t.blind = !mode.sr && !meter?.ok();
+    if (t.blind) { t.speechAt = t.at; t.ext = extFor(t); }
+    const fine = t.ext ? t.ext.fine : (partialsNow() && partialsReady()) || (probeNow() && langProbeReady());
+    try { mr.start(fine ? LANG_PROBE.sliceMs : 1000); } catch { recorderBroken = true; mode.ai = false; return; }
+    take = t;
+  }
+  function stopTake(t) {
+    try { if (t.mr.state !== 'inactive') t.mr.stop(); } catch { /* already stopped */ }
+    return within(t.stopped, 1500).then(() => (t.chunks.length ? new Blob(t.chunks, { type: t.mime() }) : null));
+  }
+  function rearm() {
+    const t = take; take = null;
+    if (t) { t.ext?.finish(); t.ext?.close(); stopTake(t); }
+    arm();
+  }
+
+  return {
+    start, stop, pause: () => hold('user'), resume: start, hold, release, restartIn, replan, state,
+    /** Ends the sentence being said now (a tap on the live ticket). false when nothing is being said. */
+    endNow() { if (!s) return false; endSentence('manual'); return true; },
+    unlock() { meter?.resume(); },
+    engine: () => (!mode ? null : mode.ai ? 'ai' : localNow() && !localOff ? 'local' : 'browser'),
+    debug: () => ({ mode: mode && { ...mode }, stream: !!stream, meter: !!meter, rec: !!rec, take: !!take, holds: [...holds],
+      sentence: s && { words: s.words, voiced: s.voiced, cause: s.cause }, floor: ep.floor, carry }),
+  };
 }
