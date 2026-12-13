@@ -134,7 +134,7 @@ private struct VoiceWave: View {
                 let t = reduceMotion ? 0 : context.date.timeIntervalSinceReferenceDate
                 let amp = Self.amplitude(level: level, hearing: hearing, busy: busy, t: t)
                 WaveShape(phase: t * 2.6, amplitude: amp)
-                    .stroke(Theme.accent, style: StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round))
+                    .stroke(Theme.accent.opacity(0.9), style: StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round))
                     .animation(.easeOut(duration: 0.09), value: amp)
             }
             .accessibilityHidden(true)
@@ -756,14 +756,14 @@ private struct FaceChoice: View {
     let chosen: Bool
     let action: () -> Void
 
-    static let size: CGFloat = 60
+    static let size: CGFloat = 52
 
     var body: some View {
         let lang = model.lang
         let c = model.ledger.customer(id: face.id)
         let name = c?.firstName(lang) ?? face.name ?? "?"
         Button(action: action) {
-            VStack(spacing: 4) {
+            VStack(spacing: 6) {
                 Group {
                     if let c {
                         FaceView(customer: c, lang: lang, size: Self.size)
@@ -780,6 +780,7 @@ private struct FaceChoice: View {
                     .foregroundStyle(chosen ? Theme.accent : Theme.ink)
                     .lineLimit(1)
                     .minimumScaleFactor(0.6)
+                    .padding(.bottom, 4)
             }
             .frame(maxWidth: .infinity)
             .contentShape(Rectangle())
@@ -805,14 +806,14 @@ private struct KindChoice: View {
         Button(action: action) {
             HStack(spacing: 10) {
                 Image(systemName: DealPick.symbol(k))
-                    .font(.system(size: 34, weight: .bold))
+                    .font(.system(size: 26, weight: .bold))
                 Text(verbatim: KindChip.word(k, lang))
                     .font(.system(size: 22, weight: .bold))
                     .lineLimit(1)
                     .minimumScaleFactor(0.6)
             }
             .foregroundStyle(chosen ? Theme.onAccent : tint)
-            .frame(maxWidth: .infinity, minHeight: 64)
+            .frame(maxWidth: .infinity, minHeight: 56, maxHeight: 56)
             .background { shape.fill(chosen ? tint : Color.clear) }
             .overlay { shape.strokeBorder(tint, lineWidth: chosen ? 0 : 2.5) }
             .contentShape(shape)

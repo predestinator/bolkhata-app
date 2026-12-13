@@ -39,6 +39,7 @@ struct HomeView: View {
             // Its own row, reserved at its full held size: the bottom card never reaches under it.
             TalkButton()
                 .frame(height: TalkButton.rowHeight)
+                .background(Theme.surface)
 
             HStack(spacing: 0) {
                 navButton(.customers(byDue: false), symbol: "person.2.fill", label: L10n.t(.customers, lang))
@@ -457,15 +458,15 @@ private struct ActionHalf: View {
         let card = self.card
         VStack(spacing: 0) {
             if !model.voiceNotes.isEmpty {
-                VoiceNotesRow(count: model.voiceNotes.count).padding(.horizontal, 16).padding(.top, 10)
+                VoiceNotesRow(count: model.voiceNotes.count).padding(.horizontal, 16).padding(.top, 16)
             }
             if let snap = model.deal, !snap.waitingDeals.isEmpty {
-                DealWaitingRows(deals: snap.waitingDeals).padding(.horizontal, 16).padding(.top, 10)
+                DealWaitingRows(deals: snap.waitingDeals).padding(.horizontal, 16).padding(.top, 16)
             }
             if card != .idle, let slot = model.waiting.latest {
                 WaitingStrip(slot: slot, more: model.waiting.count - 1)
                     .padding(.horizontal, 16)
-                    .padding(.top, 10)
+                    .padding(.top, 16)
                     .transition(.opacity)
             }
             ZStack {
@@ -604,7 +605,7 @@ private struct IdleBottom: View {
                 }
             }
             .animation(.easeInOut(duration: reduceMotion ? 0.12 : 0.25), value: quietNow)
-            .padding(.horizontal, 28)
+            .padding(.horizontal, 24)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .contentShape(Rectangle())
             .onTapGesture { if model.handsFree != .on { model.toggleHandsFree() } }
@@ -632,9 +633,9 @@ private struct CardFrame<Content: View>: View {
 
     var body: some View {
         content
-            .padding(.leading, 34)
-            .padding(.trailing, 16)
-            .padding(.vertical, 16)
+            .padding(.leading, 40)
+            .padding(.trailing, 20)
+            .padding(.vertical, 20)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .background {
                 TicketShape().fill(Theme.paper).shadow(color: .black.opacity(0.14), radius: 8, y: 3)
@@ -692,11 +693,11 @@ private struct WhoLine: View {
             }
             VStack(alignment: .leading, spacing: 2) {
                 if let c {
-                    Text(verbatim: c.displayName(lang)).font(.system(size: 28, weight: .bold)).foregroundStyle(Theme.ink).lineLimit(1).minimumScaleFactor(0.7)
+                    Text(verbatim: c.displayName(lang)).font(.system(size: 28, weight: .semibold)).foregroundStyle(Theme.ink).lineLimit(1).minimumScaleFactor(0.7)
                     Text(verbatim: subline ?? "\(L10n.t(.number, lang)) \(c.no) · \(L10n.t(.balance, lang)) \(Money.inr(c.balance))")
                         .font(.subheadline).foregroundStyle(Theme.inkSoft).lineLimit(1)
                 } else if let newName, !newName.isEmpty {
-                    Text(verbatim: newName).font(.system(size: 28, weight: .bold)).foregroundStyle(Theme.ink).lineLimit(1).minimumScaleFactor(0.7)
+                    Text(verbatim: newName).font(.system(size: 28, weight: .semibold)).foregroundStyle(Theme.ink).lineLimit(1).minimumScaleFactor(0.7)
                     Text(verbatim: subline ?? L10n.t(.newCustomer, lang)).font(.subheadline).foregroundStyle(Theme.accent).lineLimit(1)
                 } else {
                     Text(verbatim: L10n.t(.cardWho, lang)).font(.system(size: 28, weight: .bold)).foregroundStyle(Theme.accent).lineLimit(1).minimumScaleFactor(0.7)
