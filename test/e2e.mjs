@@ -2,7 +2,8 @@
 // The microphone and the on-device model are replaced by fakes with the browser APIs' shapes (SpeechRecognition with
 // processLocally/phrases/available/install, LanguageModel with availability/create/prompt), so the real continuous
 // listening session (voice.js), the two halves of home and the AI fallback all run. The mic is a silent fake device, so
-// a sentence ends the way it does on a phone with a quiet room: about 1.2 s after the last new word (voice.js VAD).
+// a sentence ends the way it does on a phone with a quiet room: about 1.8 s after the last new word (voice.js VAD; 3 s
+// while the sentence is unfinished, 0.9 s for a one-word reply to a question: v8 adaptive endpointing).
 // window.__say() is the recognizer writing words; window.bolkhata.stream() plays a sentence word by word through the same
 // hooks (onInterim, then onUtterance); window.bolkhata.hear() is one finished sentence (onUtterance).
 // Usage: CHROME=<path to chrome> node test/e2e.mjs [--shots docs/screenshots]
@@ -54,8 +55,9 @@ const FAKES = () => {
 
 const browser = await chromium.launch({ executablePath: CHROME, args: ['--no-sandbox', '--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', `--use-file-for-fake-audio-capture=${silence}`] });
 const errors = [];
-// The server here has no AI key, so api/ask answers 503 on purpose (the app then says it cannot answer): not an error.
-const watch = (page) => { page.on('pageerror', (e) => errors.push(e.message)); page.on('console', (m) => m.type() === 'error' && !(m.location()?.url || '').endsWith('/api/ask') && errors.push('console: ' + m.text())); };
+// The server here has no AI key, so api/ask and api/parse answer 503 on purpose (the app then says it cannot answer, or
+// keeps the rules' reading): not errors.
+const watch = (page) => { page.on('pageerror', (e) => errors.push(e.message)); page.on('console', (m) => m.type() === 'error' && !/\/api\/(ask|parse)$/.test(m.location()?.url || '') && errors.push('console: ' + m.text())); };
 /** Opens the app as a shop that has already been set up: the first run shows onboarding, which is marked done here. */
 async function boot(p, { check } = {}) {
   await p.goto(URL); await p.waitForSelector('#onboard[open], #split');
@@ -80,43 +82,82 @@ const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, de
 await ctx.addInitScript(FAKES);
 const page = await ctx.newPage(); watch(page);
 try {
-  // 0. First run: full-screen onboarding asks for the shop by talking, then a real shop starts with an empty ledger.
-  //    Works against the stub (finishes at once) and against the real onboard.js (asks lang, shop, owner, UPI).
+  // 0. First run, voice first (docs/CONTRACTS-v8.md): one touch starts it; then the app asks each question itself and
+  //    listens by itself. Answers come by voice only (no typing, no taps): each is read back in one line on the way to the
+  //    next question; "galat" redoes the one before; silence repeats the question once, then moves on; "later" skips.
+  //    The first answer's language becomes the app's. A real shop then starts with an empty ledger.
   {
-    const oc = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, locale: 'hi-IN' });
+    const oc = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, locale: 'hi-IN', permissions: ['microphone'] });
     await oc.addInitScript(FAKES);
     const op = await oc.newPage(); watch(op);
     try {
       await op.goto(URL); await op.waitForSelector('#onboard[open]');
-      assert.ok(await op.locator('#obPunch').isVisible(), 'the whole screen is the start button');
+      assert.ok(await op.locator('#obPunch').isVisible(), 'the whole slab is the one start touch');
       assert.ok(await op.locator('#obSkip').isVisible(), 'skip is visible');
       for (const id of ['#obFresh', '#obDemoK', '#obDemoR']) assert.ok(await op.locator(id).isVisible(), `${id} on the first screen`);
-      await op.evaluate(() => { window.bolkhata.state().settings.speak = false; });
+      assert.equal(await op.locator('#obKb').isVisible(), false, 'no keyboard before it starts');
+      await op.evaluate(() => { const b = window.bolkhata; b.state().settings.speak = false; b.pace.beatMs = 60; b.obTimes.silenceMs = 900; });
       if (shots) { await op.waitForTimeout(1600); await op.screenshot({ path: `${shots}/00-onboarding.png` }); }
-      await op.click('#obPunch');
-      const ANSWERS = { lang: 'हिंदी', shop: 'श्री गणेश किराना', owner: 'रमेश', upi: 'ramesh@oksbi' };
-      let asked = 0;
-      for (let i = 0; i < 10; i++) {
-        const ob = await op.evaluate(() => window.bolkhata.onboarding());
-        if (!ob) break;
-        if (!ob.step) { await op.waitForTimeout(100); continue; }
-        asked++;
-        assert.ok((await op.textContent('#obShow')).length > 0, 'the question is written large');
-        if (asked === 2 && shots) { await op.waitForTimeout(300); await op.screenshot({ path: `${shots}/15-onboarding-question.png` }); }
-        await op.evaluate((t) => window.bolkhata.hear(t), ANSWERS[ob.step] || 'बाद में');
-        await op.waitForTimeout(120);
-      }
-      if (await op.evaluate(() => !!window.bolkhata.onboarding())) await op.click('#obSkip');
+      const said = (re) => op.waitForFunction((s) => window.__spoken.some((x) => new RegExp(s).test(x.text)), re.source, { timeout: 6000 });
+      const stepIs = (s) => op.waitForFunction((x) => window.bolkhata.onboarding()?.step === x, s, { timeout: 6000 });
+      await op.click('#obPunch'); // the only touch
+      await stepIs('shop');
+      await said(/दुकान का नाम क्या है/);
+      await op.waitForFunction(() => window.bolkhata.listening().state === 'on', null, { timeout: 5000 });
+      assert.equal(await op.textContent('#obShow'), 'दुकान का नाम?', 'the question, large on top');
+      assert.equal(await op.getAttribute('#obAns', 'data-state'), 'listen', 'below: listening for the answer');
+      assert.ok(await op.locator('#obKb').isVisible(), 'typing stays as a big fallback button');
+      if (shots) { await op.waitForTimeout(300); await op.screenshot({ path: `${shots}/15-onboarding-question.png` }); }
+      const hearOb = (t) => op.evaluate((x) => window.bolkhata.hear(x), t);
+      await hearOb('श्री गणेश किराना');
+      await stepIs('owner');
+      assert.equal(await op.textContent('#obValue'), 'श्री गणेश किराना', 'the heard answer as a card below');
+      assert.equal(await op.getAttribute('#obAns', 'data-state'), 'got');
+      await said(/ठीक है, श्री गणेश किराना।\s*और आपका नाम क्या है/); // read back in one line, then on
+      if (shots) { await op.waitForTimeout(300); await op.screenshot({ path: `${shots}/52-onboarding-readback.png` }); }
+      await hearOb('गलत'); // redo the one before
+      await stepIs('shop');
+      await said(/ठीक है, फिर से।\s*आपकी दुकान का नाम/);
+      await hearOb('साई किराना स्टोर');
+      await stepIs('owner');
+      await hearOb('हाँ'); // a "yes" to the read-back is not a name
+      await op.waitForTimeout(200);
+      assert.equal((await op.evaluate(() => window.bolkhata.onboarding())).step, 'owner');
+      await hearOb('मेरा नाम रमेश है');
+      await stepIs('upi');
+      assert.equal(await op.textContent('#obValue'), 'रमेश');
+      const upiAsked = () => op.evaluate(() => window.__spoken.filter((x) => /UPI आईडी या फ़ोन नंबर/.test(x.text)).length);
+      await said(/UPI आईडी या फ़ोन नंबर/);
+      assert.equal(await upiAsked(), 1);
+      // silence: the question once more, then on with "later"
+      await op.waitForFunction(() => window.__spoken.filter((x) => /UPI आईडी या फ़ोन नंबर/.test(x.text)).length === 2, null, { timeout: 5000 });
+      await op.waitForFunction(() => !window.bolkhata.onboarding(), null, { timeout: 5000 });
       await op.waitForFunction(() => !document.querySelector('#onboard').open); await op.waitForSelector('#split');
       const os = await op.evaluate(() => window.bolkhata.state());
       assert.equal(os.settings.onboarded, true);
       assert.equal(os.customers.length + os.entries.length, 0, 'a real shop starts with an empty ledger');
-      if (asked) {
-        assert.match(os.settings.shop, /गणेश/); assert.match(os.settings.owner, /रमेश/); assert.equal(os.settings.vpa, 'ramesh@oksbi');
-        assert.equal(await op.textContent('#shopName'), os.settings.shop);
-      }
+      assert.equal(os.settings.shop, 'साई किराना स्टोर'); assert.equal(os.settings.owner, 'रमेश'); assert.equal(os.settings.vpa, '', 'UPI left for later');
+      assert.equal(await op.textContent('#shopName'), os.settings.shop);
+      assert.equal(await op.inputValue('#obIn'), '', 'nothing was typed');
+      await said(/साई किराना स्टोर तैयार है।\s*बोलिए, मैं सुन रहा हूँ/);
       await op.reload(); await op.waitForSelector('#split'); assert.equal(await op.locator('#onboard[open]').count(), 0, 'onboarding stays done');
-      step(`onboarding (${asked} questions)`);
+
+      // the first answer's language picks the app's; "later" skips a step
+      await op.evaluate(() => { localStorage.clear(); }); await op.reload(); await op.waitForSelector('#onboard[open]');
+      await op.evaluate(() => { const b = window.bolkhata; b.state().settings.speak = false; b.pace.beatMs = 60; b.obTimes.silenceMs = 8000; });
+      await op.click('#obPunch'); await stepIs('shop');
+      await hearOb('my shop is Sharma General Store');
+      await stepIs('owner');
+      assert.equal(await op.evaluate(() => document.documentElement.lang), 'en', 'English answer: the app talks English now');
+      assert.equal(await op.textContent('#obShow'), 'Your name?');
+      assert.equal(await op.textContent('#obValue'), 'Sharma General Store');
+      await hearOb('later');
+      await stepIs('upi');
+      assert.equal(await op.textContent('#obValue'), 'Later');
+      await said(/Okay, later\.\s*A UPI ID or phone number/);
+      await op.click('#obSkip'); await op.waitForSelector('#split');
+      assert.equal(await op.evaluate(() => window.bolkhata.state().settings.shop), 'Sharma General Store');
+      step('onboarding: one touch, then voice only: read-back, galat redoes, haan passes, silence repeats then moves on, language from the first answer, later skips');
     } finally { await oc.close(); }
   }
 
@@ -126,13 +167,15 @@ try {
   const hear = async (t, meta) => { await page.evaluate(([x, m]) => window.bolkhata.hear(x, m), [t, meta]); await page.waitForTimeout(150); };
   const say = (t, fin = false) => page.evaluate(([x, f]) => window.__say(x, f), [t, fin]);
   const spoken = () => page.evaluate(() => window.__spoken.at(-1)?.text);
+  /** A line was said (questions come after a short beat, so wait for it). */
+  const said = (re) => page.waitForFunction((s) => window.__spoken.some((x) => new RegExp(s).test(x.text)), re.source, { timeout: 6000 });
   const pickLang = async (code) => { await page.click('#langBtn'); await page.click(`#sheet [data-lang=${code}]`); await page.waitForFunction((c) => document.documentElement.lang === c, code); };
   const S = () => page.evaluate(() => window.bolkhata.state());
   const bal = (no) => page.evaluate((no) => { const s = window.bolkhata.state(); const c = s.customers.find((x) => x.no === no); return s.entries.filter((e) => e.customerId === c.id).reduce((a, e) => a + (e.type === 'credit' ? e.amount : -e.amount), 0); }, no);
   const entries = async () => (await S()).entries.length;
   const todayCount = () => page.evaluate(() => { const d = new Date().toDateString(); return window.bolkhata.state().entries.filter((e) => new Date(e.at).toDateString() === d).length; });
-  /** The card in the bottom half is in this mode ('count', 'wait', 'fill', 'preview', 'order') or gone (null). */
-  const card = (mode) => page.waitForFunction((m) => window.bolkhata.split().card === m, mode, { timeout: 6000 });
+  /** The card in the bottom half is in this mode ('wait', 'count', 'fill', 'order') or gone (null). */
+  const card = (mode, timeout = 7000) => page.waitForFunction((m) => window.bolkhata.split().card === m, mode, { timeout });
   const listening = () => page.evaluate(() => window.bolkhata.listening());
   const home = async () => { await page.evaluate(() => window.bolkhata.go('home')); await page.waitForSelector('#split'); };
 
@@ -149,7 +192,7 @@ try {
     await page.waitForFunction(() => window.bolkhata.listening().state === 'on');
     assert.equal(await page.getAttribute('#spMic', 'data-state'), 'on', 'the quiet mic shows it is listening');
     assert.equal(await page.textContent('#spCue'), 'बोलिए, मैं सुन रहा हूँ');
-    assert.deepEqual(await split(page), { top: 'idle', say: null, ask: null, card: null, kind: null, mic: 'on', undo: false, countdown: { running: false, held: false, left: 0 } });
+    assert.deepEqual(await split(page), { top: 'idle', say: null, ask: null, card: null, kind: null, mic: 'on', undo: false, countdown: { running: false, held: false, left: 0 }, waiting: 0, hear: '' });
     await shot('01-dashboard'); await shot('40-split-idle');
     await page.click('[data-go=customers]'); await page.waitForSelector('#custList');
     assert.equal(await page.locator('#custList .ftile[data-cust]').count(), 7);
@@ -161,36 +204,49 @@ try {
     step('two-half home, listening by itself, rests on other screens');
   }
 
-  // 2. The microphone path: the on-device recognizer with the customers' names as phrases. While the owner speaks the top
-  //    half shows what is understood and the bottom half a draft card; nothing is saved from words still coming in. The
-  //    sentence ends at the endpoint (about 1.2 s with no new words); the card's ring runs; "haan" saves at once.
+  // 2. The microphone path: the on-device recognizer with the customers' names as phrases. From the first words the top
+  //    half shows what is understood; the bottom half stays calm (a quiet "listening") and nothing is saved from words
+  //    still coming in. The card comes only once the sentence is over and read; it waits (no ring) until "haan".
   {
     assert.equal(await page.evaluate(() => window.__lastRec.processLocally), true, 'processLocally set');
     assert.ok(await page.evaluate(() => window.__lastRec.phrases.length) >= 7, 'customer names sent as phrases');
     assert.deepEqual(await page.evaluate(() => window.__asked), { langs: ['hi-IN'], processLocally: true });
     const box0 = await halves(page);
     const m0 = await bal(5), n0 = await entries();
+    const t0 = Date.now();
     await say('Meena ko do kilo');
     await page.waitForFunction(() => window.bolkhata.split().top === 'live');
+    await page.waitForSelector('#rail .hint');
+    assert.ok(Date.now() - t0 < 1000, `options from the first words (${Date.now() - t0} ms)`);
     assert.equal(await page.getAttribute('#spTop', 'data-kind'), 'credit');
     assert.equal(await page.getAttribute('#spTop', 'data-firm'), '', 'not firm before the deal word');
     assert.equal(await page.locator('#spScene .face .fno').textContent(), '5', 'her face appears before the verb');
-    assert.equal((await split(page)).card, 'preview', 'a draft card below');
+    assert.equal((await split(page)).card, null, 'no card while she speaks');
+    assert.equal((await split(page)).hear, 'on');
+    assert.equal(await page.textContent('#spCue'), 'सुन रहा हूँ…', 'the bottom half: a quiet listening cue');
+    assert.equal(await page.evaluate(() => window.bolkhata.endHint()), 'incomplete', 'a name without an amount: the pause waits longer');
     await say('Meena ko do kilo cheeni nabbe rupaye udhaar', true);
     assert.equal(await page.getAttribute('#spTop', 'data-firm'), '1');
     assert.equal(await page.locator('#spScene .st-amt').textContent(), '₹90');
     assert.equal(await page.locator('#spScene .money[data-v="50"]').count(), 1);
     assert.equal(await entries(), n0, 'nothing saved while speaking');
+    assert.equal(await page.evaluate(() => window.bolkhata.endHint()), 'complete');
+    assert.equal((await split(page)).card, null, 'still no card: the sentence is not over');
     await shot('10-live-stage-credit'); await shot('41-split-speaking');
     assert.equal(await halves(page), box0, 'the halves do not move while speaking');
-    await card('count');
+    await card('wait');
     assert.equal(await page.textContent('#cAmt'), '₹90'); assert.equal(await page.textContent('#eNo'), '5');
-    assert.equal(await page.locator('#spCard .cdring:not([hidden]) .ring-n').count(), 1, 'the countdown ring');
+    assert.equal(await page.locator('#spCard .cdring:not([hidden])').count(), 0, 'no countdown ring');
+    assert.equal((await split(page)).countdown.running, false);
+    assert.equal(await page.textContent('#spRow .sp-hint'), 'छूकर सेव, या "हाँ" बोलिए');
     assert.equal(await page.locator('#spCancel').count(), 1, 'cancel is there');
     const x = await page.locator('#spCancel').boundingBox();
     assert.ok(x.width >= 64 && x.height >= 64, `cancel is a 64 px target (${x.width}x${x.height})`);
     assert.equal(await halves(page), box0, 'the halves do not move when the card comes');
     await shot('42-split-card');
+    await page.waitForTimeout(2500);
+    assert.equal(await bal(5), m0, 'it waits: nothing saves by itself');
+    assert.equal((await split(page)).card, 'wait');
     await hear('haan');
     await card(null);
     assert.equal(await bal(5), m0 + 90);
@@ -198,14 +254,14 @@ try {
     assert.equal((await split(page)).undo, true, 'undo is offered');
     assert.match(await page.textContent('#spSay'), /मीना देशमुख के खाते में ₹90 उधार लिखा/, 'what was saved, written on top');
     assert.equal(await halves(page), box0, 'the halves do not move after the save');
-    step('mic: on-device + phrases, understanding on top, draft card, endpoint, ring, haan');
+    step('mic: on-device + phrases, options from the first words, calm bottom, card only after the sentence, waits, haan saves');
   }
 
   // 2a. Options while speaking: a row of chips appears on the first words without moving anything; tapping a face pins it
   //     as a hint (visibly) and listening goes on; the sentence's reading uses it. Once the card waits, the same chips
   //     change the card: another face, another amount.
   {
-    await page.evaluate(() => { window.bolkhata.vad.endSilenceMs = 3000; }); // time to tap between words on a slow machine
+    await page.evaluate(() => { Object.assign(window.bolkhata.vad, { endSilenceMs: 3000, incompleteMs: 4000 }); }); // time to tap between words
     try {
       await say('do sau rupaye');
       await page.waitForSelector('#rail .hint');
@@ -230,7 +286,7 @@ try {
       assert.equal(await halves(page), box0, 'nothing moves while chips and words change');
       assert.equal(await page.locator(`#rail [data-hint="${key}"][aria-pressed=true]`).count(), 1, 'a pinned chip stays');
       await shot('24-suggestion-rail');
-      await card('count');
+      await card('wait');
       const who = (await S()).customers.find((c) => c.id === pinned);
       assert.equal(await page.textContent('#eNo'), String(who.no), 'the reading used the pinned face');
       assert.equal(await page.textContent('#cAmt'), '₹200');
@@ -238,31 +294,94 @@ try {
       assert.equal(await page.getAttribute(`#rail [data-hint="person:${pinned}"]`, 'aria-pressed'), 'true', 'the chip that is on the card is marked');
       const other = await page.getAttribute('#rail .h-person[aria-pressed=false]', 'data-hint');
       await page.click(`#rail [data-hint="${other}"]`);
-      await card('count');
+      await card('wait');
       assert.equal(await page.textContent('#eNo'), String((await S()).customers.find((c) => c.id === other.split(':')[1]).no), 'a face on top changes the card');
       assert.equal(await halves(page), box0);
       await hear('nahi'); await card(null);
       assert.match(await page.textContent('#spSay'), /रद्द किया/);
-    } finally { await page.evaluate(() => { window.bolkhata.vad.endSilenceMs = 1200; }); }
+    } finally { await page.evaluate(() => { Object.assign(window.bolkhata.vad, { endSilenceMs: 1800, incompleteMs: 3000 }); }); }
     step('options: chips while speaking, pin a face, reading uses it, chips change the waiting card');
   }
 
-  // 2b. The draft card can be taken while the words are still coming: a tap ends the sentence now (voice.js endSentence),
-  //     then it is read as usual. The x cancels.
+  // 2b. A new deal while a card waits: the waiting card is kept above, small, and the new one is the active card; nothing
+  //     is lost. A tap on the small one brings it back to the front. "nahi" clears the front card and the next comes up.
   {
-    const n0 = await entries();
-    await say('Lakshmi ko chaalis rupaye udhaar');
-    await card('preview');
-    await page.click('#spTicket');
-    await card('count');
-    assert.equal(await page.textContent('#eNo'), '7'); assert.equal(await page.textContent('#cAmt'), '₹40');
-    await page.click('#spCancel'); await card(null);
-    assert.equal(await entries(), n0, 'the x saves nothing');
-    step('tap the draft card to end the sentence; x cancels');
+    const n0 = await entries(), box0 = await halves(page);
+    await hear('Lakshmi ko chaalis rupaye udhaar'); await card('wait');
+    assert.equal(await page.textContent('#eNo'), '7');
+    await hear('Imran ne paanch sau jama kiye');
+    await page.waitForFunction(() => window.bolkhata.split().waiting === 1);
+    assert.equal(await page.locator('#spTicket.k-payment').count(), 1, 'the new deal is the active card');
+    assert.equal(await page.locator('#spWait .sp-wt').count(), 1, 'the first one waits above');
+    assert.match(await page.textContent('#spWait .sp-wt'), /लक्ष्मी/); assert.match(await page.textContent('#spWait .sp-wt'), /₹40/);
+    const w = await page.locator('#spWait .sp-wt').boundingBox();
+    assert.ok(w.height >= 44, `the waiting card is a touch target (${w.height})`);
+    assert.equal(await halves(page), box0, 'the halves do not move with a card waiting');
+    const fit = await page.evaluate(() => { const b = document.querySelector('#spBot').getBoundingClientRect(), t = document.querySelector('#spTicket').getBoundingClientRect(); return t.top >= b.top && t.bottom <= b.bottom + 0.5; });
+    assert.ok(fit, 'both fit the bottom half');
+    await shot('53-split-waiting');
+    await page.click('#spWait .sp-wt');
+    await page.waitForFunction(() => document.querySelector('#eNo')?.textContent === '7');
+    assert.match(await page.textContent('#spWait .sp-wt'), /इमरान/, 'the active one waits in its place');
+    await hear('nahi');
+    await page.waitForFunction(() => window.bolkhata.split().waiting === 0 && document.querySelector('#spTicket.k-payment'));
+    await hear('rehne do'); await card(null);
+    assert.equal(await entries(), n0, 'cleared, nothing saved');
+    step('waiting stack: a new deal keeps the waiting card above, tap brings it back, nahi clears to the next');
   }
 
-  // 3. A streamed payment (speech-like, word by word): green, "ne" read as payment before the verb; the ring runs out and it
-  //    saves by itself; the visible undo takes it back. Then "nahi" cancels another before its ring runs out.
+  // 2c. The end of a sentence adapts to what was heard so far (voice.js setEndHint): an amount without a name waits about
+  //     3 s, not 1.8 s; a one-word reply to the question ends after about 0.9 s; a trailing "aur" waits too. A question is
+  //     said once, after a short beat, and never while the owner is speaking (and not at all once it no longer stands).
+  {
+    const n0 = await entries();
+    let t = Date.now();
+    await say('do sau rupaye udhaar');
+    assert.equal(await page.evaluate(() => window.bolkhata.endHint()), 'incomplete', 'an amount without a name');
+    await page.waitForTimeout(2300);
+    assert.equal((await split(page)).card, null, 'unfinished: still listening after 2.3 s');
+    await card('fill', 4000);
+    assert.ok(Date.now() - t >= 2900, `an amount without a name waited ${Date.now() - t} ms`);
+    await said(/किस ग्राहक का/);
+    await page.waitForTimeout(300);
+    assert.equal(await page.evaluate(() => window.bolkhata.endHint()), 'reply', 'the card waits on a short answer');
+    t = Date.now();
+    await say('Lakshmi');
+    await card('wait', 3000);
+    assert.ok(Date.now() - t < 1700, `a one-word reply ended quickly (${Date.now() - t} ms)`);
+    assert.equal(await page.textContent('#eNo'), '7'); assert.equal(await page.textContent('#cAmt'), '₹200');
+    await hear('nahi'); await card(null);
+
+    t = Date.now();
+    await say('Imran ne pachaas aur');
+    await page.waitForTimeout(2300);
+    assert.equal((await split(page)).card, null, 'a trailing "aur": still listening');
+    await card('wait', 4000);
+    await hear('nahi'); await card(null);
+
+    const mark = () => page.evaluate(() => window.__spoken.length);
+    const asked = (m) => page.evaluate((x) => window.__spoken.slice(x).some((s) => /किस ग्राहक का/.test(s.text)), m);
+    let m0 = await mark();
+    await hear('udhaar 70'); await card('fill');
+    await say('ruko ek minute'); // the owner speaks within the beat
+    await page.waitForTimeout(900);
+    assert.equal(await asked(m0), false, 'not said over the owner');
+    await said(/किस ग्राहक का/); // said once the owner is done
+    await hear('nahi'); await card(null);
+    m0 = await mark();
+    await hear('udhaar 80'); await card('fill');
+    await say('Lakshmi'); // the answer comes within the beat
+    await card('wait', 4000);
+    await page.waitForTimeout(700);
+    assert.equal(await asked(m0), false, 'the question no longer stands: never said');
+    await hear('nahi'); await card(null);
+    assert.equal(await entries(), n0);
+    step('adaptive pauses: 3 s unfinished, 0.9 s reply, trailing aur; questions after a beat, never over the owner');
+  }
+
+  // 3. A streamed payment (speech-like, word by word): green, "ne" read as payment before the verb; the card waits and
+  //    "theek hai" saves it; the visible undo takes it back. Then "nahi" clears another. With Settings > Save by itself on,
+  //    the ring comes back and saves after its pause.
   {
     const box0 = await halves(page);
     const i0 = await bal(3), n0 = await entries();
@@ -271,11 +390,11 @@ try {
     assert.equal(await page.getAttribute('#spTop', 'data-kind'), 'payment');
     await page.waitForFunction(() => document.querySelector('#spTop').dataset.firm === '1');
     await shot('11-live-stage-payment');
-    await s1; await card('count');
+    await s1; await card('wait');
     assert.equal(await page.locator('#spTicket.k-payment').count(), 1);
     assert.equal(await halves(page), box0);
-    await card(null); // about 3 s later: saved by itself
-    assert.equal(await entries(), n0 + 1, 'saved after the countdown');
+    await hear('theek hai'); await card(null);
+    assert.equal(await entries(), n0 + 1, 'saved by "theek hai"');
     assert.equal(await bal(3), i0 - 500);
     assert.ok(await page.locator('#spUndo').isVisible(), 'a visible undo');
     await page.click('#spUndo');
@@ -283,21 +402,31 @@ try {
     assert.match(await spoken(), /पिछली एंट्री हटा दी/);
     await page.waitForFunction(() => !document.querySelector('#spUndo'));
     await page.evaluate(() => window.bolkhata.stream('Imran ne paanch sau jama kiye', 40));
-    await card('count'); await hear('nahi'); await card(null);
+    await card('wait'); await hear('nahi'); await card(null);
     assert.equal(await entries(), n0, '"nahi" saved nothing');
     assert.equal(await halves(page), box0);
-    step('stream: payment saves after the ring, undo button, nahi cancels');
+    await page.click('#setBtn'); await page.waitForSelector('#sAutoSave');
+    assert.equal(await page.isChecked('#sAutoSave'), false, 'Save by itself is off by default');
+    await page.check('#sAutoSave'); await page.click('#sDone');
+    await page.evaluate(() => { window.bolkhata.pace.ringMs = 2500; });
+    await page.evaluate(() => window.bolkhata.stream('Imran ne paanch sau jama kiye', 40));
+    await card('count');
+    assert.equal(await page.locator('#spCard .cdring:not([hidden]) .ring-n').count(), 1, 'the ring is back');
+    await card(null, 6000);
+    assert.equal(await entries(), n0 + 1, 'saved by itself after the pause');
+    await page.click('#spUndo'); await page.waitForFunction((n) => window.bolkhata.state().entries.length === n, n0);
+    step('stream: the card waits, theek hai saves, undo button, nahi clears; Save by itself brings back the ring');
   }
 
-  // 4. The ring waits while the owner speaks: "haan" said over a counting card is heard, and saves at once. Spoken
-  //    "galat" right after a save takes it back.
+  // 4. With Save by itself on, the ring waits while the owner speaks: "haan" said over a counting card is heard, and saves
+  //    at once. Spoken "galat" right after a save takes it back. Then Save by itself goes off again.
   {
     const r0 = await bal(1);
     await hear('Ramesh bhau, do kilo chawal, ek sau bees, udhaar mein likh do'); await card('count');
     assert.equal(await page.textContent('#cAmt'), '₹120'); assert.equal(await page.textContent('#eNo'), '1');
     assert.match(await page.textContent('#cNote'), /2 kg चावल/); assert.match(await page.getAttribute('#spTicket .what .cat', 'title'), /राशन/);
     assert.equal(await page.locator('#cCash .money').count(), 2, '₹100 + ₹20 on the ticket');
-    await page.evaluate(() => { window.bolkhata.vad.endSilenceMs = 6000; }); // a long "haaan": the endpoint comes late
+    await page.evaluate(() => { Object.assign(window.bolkhata.vad, { endSilenceMs: 6000, replyMs: 6000 }); }); // a long "haaan": the endpoint comes late
     try {
       await say('haan');
       await page.waitForFunction(() => window.bolkhata.split().countdown.held, null, { timeout: 2000 });
@@ -306,10 +435,11 @@ try {
       assert.equal((await split(page)).countdown.held, true);
       await page.evaluate(() => window.bolkhata.endSentence());
       await card(null); // the end of the sentence: "haan" saves
-    } finally { await page.evaluate(() => { window.bolkhata.vad.endSilenceMs = 1200; }); }
+    } finally { await page.evaluate(() => { Object.assign(window.bolkhata.vad, { endSilenceMs: 1800, replyMs: 900 }); }); }
     assert.equal(await bal(1), r0 + 120); assert.match(await spoken(), new RegExp(`उधार लिखा। अब बाकी ₹${r0 + 120}।`));
-    await hear('Ramesh ko 5 rupaye udhaar'); await card('count'); await hear('haan'); await card(null);
-    assert.equal(await bal(1), r0 + 125);
+    await page.evaluate(() => { window.bolkhata.state().settings.autoSave = false; window.bolkhata.pace.ringMs = 6000; });
+    await hear('Ramesh ko 5 rupaye udhaar'); await card('wait'); await hear('likh do'); await card(null);
+    assert.equal(await bal(1), r0 + 125, '"likh do" saves');
     await hear('galat'); await page.waitForFunction((b) => { const s = window.bolkhata.state(); const c = s.customers.find((x) => x.no === 1); return s.entries.filter((e) => e.customerId === c.id).reduce((a, e) => a + (e.type === 'credit' ? e.amount : -e.amount), 0) === b; }, r0 + 120);
     assert.match(await spoken(), /पिछली एंट्री हटा दी/);
     await page.click('[data-go=customers]'); await page.click(`#custList [data-cust="${(await S()).customers.find((c) => c.no === 1).id}"]`); await page.waitForSelector('#custHero');
@@ -342,11 +472,11 @@ try {
     await home();
     await hear('udhaar 60'); await card('fill');
     assert.match((await split(page)).ask, /किस ग्राहक का/, 'one short question on top');
-    assert.match(await spoken(), /किस ग्राहक का/, 'and spoken');
+    await said(/किस ग्राहक का/); // and said once, after a short beat
     assert.equal(await page.textContent('#cName'), 'कौन?');
     assert.ok(await page.locator('#rail .h-person').count() >= 1, 'faces to pick from under the question');
     await shot('48-split-question');
-    await hear('Lakshmi'); await card('count');
+    await hear('Lakshmi'); await card('wait');
     assert.equal(await page.textContent('#eNo'), '7', 'the next sentence filled it'); assert.equal(await page.textContent('#cAmt'), '₹60');
     await hear('nahi'); await card(null);
     await hear('udhaar 60'); await card('fill');
@@ -363,17 +493,17 @@ try {
   assert.match(await page.textContent('#results'), /लक्ष्मी/);
   await shot('04-search-number');
   await page.press('#q', 'Enter'); await page.waitForFunction(() => document.querySelector('#custHero .fno')?.textContent === '7');
-  await page.click('#kbBtn'); await page.fill('#q', '3 ko 150 udhaar'); await page.press('#q', 'Enter'); await page.waitForSelector('#split'); await card('count');
+  await page.click('#kbBtn'); await page.fill('#q', '3 ko 150 udhaar'); await page.press('#q', 'Enter'); await page.waitForSelector('#split'); await card('wait');
   assert.equal(await page.textContent('#eNo'), '3'); assert.equal(await page.textContent('#cAmt'), '₹150');
   const r3 = await bal(3); await page.click('#spTicket'); await card(null); assert.equal(await bal(3), r3 + 150); step('typing + tap the card to save');
 
   // 9. Register by voice -> number 8 on the card; entry and balance by number. A balance is answered on top, large.
-  await hear('naya grahak Suresh Pawar phone 98765 43210'); await card('count');
+  await hear('naya grahak Suresh Pawar phone 98765 43210'); await card('wait');
   assert.equal(await page.locator('#spTicket.k-register').count(), 1);
   assert.equal(await page.textContent('#rNo'), '8'); assert.equal(await page.textContent('#cName'), 'Suresh Pawar'); assert.equal(await page.textContent('#cPhone'), '9876543210');
   await shot('05-register-voice');
   await hear('haan'); await card(null); assert.match(await spoken(), /Suresh Pawar को नंबर 8 मिला/);
-  await hear('8 number ko 50 rupaye udhaar'); await card('count'); assert.equal(await page.textContent('#eNo'), '8');
+  await hear('8 number ko 50 rupaye udhaar'); await card('wait'); assert.equal(await page.textContent('#eNo'), '8');
   await hear('haan'); await card(null); assert.equal(await bal(8), 50);
   await hear('8 number ka kitna baaki'); assert.match(await spoken(), /Suresh Pawar का ₹50 बाकी है/);
   assert.equal((await split(page)).say, 'answer');
@@ -388,18 +518,18 @@ try {
   await page.waitForTimeout(3300); assert.equal((await S()).customers.length, 8, 'no ring: not saved by itself');
   await hear('haan'); await card(null); assert.equal((await S()).customers.length, 9);
   await hear('undo'); assert.equal((await S()).customers.length, 8); assert.match(await spoken(), /पिछली एंट्री हटा दी/);
-  await hear('Sunita tai ko do kilo atta udhaar'); await card('fill'); assert.match(await spoken(), /कितने रुपये/);
+  await hear('Sunita tai ko do kilo atta udhaar'); await card('fill'); await said(/कितने रुपये/);
   assert.equal(await page.textContent('#cAmt'), '₹ ?');
-  await hear('90'); await card('count'); assert.equal(await page.textContent('#cAmt'), '₹90');
+  await hear('90'); await card('wait'); assert.equal(await page.textContent('#cAmt'), '₹90');
   await hear('haan'); await card(null);
   const before10 = (await S()).entries.length;
-  await hear('Ganesh ko 15 udhaar'); await card('count'); await page.click('#spCancel'); await card(null);
-  await page.waitForTimeout(3200);
+  await hear('Ganesh ko 15 udhaar'); await card('wait'); await page.click('#spCancel'); await card(null);
+  await page.waitForTimeout(500);
   assert.equal((await S()).entries.length, before10, 'cancel saves nothing'); step('new name waits for haan + undo + amount asked + x');
 
   // 11. On-device AI: a sentence the rules can't read is rewritten into a command, then shown as usual
   await page.evaluate(() => { window.__aiReply = { kind: 'credit', customer: 'Lakshmi Naik', amount: 70, items: 'kela' }; });
-  await hear('arre bhai suno toh'); await card('count');
+  await hear('arre bhai suno toh'); await card('wait');
   assert.equal(await page.textContent('#eNo'), '7'); assert.equal(await page.textContent('#cAmt'), '₹70');
   await hear('nahi'); await card(null); await page.evaluate(() => { window.__aiReply = null; }); step('on-device AI fallback');
 
@@ -537,7 +667,7 @@ try {
   await shot('22-tamil-home');
   await hear('ঝঝঝ', { lang: 'bn', prob: 0.92, english: 'Give Ramesh 200 rupees credit' });
   await page.waitForFunction(() => document.documentElement.lang === 'bn');
-  await card('count');
+  await card('wait');
   assert.match(await page.textContent('#spTicket .kw'), /[ঀ-৿]/, 'the card is in Bengali');
   assert.equal(await page.textContent('#cAmt'), '₹200');
   await hear('no'); await card(null);
@@ -549,7 +679,7 @@ try {
   //      confirmed by the end of the sentence gives way to the owner's default language.
   {
     await home();
-    await page.evaluate(() => { window.bolkhata.vad.endSilenceMs = 8000; }); // one long sentence
+    await page.evaluate(() => { Object.assign(window.bolkhata.vad, { endSilenceMs: 8000, incompleteMs: 8000 }); }); // one long sentence
     try {
       await say('Ramesh');
       await page.evaluate(() => window.bolkhata.langHeard({ lang: 'ta', prob: 0.55, ms: 2500 }));
@@ -567,7 +697,7 @@ try {
       // a pause lets go of the sentence being said
       await page.evaluate(() => window.bolkhata.toggleListening()); await page.waitForFunction(() => window.bolkhata.listening().state === 'paused');
       await page.evaluate(() => window.bolkhata.toggleListening()); await page.waitForFunction(() => window.bolkhata.listening().state === 'on');
-    } finally { await page.evaluate(() => { window.bolkhata.vad.endSilenceMs = 1200; }); }
+    } finally { await page.evaluate(() => { Object.assign(window.bolkhata.vad, { endSilenceMs: 1800, incompleteMs: 3000 }); }); }
     assert.equal((await split(page)).card, null);
     await pickLang('hi');
     await page.evaluate(() => { window.bolkhata.state().settings.defaultLang = 'en'; }); await home();
@@ -583,7 +713,7 @@ try {
   }
 
   // 13b. Day end: two more payments, then "aaj ka hisaab band karo" prints today's receipt, spoken and written; nothing changes
-  for (const t of ['Imran ne 500 jama kiye', 'Meena ne 100 jama kiye']) { await hear(t); await card('count'); assert.equal(await page.locator('#spTicket.k-payment').count(), 1); await hear('haan'); await card(null); }
+  for (const t of ['Imran ne 500 jama kiye', 'Meena ne 100 jama kiye']) { await hear(t); await card('wait'); assert.equal(await page.locator('#spTicket.k-payment').count(), 1); await hear('haan'); await card(null); }
   const want = await page.evaluate(() => {
     const s = window.bolkhata.state(), d = new Date().toDateString(), payers = new Set();
     let credit = 0, payment = 0;
@@ -631,7 +761,7 @@ try {
   const backup = JSON.parse(fs.readFileSync(await dl.path(), 'utf8'));
   assert.equal(backup.customers.length, 8); assert.match(backup.photos[ramesh], /^data:image\/webp;base64,/);
   await page.click('#sDone');
-  await hear('Ganesh ko 10 udhaar'); await card('count'); await hear('haan'); await card(null);
+  await hear('Ganesh ko 10 udhaar'); await card('wait'); await hear('haan'); await card(null);
   assert.equal((await S()).entries.length, backup.entries.length + 1);
   await page.click('#setBtn'); await page.setInputFiles('#sImport', { name: 'b.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(backup)) });
   await page.waitForSelector('#tDue'); assert.equal((await S()).entries.length, backup.entries.length, 'restored');
@@ -644,7 +774,7 @@ try {
   await page.evaluate(() => { window.__demoDone = false; window.bolkhata.demo({ speed: 5 }).then(() => (window.__demoDone = true)); });
   await page.waitForSelector('#demoBar:not([hidden])');
   await page.waitForSelector('#spTop[data-kind=credit][data-mode=live]');
-  await page.waitForSelector('#spTicket[data-mode=count]');
+  await page.waitForSelector('#spTicket[data-mode=wait]');
   await page.waitForFunction(() => window.__demoDone, null, { timeout: 60000 });
   assert.equal(JSON.stringify(await S()), before, 'demo left the ledger as it was');
   assert.equal(await page.locator('#demoBar').isVisible(), false); step('demo sandbox');
@@ -686,7 +816,7 @@ try {
     assert.ok((await S()).menu.some((m) => m.name.en === 'Kesar Kulfi' && m.price === 70 && m.course === 'dessert'));
     await page.click('#brand'); await page.waitForSelector('#orderList');
 
-    await hear('do masala dosa aur ek filter coffee'); await card('count');
+    await hear('do masala dosa aur ek filter coffee'); await card('wait');
     assert.equal(await page.locator('#spTicket.otk #cLines .cl.new').count(), 2, 'the dishes just heard, marked');
     await hear('haan'); await card('order');
     orderId = await page.evaluate(() => window.bolkhata.state().orders.at(-1).id);
@@ -699,7 +829,7 @@ try {
     await page.waitForSelector('#rail .h-item');
     await shot('28-order-vague');
     const pick = (await page.getAttribute('#rail .h-item', 'data-hint')).split(':')[1];
-    await page.click(`#rail [data-hint="item:${pick}"]`); await card('count');
+    await page.click(`#rail [data-hint="item:${pick}"]`); await card('wait');
     await hear('haan'); await card('order');
     assert.ok((await S()).orders.find((x) => x.id === orderId).lines.some((l) => l.itemId === pick), 'the dish picked on top went on the order');
     await shot('50-split-order');
@@ -719,7 +849,7 @@ try {
 
     // on khata
     const e0 = (await S()).entries.length;
-    await hear('ek masala chai'); await card('count'); await hear('haan'); await card('order');
+    await hear('ek masala chai'); await card('wait'); await hear('haan'); await card('order');
     const kId = await page.evaluate(() => window.bolkhata.state().orders.at(-1).id);
     await page.click('#spKhata'); await page.waitForSelector('#pickList');
     const cId = await page.getAttribute('#pickList [data-pick]', 'data-pick');
@@ -730,13 +860,13 @@ try {
     assert.equal(s2.entries.length, e0 + 1); assert.deepEqual([s2.entries.at(-1).type, s2.entries.at(-1).amount, s2.entries.at(-1).customerId], ['credit', k.total, cId]);
 
     // hands-free: sentences add to the order being taken until "bas"; the next sentence starts a new ticket
-    await hear('ek samosa'); await card('count');
+    await hear('ek samosa'); await card('wait');
     await hear('do lassi');
     await hear('bas'); await card(null);
     const h = (await S()).orders.at(-1);
     assert.deepEqual(h.lines.map((l) => l.itemId).sort(), ['lassi', 'samosa'].sort(), 'both sentences on one order');
     assert.equal(h.status, 'open', '"bas" closes the ticket; it waits on the list to be paid');
-    await hear('ek idli'); await card('count'); await hear('haan'); await card('order');
+    await hear('ek idli'); await card('wait'); await hear('haan'); await card('order');
     assert.notEqual(await page.evaluate(() => window.bolkhata.state().orders.at(-1).id), h.id, 'after "bas" a new order starts');
     step('restaurant: menu edit, spoken order on the card, vague ask on top, ±, table, paid, khata, open until bas');
   }
@@ -775,8 +905,10 @@ try {
         for (const st of ['hello', 'lang', 'shop', 'owner', 'upi']) {
           await p.evaluate((s) => window.bolkhata.obPreview(s, { reply: s === 'hello' ? '' : 'ठीक है, हम हिंदी में बात करेंगे। Okay, we will talk in English.', heard: 'श्री गणेश किराना स्टोर्स, मेन रोड' }), st);
           assert.equal(await noSideways(p), 0, `no sideways scroll at ${w}px onboarding ${st} in ${lang}`);
-          const spill = await p.evaluate(() => { const b = document.querySelector('#obPunch'); return b.scrollHeight - b.clientHeight; });
-          assert.ok(spill <= 1, `onboarding ${st} in ${lang} at ${w}px fits its box (${spill})`);
+          const spill = await p.evaluate(() => Math.max(...['#obPunch', '#obAns'].map((s) => { const b = document.querySelector(s); return b.offsetParent ? b.scrollHeight - b.clientHeight : 0; })));
+          assert.ok(spill <= 1, `onboarding ${st} in ${lang} at ${w}px fits its halves (${spill})`);
+          const kb = await p.evaluate(() => { const k = document.querySelector('#obKb'); return !k.offsetParent || k.getBoundingClientRect().bottom <= innerHeight + 0.5; });
+          assert.ok(kb, `the keyboard fallback stays on screen at ${w}px (${st}, ${lang})`);
           if (shots && w === 390 && st === 'shop' && ['hi', 'ml'].includes(lang)) { await p.waitForTimeout(300); await p.screenshot({ path: `${shots}/31-onboarding-${lang}-${w}.png` }); }
           if (shots && w === 1280 && st === 'hello' && lang === 'hi') { await p.waitForTimeout(1200); await p.screenshot({ path: `${shots}/32-onboarding-desktop.png` }); }
         }
@@ -842,7 +974,7 @@ try {
     await p.keyboard.press('Escape');
     await p.evaluate(() => window.bolkhata.loadDemo('restaurant')); await p.waitForSelector('#orderList');
     await p.evaluate(() => { window.bolkhata.state().settings.speak = false; return window.bolkhata.hear('do masala dosa aur ek filter coffee'); });
-    await p.waitForFunction(() => window.bolkhata.split().card === 'count');
+    await p.waitForFunction(() => window.bolkhata.split().card === 'wait');
     await p.evaluate(() => window.bolkhata.hear('haan')); await p.waitForFunction(() => window.bolkhata.split().card === 'order');
     await p.evaluate(() => window.bolkhata.hear('kuch meetha')); await p.waitForFunction(() => window.bolkhata.split().ask);
     const oid = await p.evaluate(() => window.bolkhata.state().orders.at(-1).id);
@@ -876,8 +1008,9 @@ try {
       await p.screenshot({ path: `${shots}/${tag === 'dark' ? '35-dark-rail' : '36-desktop-rail'}.png` });
     }
     await p.evaluate(() => { window.bolkhata.state().settings.speak = false; return window.bolkhata.hear('Ramesh ko do kilo chawal 120 udhaar'); });
-    await p.waitForFunction(() => window.bolkhata.split().card === 'count');
+    await p.waitForFunction(() => window.bolkhata.split().card === 'wait');
     assert.equal(await noSideways(p), 0, `no sideways scroll at ${w}px with the card`);
+    await p.waitForSelector('#spTicket', { state: 'visible', timeout: 4000 }); // the card may still be fading in
     const t = await p.locator('#spTicket').boundingBox();
     assert.ok(t.x >= 0 && t.x + t.width <= w && t.y >= 0 && t.y + t.height <= h, `the card fits at ${w}px`);
     if (tag === 'dark' && shots) { await p.waitForTimeout(500); await p.screenshot({ path: `${shots}/17-dark-check.png` }); }

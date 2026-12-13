@@ -1,9 +1,11 @@
 // BolKhata app: routing, screens, the one text pipeline, commits, sheets, onboarding, demo.
-// Home is two halves (docs/CONTRACTS-v7.md, split.js): on top, what is being understood while the owner speaks and the
-// options to pick from, or the answer to a question; below, the one action card. The app listens all the time on home
-// (voice.js startContinuous): a sentence is read once, at its endpoint (onUtterance), never from the words still coming
-// in. A complete, firm entry saves itself after a 3-second ring; "haan" or a tap saves at once, "nahi" or the x cancels,
-// "undo / galat" right after takes it back. Something missing gets one short question; a question gets an answer.
+// Home is two halves (docs/CONTRACTS-v7.md, paced by docs/CONTRACTS-v8.md, split.js): on top, from the first words, what
+// is being understood and the options to pick from, or the answer to a question; below, calm while the owner speaks, then
+// the one action card once the sentence is final and read (rules first, then the server's reading when the rules are
+// unsure: parse.js). The app listens all the time on home (voice.js startContinuous). The card waits: "haan / theek hai /
+// likh do" or a tap saves, "nahi / galat" or the x clears, "undo" right after takes it back. A new deal while a card waits
+// keeps the older card above as "waiting". Settings > Save by itself brings back a 6-second ring. The end of a sentence
+// adapts to what was heard so far (voice.js setEndHint); the app never talks over the owner and asks after a short beat.
 // Every input ends in handleText(): the voice, the scripted demo, the keyboard and the test hook. A restaurant takes
 // spoken orders onto an order ticket (orders.js) that stays open until "bas", is paid in cash or UPI, or goes on a khata.
 import { interpret } from './commands.js';
@@ -21,7 +23,8 @@ import * as V from './voice.js';
 import * as OD from './ondevice.js';
 import * as SND from './sound.js';
 import { mountMorph, GREETINGS } from './morph.js';
-import { needsOnboarding, question, answer } from './onboard.js';
+import { needsOnboarding, answer, voiceQuestion, langGuess, heardValue, redoLine, isSkip } from './onboard.js';
+import { parseAI } from './parse.js';
 import { aiStatus, aiPrepare, aiRewrite } from './ai.js';
 import { ask as askAI } from './ask.js';
 import { loadPhotos, setPhoto, removePhoto, shrink, exportPhotos, importPhotos } from './photos.js';
@@ -32,13 +35,13 @@ import * as SPLIT from './split.js';
 import * as O from './orders.js';
 import { sceneHTML, kindHTML } from './stage.js';
 import { viewHome, viewCustomers, viewCustomer, viewCalendar, viewEntry, viewRegister, viewDayEnd, printedHTML, pickerHTML, todayHTML, ordersListHTML,
-  cardHTML, regCardHTML, orderCardHTML, answerHTML, viewMenu, viewOrder, menuPickHTML, dishSheetHTML, tableSheetHTML, confirmHTML, settingsHTML, waSendHTML } from './views.js';
+  cardHTML, regCardHTML, orderCardHTML, answerHTML, viewMenu, viewOrder, menuPickHTML, dishSheetHTML, tableSheetHTML, confirmHTML, settingsHTML, waSendHTML, waitHTML } from './views.js';
 import * as WA from './whatsapp.js';
 import { $, $$, esc, L, tt, cust, bal, nameOf, faceTile, catBadge, icon, tapArt, isRestaurant, menuItem, itemName } from './ui.js';
 /** The greeting rotation, starting in the app's language. */
 const greetings = () => { const i = GREETINGS.findIndex((g) => g.lang === L()); return i > 0 ? [...GREETINGS.slice(i), ...GREETINGS.slice(0, i)] : GREETINGS; };
 
-let pending = null;          // { kind: 'entry' | 'register' | 'order' } while a card waits for its ring, "haan" or a tap
+let pending = null;          // { kind: 'entry' | 'register' | 'order' } while a card waits for "haan", a tap (or its ring)
 let draft = null;            // the entry or new customer on the card; the full form (route entry / register) edits the same object
 let orderCard = null;        // restaurant: { orderId, add: [{ itemId, qty }], table, done } the open order on the card, dishes just heard
 let heard = '';              // the words that made the card, for the options on top
@@ -53,7 +56,18 @@ let vague = [];              // dish suggestions for the last vague ask ("kuch m
 let capture = null;          // the open order hands-free sentences add to, until "bas" / "that's all"
 let closedOrder = null;      // the order "bas" closed: the next spoken order starts a new ticket
 let answerSeq = 0;           // the newest question; a slower answer to an older one is dropped
+let waiting = [];            // v8: older cards kept above the active one, newest last: [{ key, kind: 'entry' | 'register', draft, heard }]
+let waitSeq = 0;
+let talking = false;         // the owner is saying a sentence (voice.js onSentence 'start' until it is over)
+let readChain = Promise.resolve(); // finished sentences are read one after another, so none is lost while another is read
+let saySeq = 0;              // the newest line to say; an older one still waiting for its turn is dropped
 const SEED_IDS = new Set(K.SEED_CUSTOMERS.map((c) => c.id));
+/** v8 pacing (tests may shorten them): the beat before a question; how long a line waits for the owner to finish. */
+export const PACE = { beatMs: 400, waitTalkMs: 12000, ringMs: SPLIT.COUNTDOWN_MS };
+/** v8 onboarding: silence this long after a question repeats it once, then moves on. */
+export const OB = { silenceMs: 8000 };
+const autoSave = () => st.settings.autoSave === true;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const UNDO_WINDOW_MS = 30000; // "galat" / "nahi" with no card means "take back what was just saved" for this long
 
 // ---------- feedback ----------
@@ -102,47 +116,72 @@ function liveSense(text) {
   return text ? senseDeal(text, st.customers, senseOpts()) : null;
 }
 const itemsNote = (items) => (items || []).map((i) => [i.qty, i.unit && i.unit !== 'pc' ? i.unit : null, i.name].filter((x) => x != null).join(' ')).join(', ');
-/** The card the words so far would make, drawn as a draft in the bottom half while the owner is still speaking. */
-function previewCard(d) {
-  if (pending || !d?.kind) return;
-  if (d.kind === 'credit' || d.kind === 'payment') {
-    const items = d.items || [];
-    SPLIT.card(cardHTML({ type: d.kind, customerId: d.customer && cust(d.customer.id) ? d.customer.id : null, newName: d.customer ? null : d.guessName,
-      amount: d.amount || '', items, note: itemsNote(items), cat: categorize({ type: d.kind, items, note: itemsNote(items) }) }, 'preview'), { mode: 'preview', kind: d.kind });
-  } else if (d.kind === 'order') {
-    const o = targetOrder();
-    SPLIT.card(orderCardHTML(o, d.lines, 'preview'), { mode: 'preview', kind: 'order' });
-  } else if (SPLIT.cardMode() === 'preview') SPLIT.clearCard();
+/**
+ * What the words so far say about the end of the sentence (voice.js setEndHint). 'reply': a card or a question waits and
+ * this looks like the short answer to it ("haan", "nahi", the missing amount or name); 'incomplete': a name without an
+ * amount, or an amount without a name; 'complete': a whole deal or command; null: nothing read yet.
+ */
+function endHintFor(text, d) {
+  if ((pending || SPLIT.asking()) && tokenize(text).length <= 2 && looksLikeReply(text, d)) return 'reply';
+  if (!d?.kind) return null;
+  if (d.kind === 'credit' || d.kind === 'payment' || d.kind === 'open') {
+    const who = !!(d.customer || d.guessName), amt = Number(d.amount) > 0;
+    return who !== amt ? 'incomplete' : who ? 'complete' : null;
+  }
+  if (d.kind === 'register') return d.guessName ? 'complete' : 'incomplete';
+  return 'complete';
 }
+function looksLikeReply(text, d) {
+  if (SPLIT.replyKind(text)) return true;
+  const who = !!(d?.customer || d?.guessName), amt = Number(d?.amount) > 0;
+  if (pending?.kind === 'entry' && draft) {
+    const s = SPLIT.entryState(draft, known(draft));
+    return (s.missing === 'amount' && amt && !who) || (s.missing === 'customer' && who && !amt) || (!s.missing && amt && !who);
+  }
+  return pending?.kind === 'register' && !(draft?.name || draft?.nameDev);
+}
+/** The end hint between sentences: a card or a question waiting means the next words may be a short reply. */
+const baseHint = () => (pending || SPLIT.asking() ? 'reply' : null);
 function paintLive(text) {
   const prev = stage.sense;
   const next = liveSense(text);
   const d = next ? (next.kind === 'order' || prev?.kind === 'order' ? next : settle(prev, next)) : null;
   stage.sense = d;
   if (d?.firm && (!prev?.firm || prev.kind !== d.kind) && st.settings.sound !== false) SND.haptic('tick');
-  if (onHome()) {
+  if (onHome()) { // the top half follows every interim result; the bottom half waits for the sentence to be over
     SPLIT.understand(kindHTML(d), sceneHTML(d), { kind: d?.kind, firm: d?.firm });
     SPLIT.top('live');
-    previewCard(d);
   } else { $('#reply').textContent = ''; paintStage(d, text || tt('listening'), 'live'); }
 }
 /**
  * voice.js onSentence: speech began a sentence ('start'), or a sentence is over ('end'; dropped: noise with no words).
- * A ring on a waiting card stops while the owner speaks, so "nahi" or "haan" is heard before it saves.
+ * While the owner speaks the app keeps quiet (a reply still playing stops), a ring on a waiting card holds, and the bottom
+ * half shows only a quiet listening cue.
  */
 function onSentence(phase, info = {}) {
-  if (ob) return;
-  if (phase === 'start') { if (!LIVE.isActive()) { LIVE.begin(); stage.sense = null; stage.row = ''; } SPLIT.hold(); }
-  else if (phase === 'end' && info.dropped) endSentence();
+  if (phase === 'start') {
+    talking = true;
+    if (V.isSpeaking()) V.stopSpeaking();
+    if (ob) return obHearing();
+    if (!LIVE.isActive()) { LIVE.begin(); stage.sense = null; stage.row = ''; }
+    SPLIT.hold(); SPLIT.hearing('on');
+    V.setEndHint?.(baseHint());
+  } else if (phase === 'end') {
+    talking = false;
+    if (ob) { if (info.dropped) obListenAgain(); return; }
+    if (info.dropped) endSentence();
+  }
 }
-/** Words still coming in: a preview only. Nothing is read or saved from them; a ring on the card waits meanwhile. */
+/** Words still coming in: the top half reads them at once. Nothing is committed from them; the bottom half stays calm. */
 function onInterim(text) {
-  if (ob) { const h = $('#obHeard'); h.textContent = text; return; }
+  if (ob) { $('#obHeard').textContent = text; obHearing(); return; }
   if (!String(text || '').trim()) return;
   if (!LIVE.isActive()) { LIVE.begin(); stage.sense = null; stage.row = ''; SPLIT.hold(); }
+  SPLIT.hearing('on');
   stage.text = text;
   LIVE.interim(stage.text);
   paintLive(stage.text);
+  V.setEndHint?.(endHintFor(stage.text, stage.sense));
 }
 /** Off home: the written reply over the screen, hidden again after a while. */
 function bubble(said, reply) {
@@ -155,7 +194,21 @@ function bubble(said, reply) {
   clearTimeout(stage.hideT);
   stage.hideT = setTimeout(() => { if (!demo) stageShow(false); }, onForm() ? 3000 : 6000);
 }
-const speak = (text, lang = L(), o) => V.speak(text, lang, o);
+/**
+ * Says a line, never over the owner: while they are speaking it waits (up to PACE.waitTalkMs) for them to finish, and a
+ * newer line replaces one still waiting. o.beat: a question, said after a short beat (PACE.beatMs) so it never lands on
+ * the owner's next breath. Returns at once: reading the next sentence never waits for the app to finish talking.
+ */
+function speak(text, lang = L(), o = {}) {
+  const my = ++saySeq;
+  if (!talking && !o.beat) { V.speak(text, lang, o); return; }
+  (async () => {
+    if (o.beat) await sleep(PACE.beatMs);
+    for (const t0 = Date.now(); talking && Date.now() - t0 < PACE.waitTalkMs;) await sleep(100);
+    if (my !== saySeq || talking || (o.still && !o.still())) return; // superseded, or the question no longer stands
+    return V.speak(text, lang, o);
+  })();
+}
 function persist() { if (!save()) toast(tt('saveFailed'), 5000); }
 
 // ---------- greeting ----------
@@ -178,7 +231,7 @@ window.addEventListener('hashchange', () => {
 function render() {
   const r = route();
   if (render.last !== location.hash) { window.scrollTo(0, 0); render.last = location.hash; }
-  // A card waits on home (or is being changed on its full form); leaving for another screen puts it away unsaved.
+  // Leaving home: an order's dishes just heard are put away; an entry card (and the ones waiting) stays for when home is back.
   if (r.name !== 'home' && !onForm()) dropCard();
   if (r.name !== 'order' && r.name !== 'home') vague = [];
   const v = $('#view');
@@ -217,7 +270,7 @@ function wire(r) {
   const v = $('#view');
   wireLinks(v, r);
   $$('[data-say]', v).forEach((b) => (b.onclick = () => V.stream(b.dataset.say)));
-  $$('[data-new-entry]', v).forEach((b) => (b.onclick = () => { draft = blankDraft({ type: b.dataset.newEntry, cat: b.dataset.newEntry === 'payment' ? 'payment' : 'other', customerId: b.dataset.c, back: ['customer', { id: b.dataset.c }] }); pending = { kind: 'entry' }; go('entry'); }));
+  $$('[data-new-entry]', v).forEach((b) => (b.onclick = () => { stash(); draft = blankDraft({ type: b.dataset.newEntry, cat: b.dataset.newEntry === 'payment' ? 'payment' : 'other', customerId: b.dataset.c, back: ['customer', { id: b.dataset.c }] }); pending = { kind: 'entry' }; go('entry'); }));
   $$('[data-remind]', v).forEach((b) => (b.onclick = () => openReminder(cust(b.dataset.remind))));
   $$('[data-photo]', v).forEach((b) => (b.onclick = () => pickPhoto((blob) => setPhoto(b.dataset.photo, blob).then(render))));
   if (r.name === 'home' && !ob) wireHome();
@@ -236,6 +289,7 @@ function wireHome() {
     const chip = e.target.closest('.hint');
     if (chip) { e.stopPropagation(); return chipTap(chip.dataset.hint); }
     if (e.target.closest('button, a') && !e.target.closest('#spMic')) return;
+    if (V.isSpeaking()) { V.stopSpeaking(); return; } // a touch while the app talks just quiets it
     toggleListening();
   };
   $('#spCard').onclick = (e) => { if (e.target.closest('#spTicket')) cardTap(); };
@@ -269,8 +323,6 @@ function chipTap(key) {
 }
 /** The card itself: saves at once when it can; a card missing something opens the full form to fill it by tapping. */
 function cardTap() {
-  // While the owner is still speaking, the draft card ends the sentence now; it is then read as usual.
-  if (SPLIT.cardMode() === 'preview') { fx('tick'); V.endSentence?.(); return; }
   if (!pending && orderCard?.orderId) { fx('tick'); return go('order', { id: orderCard.orderId }); }
   if (!pending) return;
   if (pending.kind === 'entry' && SPLIT.cardMode() === 'fill') { fx('tick'); SPLIT.stopCountdown(); draft.editing = true; return go('entry'); }
@@ -417,15 +469,17 @@ function orderHere(o, lines, po, lang) {
 /** The order ticket in the bottom half. mode 'count': dishes just heard, ring running; 'order': the open order, settled actions in the row. */
 function showOrderCard(lang, mode, { keepRing = false } = {}) {
   const o = orderCard?.orderId ? O.orderById(st, orderCard.orderId) : null;
+  // v8: the dishes just heard wait for "haan" or a tap; the ring only with Save by itself.
+  const m = mode === 'count' ? (autoSave() ? 'count' : 'wait') : 'order';
   if (!orderCard || (!o && !orderCard.add.length)) { SPLIT.clearCard(); LIVE.clearCard(); }
-  else SPLIT.card(orderCardHTML(o, orderCard.add, mode), { mode: mode === 'count' ? 'count' : 'order', kind: 'order' });
+  else SPLIT.card(orderCardHTML(o, orderCard.add, m), { mode: m, kind: 'order' });
   const lines = [...(o?.lines || []), ...(orderCard?.add || [])].map((l) => ({ ...l, price: Number(menuItem(l.itemId)?.price) || 0 }));
   const extra = vague.flatMap((v) => v.suggestions).filter((id) => menuItem(id)).map((id) => ({ id, qty: 1, score: 1 }));
   SPLIT.understand(kindHTML({ kind: 'order' }), lines.length ? sceneHTML({ kind: 'order', lines, total: O.linesTotal(lines) }) : sceneHTML({ kind: 'order', lines: [] }), { kind: 'order', firm: lines.length > 0 });
   if (vague.length) SPLIT.ask(t('addItem', lang), lang); // the dishes that fit the ask are the options under it (never the words heard)
   LIVE.settle(heard, { kind: 'order', items: (orderCard?.add || []).map((a) => ({ id: a.itemId, qty: a.qty })) }, { extraItems: extra });
   SPLIT.top('live');
-  if (mode === 'count') { if (!(keepRing && SPLIT.resume())) SPLIT.countdown(SPLIT.COUNTDOWN_MS, () => commitOrder(lang)); }
+  if (m === 'count') { if (!(keepRing && SPLIT.resume())) SPLIT.countdown(PACE.ringMs, () => commitOrder(lang)); }
   else SPLIT.stopCountdown();
   if (route().name !== 'home') go('home');
 }
@@ -573,21 +627,33 @@ function toggleSearch(open = !$('#searchwrap').classList.contains('open')) {
 }
 
 // ---------- the one pipeline ----------
-/** A sentence is over (voice.js found its endpoint, or the test hook): read it once. */
+/**
+ * A sentence is over (voice.js found its endpoint, or the test hook): read it once. Sentences are read one after another
+ * (one may wait for the server's reading), so a deal said while another is being read is never lost. Resolves when read.
+ */
 function onUtterance(text, meta = {}) {
+  talking = false;
   const words = String(text || '').trim();
-  if (ob) { if (words) obAnswer(words); return; }
+  if (ob) { if (words) obAnswer(words, meta); else obListenAgain(); return; }
   if (!words) { endSentence(); return; }
-  const done = handleText(words, meta.source === 'stream' || meta.via === 'stream' ? 'stream' : meta.via || 'voice', null, null, meta);
-  // Not about the card (a question, chatter): its ring goes on from where it stopped.
-  if (SPLIT.countdownState().held) SPLIT.resume();
-  if (pending?.kind === 'entry' && !LIVE.isActive() && !LIVE.cardValues()) settleRail(); // the card's options come back
-  return done;
+  V.setEndHint?.(null);
+  SPLIT.hearing('read');
+  const via = meta.source === 'stream' || meta.via === 'stream' ? 'stream' : meta.via || 'voice';
+  const run = async () => {
+    try { await handleText(words, via, null, null, meta); } catch (e) { console.warn('read', e); }
+    SPLIT.hearing(talking ? 'on' : '');
+    if (!talking) V.setEndHint?.(baseHint()); // a card or a question now waiting: the next words may be a short reply
+    // Not about the card (a question, chatter): a ring on it goes on from where it stopped.
+    if (SPLIT.countdownState().held && !talking) SPLIT.resume();
+    if (pending?.kind === 'entry' && !LIVE.isActive() && !LIVE.cardValues()) settleRail(); // the card's options come back
+  };
+  readChain = readChain.then(run, run);
+  return readChain;
 }
 /** The words led nowhere (noise, chatter): the ring on a waiting card goes on, the top half shows the card again or rests. */
 function endSentence() {
   if (LIVE.isActive()) LIVE.end();
-  if (SPLIT.cardMode() === 'preview') SPLIT.clearCard();
+  SPLIT.hearing('');
   if (pending?.kind === 'entry' && draft) showEntryCard(L(), { speakIt: false, keepRing: true });
   else if (pending?.kind === 'order') showOrderCard(L(), 'count', { keepRing: true });
   else if (pending) { repaintCard(); SPLIT.resume(); }
@@ -602,7 +668,6 @@ export async function handleText(text, via = 'type', searchHit = null, heardAs =
   if (via !== 'type' && via !== 'ai') LIVE.finalLang(text, { wordLang: senseDeal(text, st.customers, { uiLang: L() }).lang, aiLang: meta.lang, aiProb: meta.prob, ms: meta.ms });
   const opts = senseOpts({ ...LIVE.hints() });
   LIVE.end(); // the hints are spent on this sentence; settle() fills the rail again for a card
-  if (SPLIT.cardMode() === 'preview') SPLIT.clearCard();
   stage.sense = senseDeal(text, st.customers, opts);
   paintStage(stage.sense, heardAs ?? text, 'say');
   let cmd = interpret(text, st.customers, opts);
@@ -619,6 +684,10 @@ export async function handleText(text, via = 'type', searchHit = null, heardAs =
     const en = interpret(meta.english, st.customers, { ...opts, uiLang: 'en' });
     if (en.intent !== 'unknown') cmd = { ...en, lang: isLang(meta.lang) ? meta.lang : cmd.lang };
   }
+  // A whole "haan" / "nahi" for the waiting card, in any of the 11 languages ("likh do", "ho gaya", "rehne do"...).
+  if (pending && !['confirm', 'cancel'].includes(cmd.intent)) { const k = SPLIT.replyKind(text); if (k) cmd = { ...cmd, intent: k === 'save' ? 'confirm' : 'cancel' }; }
+  // v8 accuracy: the server's reading when the rules are unsure, or the AI's and the phone's words disagree.
+  if (via !== 'ai') cmd = await readBetter(text, cmd, meta);
   const lang = cmd.lang;
   const spoken = via !== 'type';
   // Right after a save, "galat" / "nahi" (and a bare "wapas") with no card waiting takes it back.
@@ -627,6 +696,7 @@ export async function handleText(text, via = 'type', searchHit = null, heardAs =
   // ("bas" before yes/no, which could read it as "cancel"); khata commands read as usual.
   if (isRestaurant() && (!pending || pending.kind === 'order')) {
     const po = orderOf(text, opts.hints), here = targetOrder() || (orderCard?.add?.length > 0);
+    if (cmd.intent === 'order' && cmd.lines?.length && !po.lines.length) po.lines = cmd.lines; // the server read the dishes
     const orderish = cmd.intent === 'order' || po.lines.some((l) => menuItem(l.itemId)) || po.vague?.length > 0 || (here && (po.done || po.table != null));
     if (orderish && takeOrder(text, po, heardAs, lang)) return;
   }
@@ -635,8 +705,8 @@ export async function handleText(text, via = 'type', searchHit = null, heardAs =
   const c = cmd.customer && (cust(cmd.customer.id) || cmd.customer);
   switch (cmd.intent) {
     case 'entry': {
-      // A card counting down for someone else: the owner has moved on, so it is saved first. Same customer: a correction.
-      if (pending?.kind === 'entry' && draft && SPLIT.entryState(draft, known(draft)).firm && c?.id && c.id !== draft.customerId) commitEntry(draft, lang, { quiet: true });
+      // A card waiting for someone else: it is kept above as "waiting", nothing is lost. Same customer: a correction.
+      if (pending && draft && !(pending.kind === 'entry' && c?.id && c.id === draft.customerId)) stash();
       draft = blankDraft({ type: cmd.type, amount: cmd.amount != null ? String(cmd.amount) : '', items: cmd.items || [], raw: heardAs ?? text, customerId: c?.id && cust(c.id) ? c.id : null, newName: !c || !cust(c.id) ? cmd.guessName : null });
       draft.note = itemsNote(cmd.items);
       draft.cat = categorize({ type: draft.type, items: draft.items, note: draft.note, raw: text });
@@ -644,6 +714,7 @@ export async function handleText(text, via = 'type', searchHit = null, heardAs =
       return showEntryCard(lang);
     }
     case 'register': {
+      stash();
       draft = { name: cmd.name || '', nameDev: cmd.nameDev, phone: cmd.phone || '', lang: cmd.lang, entry: cmd.entry || null };
       heard = heardAs ?? text;
       return showRegCard(lang);
@@ -672,7 +743,7 @@ export async function handleText(text, via = 'type', searchHit = null, heardAs =
     case 'home': go('home'); return;
     case 'help': return tell(K.helpReply(lang), lang);
     case 'notfound': return tell(K.notFoundReply(cmd.no, lang), lang);
-    case 'question': return answerQuestion(cmd.text || text, L());
+    case 'question': { answerQuestion(cmd.text || text, L()); return; } // answered in its own time; the next sentence is read meanwhile
     default: {
       if (searchHit) { go('customer', { id: searchHit.id }); return; }
       // Hard sentence: let the on-device model rewrite it into plain command form, then read that.
@@ -689,6 +760,91 @@ export async function handleText(text, via = 'type', searchHit = null, heardAs =
     }
   }
 }
+// ---------- accuracy (docs/CONTRACTS-v8.md): the rules first, the server's reading when they are unsure ----------
+/** The rules' reading is complete and firm: nothing for the server to add. */
+function firmReading(cmd) {
+  const c = cmd.customer && cust(cmd.customer.id);
+  switch (cmd.intent) {
+    case 'entry': return !!c && Number(cmd.amount) > 0 && (cmd.type === 'credit' || cmd.type === 'payment');
+    case 'register': return !!(cmd.name || cmd.nameDev);
+    case 'balance': case 'open': case 'remind': return !!c;
+    case 'unknown': case 'notfound': return false;
+    default: return true; // confirm, cancel, undo, period, dues, close, order, question ...: the rules are sure of the kind
+  }
+}
+/** How sure the rules are, on the server reading's 0..1 scale. */
+const ruleConfidence = (cmd) => (firmReading(cmd) ? 0.9 : cmd.intent === 'entry' && (cmd.customer || cmd.guessName || Number(cmd.amount) > 0) ? 0.5 : cmd.intent === 'unknown' ? 0 : 0.4);
+/** The AI's words and the phone's own words name different people or amounts (or one has them and the other not). */
+function wordsDisagree(a, b) {
+  const o = { uiLang: L() }, x = senseDeal(a, st.customers, o), y = senseDeal(b, st.customers, o);
+  const amt = (d) => Number(d?.amount) || 0, who = (d) => d?.customer?.id || null;
+  return amt(x) !== amt(y) || who(x) !== who(y);
+}
+/** The server's reading in the rule engine's shape, or null when it adds nothing the app can act on. */
+function fromParse(r, cmd, text) {
+  const lang = cmd.lang, c = r.customerId && cust(r.customerId) ? { id: r.customerId } : null;
+  const items = (r.items || []).map((i) => ({ name: i.name, qty: i.qty ?? null, unit: i.unit || null }));
+  switch (r.intent) {
+    case 'entry': return { intent: 'entry', lang, raw: text, type: r.kind === 'payment' ? 'payment' : 'credit', amount: Number(r.amount) > 0 ? Number(r.amount) : null, items, customer: c, guessName: c ? null : r.newName || null };
+    case 'balance': case 'remind': return c ? { intent: r.intent, lang, customer: c } : null;
+    case 'register': {
+      if (!r.newName) return null;
+      const dev = hasIndic(r.newName);
+      const entry = Number(r.amount) > 0 ? { type: r.kind === 'payment' ? 'payment' : 'credit', amount: Number(r.amount), items } : null;
+      return { intent: 'register', lang, name: dev ? latinName(r.newName) : r.newName, nameDev: dev ? r.newName : null, phone: '', entry };
+    }
+    case 'period': return { intent: 'period', lang, period: ['today', 'week', 'month'].includes(r.period) ? r.period : 'today' };
+    case 'order': return r.lines?.length ? { intent: 'order', lang, lines: r.lines.filter((l) => menuItem(l.itemId)).map((l) => ({ itemId: l.itemId, qty: l.qty || 1 })) } : null;
+    case 'dues': case 'undo': case 'confirm': case 'cancel': return { intent: r.intent, lang };
+    case 'question': return { intent: 'question', lang, text };
+    default: return null;
+  }
+}
+/**
+ * The best reading of a finished sentence. The rule engine reads it first; when that is not complete and firm, or the AI
+ * listener's text and the phone's own words disagree on names or numbers, the server reads it too (parse.js) and its
+ * reading is used when it is surer. Offline, or a short reply, the rules alone.
+ */
+async function readBetter(text, cmd, meta = {}) {
+  if (globalThis.navigator?.onLine === false || tokenize(text).length < 2) return cmd;
+  const disagree = !!(meta.device && meta.source === 'ai' && meta.device !== text && wordsDisagree(meta.device, text));
+  if (!disagree && firmReading(cmd)) return cmd;
+  let r = null;
+  try { r = await parseAI(text, { english: meta.english || null, lang: cmd.lang, state: st }); } catch (e) { console.warn('parse', e); }
+  const better = r && fromParse(r, cmd, text);
+  return better && (Number(r.confidence) || 0) > ruleConfidence(cmd) ? better : cmd;
+}
+
+// ---------- cards waiting above the active one (v8: nothing is lost silently) ----------
+/** The active card steps back: it waits above, small, while a new one takes the front. */
+function stash() {
+  if (!draft || (pending?.kind !== 'entry' && pending?.kind !== 'register')) return;
+  SPLIT.stopCountdown();
+  waiting.push({ key: 'w' + ++waitSeq, kind: pending.kind, draft, heard });
+  pending = null; draft = null;
+  paintWaiting();
+}
+function paintWaiting() { SPLIT.waiting(waiting.map((w) => ({ key: w.key, kind: w.kind, html: waitHTML(w) }))); }
+/** The active card is done (saved or cleared): the newest waiting card comes to the front. Returns true when one did. */
+function nextWaiting(lang) {
+  const w = waiting.pop();
+  paintWaiting();
+  if (!w) return false;
+  draft = w.draft; heard = w.heard || '';
+  if (w.kind === 'register') showRegCard(lang, { quiet: true }); else showEntryCard(lang, { speakIt: false });
+  return true;
+}
+/** A tap on a waiting card: it comes to the front, and the active one waits in its place. */
+function bringWaiting(key) {
+  const i = waiting.findIndex((w) => w.key === key);
+  if (i < 0) return;
+  const [w] = waiting.splice(i, 1);
+  if (draft && (pending?.kind === 'entry' || pending?.kind === 'register')) waiting.push({ key: 'w' + ++waitSeq, kind: pending.kind, draft, heard });
+  draft = w.draft; heard = w.heard || ''; fx('tick');
+  paintWaiting();
+  if (w.kind === 'register') showRegCard(L(), { quiet: true }); else showEntryCard(L(), { speakIt: false });
+}
+
 /** "wapas" alone reads as a payment with no one and no amount: right after a save it means "take that back". */
 const bareTakeBack = (cmd, text) => cmd.intent === 'entry' && !cmd.customer && !cmd.guessName && cmd.amount == null && tokenize(text).length <= 2;
 const known = (d) => !!(d?.customerId && cust(d.customerId));
@@ -754,49 +910,62 @@ function settleRail() {
   if (pending?.kind === 'entry' && draft) LIVE.settle(heard || draft.raw || '', { customerId: draft.customerId, kind: draft.type, amount: Number(draft.amount) || null });
   else if (pending?.kind === 'register') LIVE.clearCard();
 }
+/**
+ * The card's mode: 'fill' (something missing), 'wait' (complete: waits for "haan" or a tap, the v8 default), or 'count'
+ * (complete and firm, and the owner turned on Save by itself: the ring runs, then it saves).
+ */
+function entryMode(d) {
+  const s = SPLIT.entryState(d, known(d));
+  return { ...s, mode: s.mode === 'count' && !autoSave() ? 'wait' : s.mode };
+}
 /** Paints the card for the current state again (after home renders, or the language changed). */
 function repaintCard() {
-  if (pending?.kind === 'entry' && draft) { const s = SPLIT.entryState(draft, known(draft)); SPLIT.card(cardHTML(draft, s.mode), { mode: s.mode, kind: draft.type }); }
-  else if (pending?.kind === 'register' && draft) SPLIT.card(regCardHTML(draft, SPLIT.cardMode() || 'count'), { mode: SPLIT.cardMode() || 'count', kind: 'register' });
-  else if (orderCard) { const o = orderCard.orderId ? O.orderById(st, orderCard.orderId) : null; if (o || orderCard.add.length) SPLIT.card(orderCardHTML(o, orderCard.add, pending ? 'count' : 'order'), { mode: pending ? 'count' : 'order', kind: 'order' }); }
-  else if (SPLIT.cardMode() !== 'preview') SPLIT.clearCard();
+  if (pending?.kind === 'entry' && draft) { const s = entryMode(draft); SPLIT.card(cardHTML(draft, s.mode), { mode: s.mode, kind: draft.type }); }
+  else if (pending?.kind === 'register' && draft) SPLIT.card(regCardHTML(draft, SPLIT.cardMode() || 'wait'), { mode: SPLIT.cardMode() || 'wait', kind: 'register' });
+  else if (orderCard) {
+    const o = orderCard.orderId ? O.orderById(st, orderCard.orderId) : null, m = pending ? (autoSave() ? 'count' : 'wait') : 'order';
+    if (o || orderCard.add.length) SPLIT.card(orderCardHTML(o, orderCard.add, m), { mode: m, kind: 'order' });
+  } else if (SPLIT.cardMode() !== 'preview') SPLIT.clearCard();
+  paintWaiting();
 }
 /**
- * The entry card in the bottom half. Complete and firm (a known customer, an amount, credit or payment): the ring runs
- * and it saves itself. A new customer's name: it waits for "haan" or a tap. Something missing: one short question,
- * spoken and written on top, and the next sentence fills it.
+ * The entry card in the bottom half, once the sentence is read. Complete: it waits for "haan" or a tap (with Save by
+ * itself, a known customer's card runs the 6-second ring instead). A new customer's name: one short question. Something
+ * missing: one short question, written on top and said once after a beat; the next sentence fills it.
  */
 function showEntryCard(lang, { speakIt = true, keepRing = false } = {}) {
-  const d = draft, s = SPLIT.entryState(d, known(d));
+  const d = draft, s = entryMode(d);
   pending = { kind: 'entry' };
   d.editing = false;
   if (route().name !== 'home') go('home');
   SPLIT.card(cardHTML(d, s.mode), { mode: s.mode, kind: d.type });
-  SPLIT.understand(kindHTML(senseOf(d)), sceneHTML(senseOf(d)), { kind: d.type, firm: s.mode === 'count' });
+  SPLIT.understand(kindHTML(senseOf(d)), sceneHTML(senseOf(d)), { kind: d.type, firm: s.firm });
   settleRail();
   SPLIT.top('live');
-  if (s.mode === 'count') { if (!(keepRing && SPLIT.resume())) SPLIT.countdown(SPLIT.COUNTDOWN_MS, () => commitEntry(draft, lang)); return; }
+  if (s.mode === 'count') { if (!(keepRing && SPLIT.resume())) SPLIT.countdown(PACE.ringMs, () => commitEntry(draft, lang)); return; }
   SPLIT.stopCountdown();
+  if (s.firm) return; // complete: the card just waits, nothing to ask
   const q = s.missing === 'customer' ? K.askCustomer(lang) : s.missing === 'amount' ? K.askAmount(lang)
     : K.entryQuestion({ type: d.type, amount: Number(d.amount) }, { name: d.newName, nameDev: hasIndic(d.newName) ? d.newName : null, no: K.nextNumber(st.customers) }, true, lang);
   SPLIT.ask(q, lang);
-  if (speakIt) return speak(q, lang, { quiet: true });
+  if (speakIt && d.asked !== q) { d.asked = q; return speak(q, lang, { quiet: true, beat: true, still: () => SPLIT.asking() === q }); } // each question once
 }
-/** A new customer's card: firm when the name was said with the command; without a name it asks for one. */
-function showRegCard(lang, { firm = true, ask = null } = {}) {
+/** A new customer's card: complete when the name was said with the command (it waits); without a name it asks for one. */
+function showRegCard(lang, { firm = true, ask = null, quiet = false } = {}) {
   const d = draft, named = !!(d.name || d.nameDev);
   pending = { kind: 'register' };
   if (route().name !== 'home') go('home');
-  const mode = !named ? 'fill' : firm ? 'count' : 'wait';
+  const mode = !named ? 'fill' : firm && autoSave() ? 'count' : 'wait';
   SPLIT.card(regCardHTML(d, mode), { mode, kind: 'register' });
   SPLIT.understand(kindHTML({ kind: 'register' }), sceneHTML({ kind: 'register', guessName: d.nameDev || d.name || null }), { kind: 'register', firm: named });
   LIVE.clearCard();
   SPLIT.top('live');
-  if (mode === 'count') { SPLIT.countdown(SPLIT.COUNTDOWN_MS, () => commitRegister(draft, lang)); return; }
+  if (mode === 'count') { SPLIT.countdown(PACE.ringMs, () => commitRegister(draft, lang)); return; }
   SPLIT.stopCountdown();
+  if (named && firm && !ask) return; // "naya grahak Suresh Pawar": the card says it all and waits
   const q = ask || (named ? K.registerQuestion(d.nameDev || d.name, K.nextNumber(st.customers), lang) : t('name', lang) + '?');
   SPLIT.ask(q, lang);
-  return speak(q, lang, { quiet: true });
+  if (!quiet && d.asked !== q) { d.asked = q; return speak(q, lang, { quiet: true, beat: true, still: () => SPLIT.asking() === q }); }
 }
 function confirmPending(lang) {
   if (pending?.kind === 'entry') return commitEntry(draft, lang);
@@ -808,24 +977,29 @@ function cancelPending(lang, quiet = false) {
   const was = pending?.kind;
   pending = null; fx('no'); SPLIT.stopCountdown();
   if (was === 'order' && orderCard) { orderCard.add = []; orderCard.done = false; vague = []; showOrderCard(lang, 'order'); }
-  else { draft = null; SPLIT.clearCard(); LIVE.clearCard(); }
+  else { draft = null; SPLIT.clearCard(); LIVE.clearCard(); nextWaiting(lang); }
   if (route().name !== 'home') go('home');
   SPLIT.say(K.cancelledReply(lang), { kind: 'note', lang, ms: 2600 });
   if (!quiet) speak(K.cancelledReply(lang), lang, { quiet: true });
 }
-/** Leaving home for another screen: a waiting card is put away unsaved (an open order stays open on its list). */
+/**
+ * Leaving home for another screen. The dishes of an order just heard are put away (the open order stays on its list);
+ * an entry or new-customer card, and the cards waiting above it, stay as they are for when home is back (v8: nothing is
+ * lost silently). A ring holds meanwhile.
+ */
 function dropCard() {
+  if (pending && pending.kind !== 'order') { SPLIT.hold(); return; }
   if (!pending && !orderCard && !SPLIT.cardMode()) return;
-  if (pending?.kind !== 'order') draft = null;
   pending = null; vague = [];
   if (orderCard) orderCard.add = [];
   SPLIT.clearCard(); LIVE.clearCard();
   if (SPLIT.topMode() !== 'say') SPLIT.top('idle');
 }
-/** After a save: the bottom half goes idle and offers undo for a few seconds; "galat" right after does the same. */
-function afterSave() {
+/** After a save: the next waiting card comes to the front, else the bottom half goes idle and offers undo for a while. */
+function afterSave(lang = L()) {
   lastSave = Date.now();
-  SPLIT.clearCard(); LIVE.clearCard(); SPLIT.offerUndo();
+  SPLIT.clearCard(); LIVE.clearCard();
+  if (!nextWaiting(lang)) SPLIT.offerUndo();
   refreshToday();
 }
 /** The saved ticket gets punched twice and torn off the machine, over whatever screen comes next. */
@@ -1001,7 +1175,7 @@ function openSettings() {
     s.shop = $('#sShop').value.trim(); s.owner = $('#sOwner').value.trim(); s.vpa = $('#sVpa').value.trim(); s.phone = $('#sPhone').value.replace(/[^\d+ ]/g, '').trim();
     s.stt = $$('input[name=stt]').find((x) => x.checked)?.value || 'auto';
     s.speak = $('#sSpeak').checked; s.sound = $('#sSound').checked; s.autoListen = $('#sAuto').checked;
-    s.touchSpeak = $('#sTouch').checked; s.awake = $('#sAwake').checked; s.ai = $('#sAI2').checked;
+    s.touchSpeak = $('#sTouch').checked; s.awake = $('#sAwake').checked; s.ai = $('#sAI2').checked; s.autoSave = $('#sAutoSave').checked;
     s.defaultLang = $('#sDefLang').value;
     V.setVoiceMode($$('input[name=vm]').find((x) => x.checked)?.value || 'auto');
     const k = $('#sKey').value.trim(); if (k) STT.setBrowserKey(k);
@@ -1073,37 +1247,69 @@ async function paintStatuses() {
   show('#sAI', '#sAIGet', await aiStatus());
 }
 
-// ---------- onboarding: the app asks for the shop's details by talking ----------
+// ---------- onboarding: voice first (docs/CONTRACTS-v8.md) ----------
+// One touch starts it (the phone needs a touch before it may talk and listen). Then the app asks each question itself,
+// after a short beat, and listens by itself: no more taps. The first answer is the shop's name and its language becomes
+// the app's (the language question comes only when that is unclear). Each answer is read back in one line on the way to
+// the next question; "galat" redoes the one before, "baad mein" skips; 8 s of silence repeats the question once, then
+// moves on. The question sits on top, the heard answer as a card below, like home. Typing is a fallback button only.
+const OB_LABEL = { shop: 'shop', owner: 'owner', upi: 'upi', lang: 'language' };
 function paintOnboard() {
-  $('#obCue').textContent = tt('tapSpeak'); $('#obSkipT').textContent = tt('skip');
+  $('#obCue').textContent = tt('obStart'); $('#obSkipT').textContent = tt('skip');
   $('#obArt').innerHTML = tapArt(); $('#onboard .skip-ic').innerHTML = icon('chevron-right') + icon('chevron-right');
   $('#obKb').innerHTML = icon('keyboard') + `<span>${tt('typeAnswer')}</span>`;
   $('#obIn').setAttribute('aria-label', tt('typeAnswer')); $('#obIn').placeholder = tt('typeAnswer');
   $('#obGo').innerHTML = icon('arrow-right'); $('#obGo').setAttribute('aria-label', tt('typeAnswer'));
-  $('#obStopIc').innerHTML = icon('square'); $('#obStopT').textContent = tt('tapStop');
+  $('#obMic').innerHTML = icon('mic', 'm-on') + icon('mic-off', 'm-off');
+  $('#obHint').textContent = tt('obHint');
   $('#obFresh').innerHTML = `${icon('mic')}<span>${tt('startFresh')}</span>`;
   $('#obDemoK').innerHTML = `${icon('store')}<span>${tt('demoKirana')}</span>`;
   $('#obDemoR').innerHTML = `${icon('utensils')}<span>${tt('demoRestaurant')}</span>`;
-  $('#obPunch').setAttribute('aria-label', $('#obShow').textContent || tt('tapSpeak'));
+  $('#obPunch').setAttribute('aria-label', $('#obShow').textContent || tt('obStart'));
+  obState($('#obAns')?.dataset.state || 'listen');
+}
+/** The answer half: 'listen' (waiting for the answer), 'hear' (the owner is speaking), 'got' (the answer, read back). */
+function obState(state) {
+  const a = $('#obAns'); if (!a) return;
+  a.dataset.state = state;
+  $('#obWaitT').textContent = tt(state === 'hear' ? 'listening' : micLive() || !ob?.step ? 'cueOn' : listenState === 'off' ? 'obNoMic' : 'cuePaused');
+}
+/** The card under the question: what this step now holds (the shop's name, the owner's name, the UPI ID), or "later". */
+function obCard(step) {
+  const v = heardValue(ob?.profile || {}, step);
+  $('#obLabel').textContent = tt(v?.key || OB_LABEL[step] || 'shop');
+  $('#obValue').textContent = step === 'lang' ? (LANG[ob.profile.lang]?.name || '') : v?.value || tt('obLater');
+  $('#obValue').lang = ob?.profile?.lang || L();
 }
 let obMorph = null;
 function startOnboarding() {
-  ob = { profile: { lang: L() }, step: null };
+  ob = { profile: { lang: L(), answered: ['lang'] }, step: null, history: [], asked: new Set(), langDone: false, misses: 0, repeated: false, silenceT: 0, q: null };
   const d = $('#onboard');
-  d.dataset.phase = 'hello';
-  for (const id of ['#obShow', '#obHeard', '#obReply']) $(id).textContent = '';
+  d.dataset.phase = 'hello'; delete d.dataset.step;
+  for (const id of ['#obShow', '#obHeard', '#obReply', '#obLabel', '#obValue']) $(id).textContent = '';
+  $('#obType').hidden = true; $('#obKb').setAttribute('aria-expanded', 'false');
   paintOnboard();
   mountGreeting(null);
   if (!d.open) d.showModal();
-  d.focus(); // the dialog itself, so no control starts with a focus ring; Space still punches
+  d.focus(); // the dialog itself, so no control starts with a focus ring; Space still starts
   try { obMorph = mountMorph($('#obGreet'), { phrases: greetings() }); } catch (e) { console.warn('morph', e); $('#obGreet').textContent = greetings()[0]?.text || ''; }
 }
+/** The top half: the one touch that starts the setup; afterwards it quiets the app, or pauses and resumes listening. */
 function obTap() {
   SND.unlock();
   if (!ob) return;
-  if (ob.step == null) { fx('punch'); return obAsk(); }
-  if (micLive()) { fx('tick'); pauseMic(true); return; }
-  fx('punch'); startMic();
+  if (ob.step == null) { fx('punch'); return obBegin(); }
+  if (V.isSpeaking()) { V.stopSpeaking(); return; }
+  if (micLive()) { fx('tick'); pauseMic(true); obState('listen'); return; }
+  fx('punch'); startMic(); obState('listen');
+}
+/** The setup starts: the mic opens (and stays open), the first question is asked. */
+function obBegin() {
+  if (!ob || ob.step != null) return;
+  ob.step = 'starting';
+  if (CONT() || STT.browserSupported()) startMic();
+  else { $('#obType').hidden = false; $('#obKb').setAttribute('aria-expanded', 'true'); }
+  obAsk();
 }
 /** "Start fresh" on the first screen: an empty book (asking first when it holds real entries), then the setup. */
 function obFresh() {
@@ -1111,47 +1317,129 @@ function obFresh() {
   const go2 = () => {
     for (const c of st.customers) removePhoto(c.id);
     st.customers = []; st.entries = []; st.orders = []; undoStack.length = 0; persist();
-    fx('punch'); obAsk();
+    fx('punch'); obBegin();
   };
   if (hasRealData()) confirmSheet(tt('startFreshQ'), tt('eraseAll'), go2); else go2();
 }
-async function obAsk() {
+/** Says a line of the setup after a short beat, never over the owner; resolves when said. */
+async function obSay(text, lang) {
+  if (!text) return;
+  await sleep(PACE.beatMs);
+  for (const t0 = Date.now(); talking && Date.now() - t0 < PACE.waitTalkMs;) await sleep(100);
+  if (!ob || talking) return;
+  await V.speak(text, lang, { quiet: true });
+}
+/**
+ * The next question, said after the read-back of the last answer (prefix), in one breath. The question is written large on
+ * top; the card below keeps the read-back until the owner speaks. Then it listens by itself and starts the silence clock.
+ */
+async function obAsk(prefix = '') {
   if (!ob) return;
+  clearTimeout(ob.silenceT);
   const lang = ob.profile.lang || L();
   let q;
-  try { q = question(ob.profile, lang); } catch (e) { console.warn('onboard', e); q = null; }
-  if (!q || !q.step || q.step === 'done') return finishOnboarding(false, q);
-  ob.step = q.step;
-  $('#onboard').dataset.phase = 'ask'; $('#onboard').dataset.step = q.step;
-  $('#obShow').textContent = q.show || q.say || '';
-  $('#obHeard').textContent = '';
-  $('#obPunch').setAttribute('aria-label', $('#obShow').textContent);
-  await speak(q.say || q.show || '', lang, { quiet: true });
-  // The answer comes by voice: continuous listening (it pauses itself while the question is spoken), or one sentence.
-  if (ob?.step === q.step && !micLive() && (CONT() || STT.browserSupported())) startMic();
+  try { q = voiceQuestion({ ...ob.profile, asked: ob.asked.size }, lang); } catch (e) { console.warn('onboard', e); q = null; }
+  if (!q || q.step === 'done') return finishOnboarding(false, q, prefix);
+  if (q.step !== ob.step) { ob.repeated = false; ob.misses = 0; }
+  ob.step = q.step; ob.q = q; ob.asked.add(q.step);
+  const d = $('#onboard');
+  d.dataset.phase = 'ask'; d.dataset.step = q.step;
+  $('#obShow').textContent = q.show || q.say;
+  $('#obShow').lang = q.lang;
+  $('#obPunch').setAttribute('aria-label', q.show || q.say);
+  if (!prefix) { $('#obReply').textContent = ''; obState('listen'); }
+  await obSay(prefix ? `${prefix} ${q.say}` : q.say, q.lang);
+  if (!ob || ob.step !== q.step) return;
+  if (!micLive() && !userPaused && (CONT() || STT.browserSupported())) startMic();
+  obArmSilence();
 }
-async function obAnswer(text) {
-  if (!ob) return;
-  if (ob.step == null) return obAsk();
-  const lang = ob.profile.lang || L(), step = ob.step;
+function obArmSilence() { if (!ob) return; clearTimeout(ob.silenceT); ob.silenceT = setTimeout(obSilence, OB.silenceMs); }
+/** Nothing said for OB.silenceMs: the question once more, then on with the sensible default (skip it). */
+async function obSilence() {
+  if (!ob?.q || ob.step == null) return;
+  if (talking || !micLive()) return obArmSilence(); // the owner is talking, or listening is paused: wait
+  if (!ob.repeated) {
+    ob.repeated = true; obState('listen');
+    await obSay(ob.q.say, ob.q.lang);
+    return obArmSilence();
+  }
+  obSkip(ob.step);
+}
+/** Moves past a step with its default: the language stays, anything else is left for later (Settings has every field). */
+function obSkip(step) {
+  const lang = ob.profile.lang || L();
+  ob.history.push({ profile: ob.profile });
+  if (step === 'lang') { ob.profile = { ...ob.profile, needLang: false, answered: [...new Set([...(ob.profile.answered || []), 'lang'])] }; return obAsk(); }
+  const r = answer(ob.profile, step, 'skip', lang);
+  ob.profile = r.profile;
+  obCard(step); obState('got');
+  $('#obReply').textContent = r.reply;
+  return obAsk(r.reply);
+}
+/** The owner started speaking: the silence clock stops; the card shows a quiet "listening". */
+function obHearing() { if (!ob) return; clearTimeout(ob.silenceT); if (ob.step && ob.step !== 'starting') obState('hear'); }
+/** Nothing usable was heard (noise, a dropped sentence, a "haan" to the read-back): listen on for the answer. */
+function obListenAgain() { if (!ob?.q) return; obState($('#obValue').textContent ? 'got' : 'listen'); obArmSilence(); }
+function obSetLang(code) {
+  if (!isLang(code)) return;
+  ob.profile = { ...ob.profile, lang: code };
+  if (code !== st.settings.lang) { st.settings.lang = code; paintChrome(); paintOnboard(); V.refreshCaps(); }
+}
+/**
+ * One answer, by voice (or typed). The first answer also picks the language. "galat / nahi" redoes the step before (or
+ * asks this one again), "baad mein" skips, a lone "haan" to a read-back is let pass; anything else is the answer, read
+ * back on the way to the next question. Twice not understood: on with the default.
+ */
+async function obAnswer(text, meta = {}) {
+  if (!ob || ob.step == null || ob.step === 'starting') return;
+  clearTimeout(ob.silenceT);
+  const step = ob.step;
+  let lang = ob.profile.lang || L();
   $('#obHeard').textContent = text;
+  const reply = SPLIT.replyKind(text);
+  if (reply === 'save') return obListenAgain(); // "haan" to the line just read back: the answer is still to come
+  if (reply === 'cancel' && !(step === 'upi' && isSkip(text, 'upi'))) {
+    fx('no');
+    if (ob.history.length) ob.profile = ob.history.pop().profile; // that one again
+    $('#obReply').textContent = ''; $('#obLabel').textContent = ''; $('#obValue').textContent = '';
+    obState('listen');
+    return obAsk(redoLine(lang));
+  }
+  if (!ob.langDone && step !== 'lang') { // the first answer's language is the app's; the question only when unclear
+    ob.langDone = true;
+    const g = langGuess(text, { current: lang, aiLang: meta.lang, aiProb: meta.prob });
+    if (g.sure) { obSetLang(g.lang); lang = g.lang; }
+    else ob.profile = { ...ob.profile, needLang: true, answered: (ob.profile.answered || []).filter((s) => s !== 'lang') };
+  }
   let r;
   try { r = answer(ob.profile, step, text, lang); } catch (e) { console.warn('onboard', e); r = null; }
   if (!ob) return;
-  ob.profile = { ...ob.profile, ...(r?.profile || {}) };
-  if (ob.profile.lang && LANGS[ob.profile.lang] && ob.profile.lang !== st.settings.lang) { st.settings.lang = ob.profile.lang; paintChrome(); paintOnboard(); }
+  if (r?.ok) {
+    ob.history.push({ profile: ob.profile });
+    ob.profile = { ...r.profile, needLang: step === 'lang' ? false : r.profile.needLang };
+    if (step === 'lang') { obSetLang(r.profile.lang); lang = r.profile.lang; }
+    obCard(step); obState('got'); fx('tick');
+    $('#obReply').textContent = r.reply;
+    return obAsk(r.reply);
+  }
+  if (++ob.misses >= 2) return obSkip(step);
   $('#obReply').textContent = r?.reply || '';
-  if (r?.reply) await speak(r.reply, ob.profile.lang || lang, { quiet: true });
-  if (ob) return obAsk();
+  obState('listen');
+  await obSay(r?.reply || ob.q?.say, lang);
+  obArmSilence();
 }
 function closeOnboarding() {
+  if (ob) clearTimeout(ob.silenceT);
   ob = null; if (!CONT()) V.stopListening();
   try { obMorph?.stop(); } catch { /* already stopped */ }
   obMorph = null;
   const d = $('#onboard'); delete d.dataset.step; if (d.open) d.close();
 }
-/** Saves the profile into settings and lands on home. done: the last question() result, whose summary is spoken there. */
-function finishOnboarding(skipped, done = null) {
+/**
+ * Saves the profile into settings and lands on home. done: the last voiceQuestion() result; prefix: the read-back of the
+ * last answer. Home then says the read-back and that the book is ready, and listens.
+ */
+function finishOnboarding(skipped, done = null, prefix = '') {
   const p = ob?.profile || {}, s = st.settings, D = K.DEFAULT_SETTINGS;
   s.shop = p.shop || (s.shop === D.shop ? '' : s.shop || '');
   s.owner = p.owner || s.owner || '';
@@ -1167,7 +1455,9 @@ function finishOnboarding(skipped, done = null) {
   closeOnboarding();
   micAllowed ||= started; // the setup used the mic: home listens from here on
   paintChrome(); go('home');
-  if (!skipped) speak(done?.say || done?.show || tt('ready'));
+  if (skipped) return;
+  const lang = L(), end = /[।.?]$/.test(done?.show || '') ? '' : (['hi', 'bn', 'or', 'pa'].includes(lang) ? '।' : '.');
+  speak([prefix, `${done?.show || tt('ready')}${end}`, t('cueOn', lang)].filter(Boolean).join(' '), lang, { beat: true });
 }
 
 // ---------- demo: a scripted pitch that plays on a copy of the data ----------
@@ -1178,7 +1468,6 @@ export const DEMO = {
     'सुरेशला पन्नास रुपयांचे दूध उधार', 'हो', 'सगळ्यांचे किती बाकी', 'रमेशला आठवण करा'],
   en: ['Ramesh 2 kg rice 120 credit', 'yes', 'Imran paid 500', 'yes', 'new customer Suresh Pawar', 'yes', 'Suresh 50 rupees milk credit', 'yes', 'total balance', 'remind Ramesh'],
 };
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function runDemo({ speed = 1 } = {}) {
   if (demo) { demo.stop = true; return; }
   pauseMic(false); resetCard();
@@ -1192,6 +1481,7 @@ async function runDemo({ speed = 1 } = {}) {
       if (demo.stop) break;
       await sleep(700 / speed);
       await V.stream(line, { wordMs: 300 / speed });
+      while (V.isSpeaking() && !demo.stop) await sleep(100); // the reply is heard out before the next line
       await sleep(900 / speed);
     }
     if (!demo.stop) await sleep(2200 / speed);
@@ -1257,6 +1547,11 @@ function onListening(state, why = '') {
   if (state === 'off' && why === 'not-allowed') micAllowed = false;
   if (state === 'on') micAllowed = true;
   paintMic();
+  if (ob?.step && ob.step !== 'starting') {
+    const a = $('#obAns')?.dataset.state || 'listen';
+    obState(a);
+    if (state === 'off' && why === 'not-allowed') { $('#obType').hidden = false; $('#obKb').setAttribute('aria-expanded', 'true'); }
+  }
 }
 function paintMic() {
   const live = micLive();
@@ -1264,6 +1559,7 @@ function paintMic() {
   SPLIT.mic(live ? 'on' : CONT() && (listenState === 'paused' || (userPaused && started)) ? 'paused' : 'off');
   if (!live) SPLIT.resume(); // nothing more will be heard: a ring that waited goes on
   for (const m of [$('#mic'), $('#obPunch')]) if (m) { m.classList.toggle('live', live); m.setAttribute('aria-pressed', live); }
+  const om = $('#obMic'); if (om) om.dataset.state = live ? 'on' : 'off';
   $('#mic').setAttribute('aria-label', live ? tt('micPause') : tt('micResume'));
 }
 
@@ -1308,8 +1604,8 @@ function paintChrome() {
 }
 /** Back to no card, no options, nothing pending (a new book, the end of the demo). */
 function resetCard() {
-  pending = null; draft = null; orderCard = null; vague = []; heard = ''; lastSave = 0;
-  SPLIT.clearCard(); SPLIT.clearUndo(); LIVE.end(); SPLIT.top('idle');
+  pending = null; draft = null; orderCard = null; vague = []; heard = ''; lastSave = 0; waiting = [];
+  SPLIT.waiting([]); SPLIT.clearCard(); SPLIT.clearUndo(); LIVE.end(); SPLIT.top('idle');
 }
 
 function init() {
@@ -1317,7 +1613,7 @@ function init() {
   if (!isLang(st.settings.defaultLang) && st.settings.onboarded) st.settings.defaultLang = st.settings.lang || 'hi';
   st.menu ||= []; st.orders ||= [];
   LIVE.init({ setLang, restartIn: (l) => V.restartIn(l), listening: () => micLive(), onPin: () => { fx('tick'); if (LIVE.isActive()) paintLive(stage.text); } });
-  SPLIT.init({ onCancel: () => cancelPending(L(), true), onUndo: () => doUndo(L()), onRow: orderRow });
+  SPLIT.init({ onCancel: () => cancelPending(L(), true), onUndo: () => doUndo(L()), onRow: orderRow, onWaiting: bringWaiting });
   V.initVoice({
     onInterim,
     onUtterance,
@@ -1327,11 +1623,12 @@ function init() {
     onLangHeard: (h) => { if (!ob) LIVE.langHeard(h); },
     onState: () => { if (!CONT()) paintMic(); },
     onSpeak: (text) => { if (!ob) bubble(null, text); },
+    onBargeIn: () => { if (ob) obListenAgain(); },
     onError: (e) => {
       if (e === 'nomic') { toast(tt('noMic'), 4500); if (ob) { $('#obType').hidden = false; $('#obIn').focus(); } else toggleSearch(true); return; }
       if (e === 'nokey') return toast(`${tt('keyNotSet')} · ${tt('fallback')}`);
       if (e === 'nolocal') return toast(`${tt('localSpeech')}: ${tt('sUnavailable')}`);
-      if (e === 'not-allowed' || e === 'audio-capture') { micAllowed = false; paintMic(); return toast(tt('noMic'), 4500); }
+      if (e === 'not-allowed' || e === 'audio-capture') { micAllowed = false; paintMic(); if (ob) { $('#obType').hidden = false; $('#obKb').setAttribute('aria-expanded', 'true'); obState('listen'); } return toast(tt('noMic'), 4500); }
       toast(String(e), 3500);
     },
   });
@@ -1403,10 +1700,12 @@ window.bolkhata = {
   split: () => SPLIT.snapshot(),
   listening: () => ({ state: listenState, started, userPaused, allowed: micAllowed, live: micLive() }),
   toggleListening: () => toggleListening(),
-  /** Ends the sentence being spoken now, as a tap on the draft card does. */
+  /** Ends the sentence being spoken now, without waiting for the pause. */
   endSentence: () => V.endSentence?.(),
   /** voice.js endpoint timings (tests may lengthen them on slow machines). */
   vad: V.VAD,
+  /** v8 pacing and onboarding timings (tests shorten them), and the end hint the engine has now. */
+  pace: PACE, obTimes: OB, endHint: () => V.endHintNow?.() ?? null,
   demo: (o) => runDemo(o),
   state: () => st, go, lang: (code) => { LIVE.forget(); return setLang(code); },
   interpret: (x) => interpret(x, st.customers, senseOpts()),
@@ -1422,11 +1721,15 @@ window.bolkhata = {
   obPreview: (step, { reply = '', heard = '' } = {}) => {
     if (!ob) startOnboarding();
     paintOnboard();
-    const answered = ['lang', 'shop', 'owner', 'upi'].slice(0, Math.max(0, ['lang', 'shop', 'owner', 'upi'].indexOf(step)));
-    const q = question({ lang: L(), answered }, L());
-    ob.step = q.step; $('#onboard').dataset.phase = step === 'hello' ? 'hello' : 'ask'; $('#onboard').dataset.step = q.step;
-    $('#obShow').textContent = step === 'hello' ? '' : q.show || q.say || '';
+    const d = $('#onboard');
+    if (step === 'hello') { clearTimeout(ob.silenceT); ob.step = null; ob.q = null; d.dataset.phase = 'hello'; delete d.dataset.step; $('#obShow').textContent = ''; return 'hello'; }
+    const answered = { lang: [], shop: ['lang'], owner: ['lang', 'shop'], upi: ['lang', 'shop', 'owner'] }[step] || ['lang'];
+    const q = voiceQuestion({ lang: L(), answered, needLang: step === 'lang' }, L());
+    ob.step = q.step; ob.q = null; d.dataset.phase = 'ask'; d.dataset.step = q.step;
+    $('#obShow').textContent = q.show || q.say || '';
     $('#obReply').textContent = reply; $('#obHeard').textContent = heard;
+    $('#obLabel').textContent = heard ? tt(OB_LABEL[q.step] || 'shop') : ''; $('#obValue').textContent = heard;
+    obState(heard ? 'got' : 'listen');
     return q.step;
   },
 };

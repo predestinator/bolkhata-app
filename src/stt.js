@@ -654,7 +654,9 @@ export function pickProvider(setting, cfg, localState = 'unsupported') {
 export const VAD = {
   frameMs: 50,            // the meter is read this often
   minSpeechMs: 300,       // this much voice above the floor starts a sentence; a sentence with less voice is dropped
-  endSilenceMs: 1200,     // this much below the floor (or without new words, when going by words) ends it
+  endSilenceMs: 1800,     // this much below the floor (or without new words, when going by words) ends it (v8; was 1.2 s)
+  incompleteMs: 3000,     // ... while the sentence so far is unfinished: a name without an amount, a trailing "aur" (endSilenceFor)
+  replyMs: 900,           // ... for a one- or two-word reply to a question the app is waiting on (haan, nahi, a number, a name)
   gapMs: 150,             // a dip this short inside minSpeechMs does not reset it
   wordQuietMs: 500,       // no endpoint while the recognizer is still writing new words
   endWordMs: 400,         // an end word as the last thing said ends the sentence after this much quiet
@@ -669,13 +671,16 @@ export const VAD = {
   aiQuietMs: 3500,        // AI alone with no meter: this long without a new partial transcript ends the sentence
   blindMs: 8000,          // nothing to go by at all: a sentence is cut after this long (and a blind recording re-armed)
   maxSentenceMs: 27000,   // the AI's 30 s limit
-  aiWaitMs: 2500,         // the AI's final text is taken when it comes within this long of the endpoint
+  aiWaitMs: 4000,         // the AI's final text is taken when it comes within this long of the endpoint (v8: online it is the truth)
   armMs: 3000,            // with no sentence, the AI recording is restarted after this much quiet
   restartMs: 150,         // the recognizer is restarted this soon after it ends or errs
   backoffMs: [1000, 2000, 5000], // ... but the 2nd, 3rd, 4th+ hard error in a row wait this long
   giveUpAfter: 4,         // with the AI recording, the recognizer is dropped after this many hard errors in a row
   rapidMs: 300,           // a recognizer that ends this quickly without a word, three times in a row, backs off too
   resumeMs: 250,          // capture resumes this long after a spoken reply ends (voice.js)
+  bargeWarmMs: 400,       // barge-in: the first this-long of a spoken reply teaches the meter how loud the app's own voice comes back
+  bargeRatio: 3,          // ... a voice this many times louder than that (and than minLevel) ...
+  bargeMs: 350,           // ... for this long stops the reply: the app never talks over the owner
 };
 
 /** Words that end a sentence at once when they are the last thing said, per language. The one list for the voice engine. */
@@ -699,6 +704,63 @@ export function endWordIn(text) {
   const t = tokens(text);
   for (const w of END_LIST) if (w.length <= t.length && w.every((x, i) => t[t.length - w.length + i] === x)) return w.join(' ');
   return null;
+}
+
+/**
+ * Words that say the sentence goes on ("Ramesh ko pachaas aur ..."): as the last thing said, the endpoint waits longer.
+ * Per language, the plain joining words a shop owner pauses on.
+ */
+export const CONTINUE_WORDS = {
+  hi: ['aur', 'और', 'phir', 'fir', 'फिर', 'saath', 'साथ', 'tatha', 'तथा', 'evam', 'एवं'],
+  en: ['and', 'then', 'also', 'plus', 'with'],
+  mr: ['ani', 'aani', 'आणि', 'मग', 'mag', 'शिवाय', 'तसेच'],
+  bn: ['আর', 'এবং', 'তারপর', 'সাথে'],
+  te: ['మరియు', 'ఇంకా', 'తర్వాత'],
+  ta: ['மற்றும்', 'அப்புறம்', 'பிறகு'],
+  gu: ['અને', 'પછી', 'સાથે'],
+  kn: ['ಮತ್ತು', 'ಆಮೇಲೆ', 'ನಂತರ'],
+  or: ['ଏବଂ', 'ଆଉ', 'ତାପରେ'],
+  ml: ['പിന്നെ', 'കൂടാതെ', 'പിന്നീട്'],
+  pa: ['ਅਤੇ', 'ਫਿਰ', 'ਹੋਰ', 'ਨਾਲ'],
+};
+const CONT_SET = new Set(Object.values(CONTINUE_WORDS).flat().map((w) => tokens(w).join(' ')));
+/** True when the text ends on a joining word ("... aur", "... and"): the owner is not done. */
+export const continueWordIn = (text) => { const t = tokens(text); return t.length > 0 && CONT_SET.has(t.at(-1)); };
+/**
+ * How long a pause ends this sentence (v8, docs/CONTRACTS-v8.md). text: the words so far; hint: what the app read from them
+ * (voice.js setEndHint): 'incomplete' (a name without an amount, an amount without a name), 'reply' (the app waits on a
+ * short answer), 'complete' or null. A trailing joining word always waits the longest; a reply counts only while it is one
+ * or two words, so a whole new sentence is never cut short.
+ */
+export function endSilenceFor(text = '', hint = null, o = VAD) {
+  if (continueWordIn(text)) return o.incompleteMs;
+  const n = tokens(text).length;
+  if (hint === 'reply' && n > 0 && n <= 2) return o.replyMs;
+  if (hint === 'incomplete') return o.incompleteMs;
+  return o.endSilenceMs;
+}
+
+/**
+ * Barge-in (pure; times in ms). While the app speaks, its own voice comes back through the mic (much less with the echo
+ * canceller). The first bargeWarmMs of the reply teach the detector that level; a voice clearly louder (bargeRatio times,
+ * and above minLevel times bargeRatio) for bargeMs means the owner is talking: push() returns true, once.
+ */
+export function createBargeIn(o = VAD) {
+  const warm = [];
+  let t0 = null, loudFrom = null, fired = false, echo = 0;
+  return {
+    push(rms, t) {
+      if (fired) return false;
+      t0 ??= t;
+      if (t - t0 < o.bargeWarmMs) { warm.push(rms); return false; }
+      if (warm.length) { const w = warm.sort((a, b) => a - b); echo = w[Math.floor((w.length - 1) * 0.9)]; warm.length = 0; }
+      if (rms <= Math.max(o.minLevel * o.bargeRatio, echo * o.bargeRatio)) { loudFrom = null; return false; }
+      loudFrom ??= t;
+      if (t - loudFrom < o.bargeMs) return false;
+      fired = true;
+      return true;
+    },
+  };
 }
 
 /**
@@ -791,8 +853,10 @@ const HOLD_ORDER = ['user', 'hidden', 'speaking', 'script'];
  *   onUtterance(text, meta) once per sentence, meta { lang, prob, english, source: 'ai' | 'browser' | 'ai-partial', ms, aiLang, endWord };
  *   onListening(state, reason) 'on' | 'paused' (reason 'user' | 'hidden' | 'speaking' | 'script') | 'off' (reason 'not-allowed' |
  *   'nomic' | 'language-not-supported' | 'stopped'); onSentence('start' | 'end', { id, cause | dropped, why }); onWorking(bool);
- *   onLangHeard(h) as the provider's; onNotice('nolocal') when on-device speech was refused and the cloud recognizer took over.
- * Returns { start() -> Promise<state>, pause(), resume(), stop(), hold(reason), release(reason), restartIn(tag), endNow(),
+ *   onLangHeard(h) as the provider's; onNotice('nolocal') when on-device speech was refused and the cloud recognizer took over;
+ *   onBargeIn() the owner spoke over the app's reply (after bargeArm()). meta.device: the on-device recognizer's words for the
+ *   sentence (null without it), so the app can tell when they disagree with the AI's text.
+ * Returns { start() -> Promise<state>, pause(), resume(), stop(), hold(reason), release(reason), restartIn(tag), endNow(), setEndHint(h), bargeArm(),
  *   unlock(), replan(), state(), engine(), debug() }.
  */
 export function continuousSession(o = {}) {
@@ -802,7 +866,7 @@ export function continuousSession(o = {}) {
   const aiNow = get(o.ai, false), partialsNow = get(o.partials, false), probeNow = get(o.langProbe, false), currentNow = get(o.current, null);
   const apple = o.appleTouch ?? appleTouch();
   const noop = () => {};
-  const cb = { onInterim: noop, onUtterance: noop, onListening: noop, onSentence: noop, onWorking: noop, onLangHeard: noop, onNotice: noop };
+  const cb = { onInterim: noop, onUtterance: noop, onListening: noop, onSentence: noop, onWorking: noop, onLangHeard: noop, onNotice: noop, onBargeIn: noop };
   for (const k of Object.keys(cb)) if (typeof o[k] === 'function') cb[k] = o[k];
   const post = () => o.fetchImpl || g.fetch;
   const safe = (f, ...a) => { try { return f(...a); } catch (e) { console.warn('voice hook', e); return undefined; } };
@@ -815,6 +879,7 @@ export function continuousSession(o = {}) {
   let rec = null, recResults = [], recBase = 0, carry = '', recStartedAt = 0, recWrote = false, restartT = 0;
   let srFails = 0, rapid = 0, srOff = false, tagOverride = null, tailInterim = false;
   let take = null, s = null, seq = 0, chain = Promise.resolve(), lastInterim = '', lastEndAt = 0;
+  let endHint = null, barge = null; // what the app read from the words so far (endSilenceFor); the barge-in clock while it speaks
 
   // ----- state -----
   const state = () => (offReason || !started ? 'off' : holds.size ? 'paused' : 'on');
@@ -904,10 +969,12 @@ export function continuousSession(o = {}) {
   function hold(why) {
     if (holds.has(why)) return;
     holds.add(why);
+    if (HARD_HOLDS.has(why) || why === 'script') stopBarge();
     if (mode || waking) sleep(HARD_HOLDS.has(why)); else if (HARD_HOLDS.has(why)) releaseStream();
     report();
   }
   function release(why) {
+    if (why === 'speaking') stopBarge();
     if (!holds.delete(why)) return Promise.resolve();
     if (wanted()) return wake();
     report();
@@ -919,7 +986,23 @@ export function continuousSession(o = {}) {
     if (wanted()) await wake(); else report();
     return state();
   }
-  function stop() { started = false; holds.clear(); sleep(true); report(); }
+  function stop() { started = false; stopBarge(); holds.clear(); sleep(true); report(); }
+  /**
+   * The app's reply has started playing (voice.js): listen on the open stream for the owner talking over it. Only the meter
+   * runs (no recognizer, no recording), so the app never transcribes itself; onBargeIn() fires once when the owner speaks.
+   */
+  function bargeArm() {
+    if (barge || !holds.has('speaking') || [...holds].some((h) => h !== 'speaking') || !stream || !meter || !started || offReason) return false;
+    const det = createBargeIn(VAD);
+    setTracks(true);
+    barge = setInterval(() => {
+      const lvl = meter?.read();
+      if (lvl == null) return;
+      if (det.push(lvl, Date.now())) { stopBarge(); safe(cb.onBargeIn); }
+    }, VAD.frameMs);
+    return true;
+  }
+  function stopBarge() { if (!barge) return; clearInterval(barge); barge = null; if (!mode) setTracks(false); }
   function replan() {
     if (!mode || s) return;
     const p = plan();
@@ -968,13 +1051,14 @@ export function continuousSession(o = {}) {
     const wordsQuiet = sen.lastWordAt == null ? Infinity : now - sen.lastWordAt;
     const voiceQuiet = byVoice ? now - sen.lastVoiceAt : Infinity;
     if (sen.endWord && (sen.endWordFinal || wordsQuiet >= VAD.endWordMs) && voiceQuiet >= VAD.endWordMs) return endSentence('word');
+    const endMs = endSilenceFor(sen.words || sen.lastAiText, endHint); // adaptive: longer while unfinished, short for a reply
     if (byVoice) {
-      if (voiceQuiet >= VAD.endSilenceMs && wordsQuiet >= VAD.wordQuietMs) return endSentence('silence');
+      if (voiceQuiet >= endMs && wordsQuiet >= VAD.wordQuietMs) return endSentence('silence');
       const evidence = mode.ai ? (sen.take?.ext?.partialReplies || 0) >= 2 : mode.sr && !srOff; // the AI heard nothing twice, or the recognizer nothing at all
       if (!sen.words && !sen.take?.ext?.lastAi?.text && evidence && now - sen.at >= VAD.noiseMs) { ep.absorb(); return dropSentence('noise'); }
       return undefined;
     }
-    if (sen.words) return wordsQuiet >= VAD.endSilenceMs ? endSentence('silence') : undefined;
+    if (sen.words) return wordsQuiet >= endMs ? endSentence('silence') : undefined;
     if (sen.lastAiAt != null) return now - sen.lastAiAt >= VAD.aiQuietMs ? endSentence('silence') : undefined;
     return now - sen.at >= VAD.blindMs ? endSentence('silence') : undefined;
   }
@@ -1014,7 +1098,7 @@ export function continuousSession(o = {}) {
     try { if (!short) out = await bestText(sen, blobP, ext, endedAt); } finally { ext?.final(); ext?.close(); }
     if (!out?.text) { safe(cb.onSentence, 'end', { id: sen.id, dropped: true, why: short ? 'short' : 'empty' }); return; }
     safe(cb.onUtterance, out.text, { lang: out.lang ?? null, prob: out.prob ?? null, english: out.english ?? null, source: out.source,
-      ms: Math.max(0, Math.round(ms)), aiLang: out.aiLang ?? null, endWord: sen.endWord || null });
+      ms: Math.max(0, Math.round(ms)), aiLang: out.aiLang ?? null, endWord: sen.endWord || null, device: sen.words || null });
     safe(cb.onSentence, 'end', { id: sen.id, dropped: false, why });
   }
   async function bestText(sen, blobP, ext, endedAt) {
@@ -1180,6 +1264,10 @@ export function continuousSession(o = {}) {
     start, stop, pause: () => hold('user'), resume: start, hold, release, restartIn, replan, state,
     /** Ends the sentence being said now (a tap on the live ticket). false when nothing is being said. */
     endNow() { if (!s) return false; endSentence('manual'); return true; },
+    /** What the app read from the words so far: 'incomplete' | 'reply' | 'complete' | null (endSilenceFor). */
+    setEndHint(h) { endHint = ['incomplete', 'reply', 'complete'].includes(h) ? h : null; },
+    endHint: () => endHint,
+    bargeArm,
     unlock() { meter?.resume(); },
     engine: () => (!mode ? null : mode.ai ? 'ai' : localNow() && !localOff ? 'local' : 'browser'),
     debug: () => ({ mode: mode && { ...mode }, stream: !!stream, meter: !!meter, rec: !!rec, take: !!take, holds: [...holds],

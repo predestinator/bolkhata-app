@@ -52,19 +52,24 @@
     <span class="brand"><span class="logo" aria-hidden="true">बो</span><span class="shopname">BolKhata</span></span>
     <button class="skip" id="obSkip"><span class="skip-ic" aria-hidden="true"></span><span id="obSkipT"></span></button>
   </div>
-  <button class="punch ob-punch" id="obPunch">
-    <span class="greet" id="obGreet" aria-hidden="true"></span>
-    <span class="ob-text">
-      <span class="ob-reply" id="obReply" aria-live="polite"></span>
+  <div class="ob-split">
+    <button class="punch ob-punch" id="obPunch">
+      <span class="greet" id="obGreet" aria-hidden="true"></span>
       <span class="ob-show" id="obShow"></span>
+      <span class="cue"><span id="obArt"></span><span class="cue-t" id="obCue"></span></span>
+      <span class="ob-mic" id="obMic" aria-hidden="true"></span>
+    </button>
+    <section class="ob-ans" id="obAns" data-state="listen" aria-live="polite">
+      <div class="ob-wait"><span class="cue-dots" aria-hidden="true"><i></i><i></i><i></i></span><span class="cue-t" id="obWaitT"></span></div>
+      <div class="ob-card"><span class="ob-label" id="obLabel"></span><b class="ob-value" id="obValue"></b></div>
+      <p class="ob-reply" id="obReply"></p>
+      <p class="ob-hint" id="obHint"></p>
       <span class="ob-heard" id="obHeard"></span>
-    </span>
-    <span class="cue"><span id="obArt"></span><span class="cue-t" id="obCue"></span></span>
-    <span class="stopcue" aria-hidden="true"><span id="obStopIc"></span><span id="obStopT"></span></span>
-  </button>
+    </section>
+  </div>
+  <form class="ob-type" id="obType" hidden><input id="obIn" autocomplete="off" enterkeyhint="go"><button class="qgo" id="obGo"></button></form>
   <button class="btn quiet ob-kb" id="obKb" aria-expanded="false" aria-controls="obType"></button>
   <div class="ob-start" id="obStart"><button class="btn ink" id="obFresh"></button><button class="btn quiet" id="obDemoK"></button><button class="btn quiet" id="obDemoR"></button></div>
-  <form class="ob-type" id="obType" hidden><input id="obIn" autocomplete="off" enterkeyhint="go"><button class="qgo" id="obGo"></button></form>
 </dialog>
 <input type="file" id="photoIn" accept="image/*" capture="user" hidden>
 <div id="toast" class="toast" role="status" hidden></div>

@@ -37,6 +37,7 @@ const fallback = () => (isLang(st.settings.defaultLang) ? st.settings.defaultLan
 /** A new sentence starts: no hints, no suggestions yet; the rail keeps its space so the ticket does not move. */
 export function begin(now = Date.now()) {
   S.hints = {}; S.t0 = now; S.text = ''; S.sugg = null; S.ai = null; S.aiFor = '';
+  shown = []; // a new sentence: its chips come in fresh
   S.cand = null; S.foreign = false; S.active = true;
   S.ev = S.ev.filter((e) => e.source === 'words').slice(-3);
   renderRail();
@@ -128,6 +129,31 @@ function chips() {
   return out;
 }
 
+/** How long a chip stays on screen at least, unless a better match of the same kind takes its place (v8: no flicker). */
+export const CHIP_MIN_MS = 600;
+/**
+ * Steady chips (pure). prev: what the rail shows, in screen order, [{ key, html, since }]; next: what the reading suggests
+ * now, [{ key, html }]. A chip that stays keeps its place; a chip no longer suggested stays until it has been on screen
+ * minMs, unless a new chip of the same kind (person, kind, amount, item) takes its place, right where it was; other new
+ * chips go after the ones on screen. Nothing already shown moves.
+ */
+export function steady(prev, next, now = Date.now(), minMs = CHIP_MIN_MS) {
+  const kindOf = (k) => k.slice(0, k.indexOf(':'));
+  const want = new Map(next.map((c) => [c.key, c]));
+  const had = new Set(prev.map((p) => p.key));
+  const fresh = next.filter((c) => !had.has(c.key)), byKind = {};
+  for (const c of fresh) (byKind[kindOf(c.key)] ||= []).push(c);
+  const out = [], placed = new Set();
+  for (const p of prev) {
+    if (want.has(p.key)) { out.push({ ...want.get(p.key), since: p.since }); continue; }
+    const rep = byKind[kindOf(p.key)]?.shift();
+    if (rep) { out.push({ ...rep, since: now }); placed.add(rep.key); continue; }
+    if (now - p.since < minMs) out.push({ key: p.key, html: p.html, since: p.since, linger: true });
+  }
+  for (const c of fresh) if (!placed.has(c.key)) out.push({ ...c, since: now });
+  return out;
+}
+
 /** Keyed update: a chip that stays keeps its element (and place); new chips fade in; only changed chips are redrawn. */
 function reconcile(box, list) {
   const have = new Map([...box.children].map((el) => [el.dataset.hint, el]));
@@ -144,9 +170,20 @@ function reconcile(box, list) {
   for (const el of have.values()) el.remove();
 }
 
-let raf = 0;
+let raf = 0, shown = [], lingerT = 0;
+/** The chips on screen now (keys in order), for tests. */
+export const railKeys = () => shown.map((c) => c.key);
 export function renderRail(now = false) {
-  const draw = () => { raf = 0; const box = typeof document !== 'undefined' && $('#rail'); if (box) { reconcile(box, S.active || S.card || hasHints() ? chips() : []); box.dataset.n = box.children.length; } };
+  const draw = () => {
+    raf = 0;
+    const t = Date.now();
+    shown = steady(shown, S.active || S.card || hasHints() ? chips() : [], t);
+    clearTimeout(lingerT);
+    const due = shown.filter((c) => c.linger).map((c) => c.since + CHIP_MIN_MS);
+    if (due.length) lingerT = setTimeout(() => renderRail(), Math.max(0, Math.min(...due) - t) + 5);
+    const box = typeof document !== 'undefined' && $('#rail');
+    if (box) { reconcile(box, shown); box.dataset.n = box.children.length; }
+  };
   if (now || typeof requestAnimationFrame !== 'function') { globalThis.cancelAnimationFrame?.(raf); return draw(); }
   if (!raf) raf = requestAnimationFrame(draw);
 }

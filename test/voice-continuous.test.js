@@ -122,14 +122,14 @@ beforeEach(() => {
 });
 afterEach(() => V.stopContinuous());
 
-test('VAD defaults: 300 ms of speech starts a sentence, 1.2 s of quiet ends it; restarts at 150 ms, back-off 1 s, 2 s, 5 s', () => {
-  assert.deepEqual([VAD0.minSpeechMs, VAD0.endSilenceMs, VAD0.restartMs, VAD0.aiWaitMs, VAD0.resumeMs], [300, 1200, 150, 2500, 250]);
+test('VAD defaults (v8): 300 ms of speech starts a sentence, 1.8 s of quiet ends it (3 s unfinished, 0.9 s a reply); restarts at 150 ms, back-off 1 s, 2 s, 5 s', () => {
+  assert.deepEqual([VAD0.minSpeechMs, VAD0.endSilenceMs, VAD0.incompleteMs, VAD0.replyMs, VAD0.restartMs, VAD0.aiWaitMs, VAD0.resumeMs], [300, 1800, 3000, 900, 150, 4000, 250]);
   assert.deepEqual(VAD0.backoffMs, [1000, 2000, 5000]);
   assert.equal(V.VAD, STT.VAD, 'voice.js exports the same VAD');
 });
 
 test('endpointer: speech after minSpeechMs above an adaptive floor, the end after endSilenceMs; blips and a noisy shop are not speech', () => {
-  const o = { ...VAD0 };
+  const o = { ...VAD0, endSilenceMs: 1200 }; // the endpointer's own mechanics, at the v7 pause
   let ep = STT.createEndpointer(o), t = 0;
   const feed = (lvl, ms) => { const evs = []; for (const end = t + ms; t < end;) { t += 50; const e = ep.push(lvl, t); if (e) evs.push([e, t]); } return evs; };
   assert.deepEqual(feed(0.002, 1000), [], 'a quiet room');
@@ -211,7 +211,7 @@ test('restart after end and error keeps the words; the recognizer\'s own final n
   assert.ok(waited >= STT.VAD.endSilenceMs - 30 && waited < STT.VAD.endSilenceMs + 250, `endpoint after ${waited} ms of quiet (one meter frame of slack)`);
   const [text, meta] = got.utter[0];
   assert.equal(text, 'रमेश को दो सौ रुपये उधार');
-  assert.deepEqual({ ...meta, ms: 0 }, { lang: null, prob: null, english: null, source: 'browser', ms: 0, aiLang: null, endWord: null });
+  assert.deepEqual({ ...meta, ms: 0 }, { lang: null, prob: null, english: null, source: 'browser', ms: 0, aiLang: null, endWord: null, device: text }, 'device: the on-device words');
   assert.ok(meta.ms >= 100, `ms is the speech time (${meta.ms})`);
   assert.deepEqual(got.finals.map((f) => f.slice(0, 2)), [[text, 'voice']], 'onFinal fires with it, once');
   assert.equal(got.sentences.filter(([p]) => p === 'start').length, 1);
@@ -344,7 +344,7 @@ test('iPhone Safari: no Web Speech beside the recording; the AI partials are the
   assert.equal(got.utter.length, 0, 'a preview is not a sentence');
   audio.level = QUIET;
   await until(() => got.utter.length === 1, 3000, 'the sentence');
-  assert.deepEqual(got.utter[0], [FINAL.text, { lang: 'hi', prob: 0.95, english: FINAL.english, source: 'ai', ms: got.utter[0][1].ms, aiLang: 'hi-IN', endWord: null }]);
+  assert.deepEqual(got.utter[0], [FINAL.text, { lang: 'hi', prob: 0.95, english: FINAL.english, source: 'ai', ms: got.utter[0][1].ms, aiLang: 'hi-IN', endWord: null, device: null }]);
   assert.equal(finals().length, 1, 'one final request'); assert.ok(partials().length >= 1);
   assert.deepEqual(got.finals[0][2], { text: FINAL.text, lang: 'hi', aiLang: 'hi-IN', prob: 0.95, english: FINAL.english, source: 'ai', ms: got.utter[0][1].ms });
   assert.deepEqual(got.working, [true, false]);
@@ -487,4 +487,89 @@ test('with the AI, each sentence gets its own language probe and partials; no la
   assert.equal(finals().length, 2, 'one final request per sentence');
   assert.ok(partials().length >= 2, 'partials per sentence');
   STT._resetConfig(); net.config = {};
+});
+
+// ---------- v8: adaptive endpointing, barge-in (docs/CONTRACTS-v8.md, Pacing) ----------
+test('v8 pauses: 1.8 s by default, 3 s while unfinished or after a joining word, 0.9 s for a one- or two-word reply', () => {
+  const o = { ...VAD0 };
+  assert.equal(STT.endSilenceFor('Ramesh ko do sau udhaar', null, o), 1800);
+  assert.equal(STT.endSilenceFor('Ramesh ko', 'incomplete', o), 3000, 'a name without an amount');
+  assert.equal(STT.endSilenceFor('Ramesh ko pachaas aur', 'complete', o), 3000, 'a trailing "aur" always waits');
+  assert.equal(STT.endSilenceFor('haan', 'reply', o), 900);
+  assert.equal(STT.endSilenceFor('सात नंबर', 'reply', o), 900);
+  assert.equal(STT.endSilenceFor('Ramesh ko do sau rupaye', 'reply', o), 1800, 'a whole sentence is never cut short as a reply');
+  assert.equal(STT.endSilenceFor('', 'reply', o), 1800, 'no words yet: the default');
+  for (const [text, yes] of [['Ramesh ko 50 aur', true], ['Imran 200 and', true], ['रमेशला 50 आणि', true], ['ரமேஷ் 50 அப்புறம்', true], ['ਰਮੇਸ਼ 50 ਅਤੇ', true],
+    ['aurangabad', false], ['Ramesh aur Suresh ko 50', false], ['', false]]) assert.equal(STT.continueWordIn(text), yes, text);
+  assert.deepEqual(Object.keys(STT.CONTINUE_WORDS).sort(), ['bn', 'en', 'gu', 'hi', 'kn', 'ml', 'mr', 'or', 'pa', 'ta', 'te'], 'all 11 languages');
+});
+
+test('barge-in detector: learns the reply\'s own echo, then a clearly louder voice for bargeMs fires once', () => {
+  const o = { ...VAD0 };
+  const d = STT.createBargeIn(o);
+  let t = 0;
+  const feed = (lvl, ms) => { let hit = 0; for (const end = t + ms; t < end;) { t += 50; if (d.push(lvl, t)) hit++; } return hit; };
+  assert.equal(feed(0.02, 400), 0, 'warm-up: the app\'s own voice coming back');
+  assert.equal(feed(0.05, 1000), 0, 'its echo going up and down is not the owner');
+  assert.equal(feed(0.2, 200), 0, 'a short loud blip is not enough');
+  assert.equal(feed(0.02, 100), 0);
+  assert.equal(feed(0.2, 600), 1, 'the owner talking over it');
+  assert.equal(feed(0.2, 600), 0, 'once');
+  const quiet = STT.createBargeIn(o); t = 0;
+  for (let i = 0; i < 8; i++) quiet.push(0.0005, (t += 50));
+  let fired = false; for (let i = 0; i < 20; i++) fired ||= quiet.push(0.02, (t += 50));
+  assert.equal(fired, false, 'never below minLevel x ratio, even after a silent warm-up');
+});
+
+test('v8 session: the end hint lengthens the pause while unfinished and shortens it for a reply', async () => {
+  Object.assign(STT.VAD, { endSilenceMs: 200, incompleteMs: 600, replyMs: 80 });
+  const got = rig();
+  await V.startContinuous();
+  V.setEndHint('incomplete');
+  await speakUp();
+  FakeSR.live.say('रमेश को');
+  audio.level = QUIET; let quietAt = Date.now();
+  await sleep(350);
+  assert.equal(got.utter.length, 0, 'unfinished: still waiting after the usual pause');
+  await until(() => got.utter.length === 1, 2000, 'the unfinished sentence, at last');
+  assert.ok(Date.now() - quietAt >= 580, `waited ${Date.now() - quietAt} ms`);
+
+  V.setEndHint('reply');
+  await speakUp();
+  FakeSR.live.say('हाँ');
+  audio.level = QUIET; quietAt = Date.now();
+  await until(() => got.utter.length === 2, 2000, 'the reply');
+  const took = Date.now() - quietAt;
+  assert.ok(took < 200, `a one-word reply ends quickly (${took} ms)`);
+  assert.equal(got.utter[1][0], 'हाँ');
+  V.setEndHint(null);
+  assert.equal(V.endHintNow(), null);
+  assert.equal(V.setEndHint('nonsense'), null, 'unknown hints are ignored');
+});
+
+test('v8 barge-in: the owner talking over a reply stops it and listening comes back at once', async () => {
+  st.settings.speak = true; V.setVoiceMode('device');
+  const ms0 = synth.ms, speak0 = synth.speak;
+  synth.ms = 5000;
+  let cancelled = 0;
+  synth.speak = (u) => { setTimeout(() => u.onstart?.(), 5); synth.cur = setTimeout(() => u.onend?.(), synth.ms); };
+  const cancel0 = synth.cancel; synth.cancel = () => { cancelled++; clearTimeout(synth.cur); };
+  let barged = 0;
+  try {
+    const got = rig({ onBargeIn: () => barged++ });
+    await V.startContinuous();
+    const said = V.speak('रमेश का दो सौ बाकी है। और कुछ?', 'hi');
+    assert.equal(V.listeningState(), 'paused');
+    audio.level = 0.02; await sleep(STT.VAD.bargeWarmMs + 60); // the reply's own echo
+    assert.equal(barged, 0, 'its own voice does not stop it');
+    assert.equal(V.isSpeaking(), true);
+    audio.level = LOUD; // the owner starts talking
+    await until(() => barged === 1, 2000, 'barge-in');
+    await said;
+    assert.equal(V.isSpeaking(), false, 'the reply stopped');
+    assert.ok(cancelled > 0, 'the speech engine was told to stop');
+    await until(() => V.listeningState() === 'on', 500, 'listening again');
+    assert.ok(FakeSR.live, 'the recognizer is back for what the owner says');
+    assert.deepEqual(got.listening.at(-1), ['on', null]);
+  } finally { synth.ms = ms0; synth.speak = speak0; synth.cancel = cancel0; }
 });

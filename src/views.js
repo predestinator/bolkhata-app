@@ -41,9 +41,10 @@ export function ordersListHTML() {
 }
 
 /**
- * Home: two halves of fixed height (docs/CONTRACTS-v7.md). Top: today's totals and the greeting when idle, the
- * understanding and the option chips while the owner speaks, the answer after a question; tapping it pauses or resumes
- * listening. Bottom: the one action card, or a calm cue. split.js paints the layers; a restaurant lists today's orders below.
+ * Home: two halves of fixed height (docs/CONTRACTS-v7.md, v8). Top: today's totals and the greeting when idle, the
+ * understanding and the option chips from the first words, the answer after a question; tapping it pauses or resumes
+ * listening. Bottom: a calm cue (a quiet "listening" while the owner speaks), then the one card once the sentence is read,
+ * with older cards waiting small above it. split.js paints the layers; a restaurant lists today's orders below.
  */
 export function viewHome() {
   return `<div class="split" id="split">
@@ -56,8 +57,8 @@ export function viewHome() {
     </section>
     <section class="sp-bot" id="spBot" aria-label="${esc(tt('splitBottom'))}">
       <div class="sp-stack">
-        <div class="sp-layer b-idle" data-layer="idle"><span class="cue-ic" aria-hidden="true">${icon('audio-lines')}</span><span class="cue-t" id="spCue"></span></div>
-        <div class="sp-layer b-card" data-layer="card" id="spCard"></div>
+        <div class="sp-layer b-idle" data-layer="idle"><span class="cue-ic" aria-hidden="true">${icon('audio-lines')}</span><span class="cue-dots" aria-hidden="true"><i></i><i></i><i></i></span><span class="cue-t" id="spCue" aria-live="polite"></span></div>
+        <div class="sp-layer b-card" data-layer="card"><div class="sp-wait" id="spWait" role="group" aria-label="${esc(tt('kwaiting'))}"></div><div class="sp-card" id="spCard"></div></div>
       </div>
       <div class="sp-row" id="spRow"></div>
     </section>
@@ -218,6 +219,7 @@ export function settingsHTML({ keyState = '', aiListen = false, voiceMode = 'aut
       <div class="statusrow"><span>${icon('cpu')}${tt('localAI')}</span><b id="sAI">…</b><button class="chip" id="sAIGet" hidden>${icon('download')}${tt('sDownloadable')}</button></div>
       ${tog('sSpeak', s.speak, tt('speakBack'))}${tog('sSound', s.sound !== false, tt('sound'))}${tog('sAuto', s.autoListen !== false, tt('listenAlways'))}
       ${tog('sTouch', s.touchSpeak, tt('touchSpeak'))}${tog('sAwake', s.awake, tt('awake'))}${tog('sAI2', s.ai, tt('useAI'))}
+      ${tog('sAutoSave', s.autoSave === true, tt('autoSave'))}<p class="note" id="sAutoSaveNote">${tt('autoSaveNote')}</p>
       <details class="wispr"><summary>Wispr Flow · <span id="sKeyState">${esc(keyState)}</span></summary>
         <input id="sKey" type="password" autocomplete="off" aria-label="Wispr Flow API key" placeholder="${keySaved ? '•••••••• (saved)' : 'fl-…'}">
         <p class="note">Stored only in this browser and sent only to platform-api.wisprflow.ai. Or set WISPR_API_KEY on the server.</p>
@@ -351,12 +353,28 @@ export function cardHTML(d, mode = 'count') {
   const hint = c ? `${tt('balance')} ${K.inr(bal(c.id))}` : who ? tt('newWillBe') : '';
   const note = d.note || (d.type === 'payment' ? tt('payment') : catLabel(d.cat, L()));
   const label = mode === 'preview' ? tt('useNow') : mode === 'fill' ? tt('tapFill') : who && amount ? `${K.entryQuestion({ type: d.type, amount }, who, !c, L())} ${tt('tapSave')}` : tt('tapSave');
+  // mode 'wait': complete, waiting for "haan" or a tap (v8 default); 'count': the same with the ring (Save by itself)
   return `<button type="button" class="tk big sp-tk k-${esc(d.type)}" id="spTicket" data-mode="${mode}" aria-label="${esc(label)}">${paper({
     kind: d.type, ring: mode === 'count',
     who: `<span class="who">${faceHTML(who, { size: 'l', ghost: !c, numId: 'eNo' })}<span class="wn"><b id="cName">${esc(who ? nameOf(who) : tt('who'))}</b><span id="eCustHint">${esc(hint)}</span></span></span>`,
     what: `<span class="what">${goodsOf(d.type, d.items, d.cat)}<span id="cNote">${esc(note)}</span></span>`,
     much: `<span class="much${amount ? '' : ' gap'}"><b id="cAmt">${amount ? K.inr(amount) : '₹ ?'}</b><span id="cCash">${amount ? cashHTML(amount) : ''}</span></span>`,
   })}</button>`;
+}
+
+/**
+ * A card kept waiting above the active one (v8): small, the face, the name and the amount; a tap brings it back to the
+ * front. w: { key, kind: 'entry' | 'register', draft }.
+ */
+export function waitHTML(w) {
+  const d = w.draft || {};
+  if (w.kind === 'register') {
+    const name = d.nameDev || d.name || tt('name') + '?';
+    return `<button type="button" class="sp-wt k-register" data-wait="${esc(w.key)}" aria-label="${esc(`${tt('kwaiting')}: ${tt('kregister')} ${name}`)}">${faceHTML({ name: d.name || '+', nameDev: d.nameDev, no: K.nextNumber(st.customers) }, { size: 's', ghost: true })}<span class="wt-n">${esc(name)}</span><span class="wt-k">${tt('kwaiting')}</span></button>`;
+  }
+  const c = d.customerId && cust(d.customerId), who = c || newWho(d), amount = Number(d.amount) || 0;
+  const name = who ? nameOf(who) : tt('who');
+  return `<button type="button" class="sp-wt k-${esc(d.type || 'credit')}" data-wait="${esc(w.key)}" aria-label="${esc(`${tt('kwaiting')}: ${name} ${amount ? K.inr(amount) : ''}`)}">${faceHTML(who, { size: 's', ghost: !c })}<span class="wt-n">${esc(name)}</span><b class="wt-a">${amount ? K.inr(amount) : '₹ ?'}</b><span class="wt-k">${tt('kwaiting')}</span></button>`;
 }
 
 /** The action card for a new customer: their face with the number they will get, the phone, an entry said with it. */

@@ -254,14 +254,14 @@ body[data-busy] .punch { cursor: progress }
 @media (max-height: 720px) { .split { grid-template-rows: minmax(0, 1fr) minmax(0, 1fr) } }
 .sp-top, .sp-bot { position: relative; min-height: 0; border-radius: var(--r-l); contain: strict }
 .sp-top { background: var(--paper); box-shadow: inset 0 0 0 1.5px var(--line); cursor: pointer; touch-action: manipulation; -webkit-user-select: none; user-select: none; container: top / size }
-.sp-layer { position: absolute; inset: 0; min-width: 0; opacity: 0; visibility: hidden; transform: translateY(6px); pointer-events: none;
-  transition: opacity .2s ease, transform .2s ease, visibility 0s linear .2s }
-.sp-layer[data-on="1"] { opacity: 1; visibility: visible; transform: none; pointer-events: auto; transition: opacity .2s ease, transform .2s ease }
-@media (prefers-reduced-motion: reduce) { .sp-layer, .sp-layer[data-on="1"] { transform: none; transition-duration: .01s } }
+.sp-layer { position: absolute; inset: 0; min-width: 0; opacity: 0; visibility: hidden; pointer-events: none;
+  transition: opacity .24s ease, visibility 0s linear .24s }
+.sp-layer[data-on="1"] { opacity: 1; visibility: visible; pointer-events: auto; transition: opacity .24s ease }
+@media (prefers-reduced-motion: reduce) { .sp-layer, .sp-layer[data-on="1"] { transition-duration: .01s } }
 
 /* the quiet mic in the corner of the top half: what listening is doing; the whole half is the tap */
 .sp-mic { position: absolute; bottom: 6px; right: 6px; z-index: 2; width: 48px; height: 48px; border-radius: 50%; display: grid; place-items: center; color: var(--mute) }
-.sp-mic .ic { width: 22px; height: 22px; grid-area: 1 / 1 }
+.sp-mic .ic { position: relative; z-index: 1; width: 22px; height: 22px; grid-area: 1 / 1 } /* above the breathing disc, which paints later while it animates */
 .sp-mic .m-off { display: none }
 .sp-mic[data-state=on] { color: var(--accent-text) }
 .sp-mic[data-state=on]::before { content: ""; grid-area: 1 / 1; width: 34px; height: 34px; border-radius: 50%; background: var(--accent-soft) }
@@ -316,14 +316,37 @@ body[data-busy] .punch { cursor: progress }
 
 /* bottom: the card, and a row for cancel, pay or undo that always keeps its height */
 .sp-bot { background: var(--sunk); padding: var(--s3); display: grid; grid-template-rows: minmax(0, 1fr) 64px; gap: var(--s2) }
-.sp-stack { position: relative; min-height: 0; container: card / size }
+.sp-stack { position: relative; min-height: 0 }
 .b-idle { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--s3); color: var(--mute); text-align: center; padding: 0 var(--s4) }
 .b-idle .cue-ic { width: 72px; height: 72px; border-radius: 50%; display: grid; place-items: center; background: var(--paper); color: var(--accent-text) }
 .b-idle .cue-ic .ic { width: 34px; height: 34px }
 .cue-t { font-weight: 800; font-size: var(--t-m); line-height: 1.35; max-width: 26ch; text-wrap: balance }
 .split[data-mic=on] .b-idle .cue-t { color: var(--ink) }
 @media (prefers-reduced-motion: no-preference) { .split[data-mic=on] .b-idle .cue-ic .ic { animation: breathe 2.4s ease-in-out infinite } }
-.b-card { display: grid; place-items: center }
+/* while the owner speaks (and while the sentence is read) the half stays calm: three quiet dots where the cue sat */
+.cue-dots { display: none; gap: 10px; align-items: center; justify-content: center; height: 72px }
+.cue-dots i { width: 12px; height: 12px; border-radius: 50%; background: var(--accent-text); opacity: .3 }
+#spBot:is([data-hear=on], [data-hear=read]) .b-idle .cue-ic { display: none }
+#spBot:is([data-hear=on], [data-hear=read]) .b-idle .cue-dots { display: flex }
+#spBot[data-hear=read] .cue-dots i { background: var(--mute) }
+@media (prefers-reduced-motion: no-preference) {
+  .cue-dots i { animation: dot-glow 1.4s ease-in-out infinite } .cue-dots i:nth-child(2) { animation-delay: .2s } .cue-dots i:nth-child(3) { animation-delay: .4s }
+}
+@keyframes dot-glow { 0%, 100% { opacity: .22 } 45% { opacity: .85 } }
+.b-card { display: flex; flex-direction: column; gap: 6px }
+.sp-card { flex: 1; min-height: 0; display: grid; place-items: center; container: card / size }
+/* older cards waiting above the active one: small, a tap brings one back to the front */
+.sp-wait { flex: none; display: flex; gap: 6px; height: 48px; min-width: 0; justify-content: center }
+.sp-wait:empty { display: none }
+.sp-wt { flex: 0 1 auto; min-width: 0; max-width: 280px; display: inline-flex; align-items: center; gap: var(--s2); height: 48px; padding: 0 var(--s3) 0 6px;
+  border-radius: var(--r-m); background: var(--paper); box-shadow: inset 4px 0 0 var(--kc, var(--line)); font-weight: 800; font-size: 16px; line-height: 1.3; white-space: nowrap; touch-action: manipulation }
+.sp-wt .face { --size: 34px } .sp-wt .face .fno { display: none }
+.sp-wt .wt-n { min-width: 0; overflow: hidden; text-overflow: ellipsis }
+.sp-wt .wt-a { color: var(--kc-text, var(--ink)); font-variant-numeric: tabular-nums }
+.sp-wt .wt-k { font-weight: 600; font-size: 14px; color: var(--mute) }
+.sp-wt:active { opacity: .7 }
+.sp-more { align-self: center; font-weight: 800; color: var(--mute); padding: 0 4px }
+@media (max-width: 380px) { .sp-wt .wt-k { display: none } }
 .sp-tk { width: 100%; max-width: 560px; height: 100%; max-height: 250px; touch-action: manipulation }
 .sp-tk .paper { height: 100% }
 .sp-tk .tbody { justify-content: center; gap: var(--s2); padding-block: var(--s3) }
@@ -680,14 +703,6 @@ body[data-view=home] .dock .navday { display: flex }
 .ob-top .brand { flex: 1 }
 .skip { display: flex; align-items: center; gap: var(--s2); height: 48px; padding: 0 var(--s4) 0 var(--s3); border-radius: var(--r-m); background: var(--sunk); font-weight: 800; font-size: 18px }
 .skip-ic { display: flex } .skip-ic .ic { width: 20px; height: 20px; stroke-width: 2.6 } .skip-ic .ic + .ic { margin-left: -12px }
-.ob-punch { flex: 1; height: auto; min-height: 0; width: 100%; max-width: 1080px; margin: 0 auto; gap: clamp(14px, 3.5dvh, 40px) }
-.ob-show, .ob-heard, .ob-reply { display: block; max-width: 22ch; text-wrap: balance; overflow-wrap: anywhere }
-.ob-show { font-size: clamp(28px, 7vw, 50px); font-weight: 800; line-height: 1.35 }
-.ob-heard { font-size: 20px; font-weight: 600; opacity: .8 }
-.ob-reply { font-size: var(--t-m); font-weight: 600; line-height: 1.35; opacity: .85 }
-.ob-show:empty, .ob-heard:empty, .ob-reply:empty { display: none }
-.onboard[data-phase=ask] .greet { height: clamp(84px, 14dvh, 150px); opacity: .8 }
-.onboard[data-phase=ask] .cue .tap-art { transform: scale(.72); margin: -18px 0 }
 .ob-type { display: flex; gap: var(--s2); width: 100%; max-width: 720px; margin: 0 auto }
 .ob-type input { flex: 1; min-width: 0; height: 58px; border: 1.5px solid var(--line); border-radius: var(--r-m); padding: 0 var(--s4); font-size: 21px; background: var(--paper) }
 .ob-type .qgo { width: 58px; height: 58px }
@@ -742,9 +757,9 @@ body[data-view=home] .dock .navday { display: flex }
 .pinmark { display: grid; place-items: center; width: 22px; height: 22px; margin-right: -4px; border-radius: 50%; background: var(--accent); color: var(--accent-ink) }
 .pinmark .ic { width: 14px; height: 14px; stroke-width: 2.6 }
 @media (prefers-reduced-motion: no-preference) {
-  .hint:not(.still) { animation: chip-in .2s cubic-bezier(.2, .8, .2, 1) both }
+  .hint:not(.still) { animation: chip-in .24s ease both }
 }
-@keyframes chip-in { from { opacity: 0; transform: translateY(6px) scale(.96) } }
+@keyframes chip-in { from { opacity: 0 } } /* options settle in by opacity only: nothing slides or jumps */
 /* on home the slab under the stage keeps its taps; the rail and the live ticket take theirs while listening */
 
 /* the live ticket keeps one height while words stream in: the scene, the money row and two lines of words */
@@ -862,12 +877,6 @@ body[data-view=order] .stage[data-mode=say] { display: none }
 
 /* ---------- onboarding: fixed places for every line, so nothing jumps while words stream in ---------- */
 .ob-punch { contain: layout paint }
-.ob-text { display: flex; flex-direction: column; align-items: center; gap: var(--s3); width: 100% }
-.onboard[data-phase=hello] .ob-text { display: none }
-.onboard .ob-reply { min-height: 2.8em; line-height: 1.4 }
-.onboard .ob-show { min-height: 2.7em; line-height: 1.35 }
-.onboard .ob-heard { height: 2.8em; line-height: 1.4; overflow: hidden }
-.onboard[data-phase=ask] :is(.ob-show, .ob-heard, .ob-reply):empty { display: block }
 .greet { contain: layout paint }
 .ob-start { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s2); width: 100%; max-width: 1080px; margin: 0 auto }
 .ob-start .btn { min-height: 56px; font-size: 17px; line-height: 1.35; padding: var(--s2) var(--s3) }
@@ -879,11 +888,40 @@ body[data-view=order] .stage[data-mode=say] { display: none }
 .onboard[data-phase=hello] .greet { height: clamp(90px, calc(100dvh - 530px), 300px) }
 @media (min-width: 700px) { .onboard[data-phase=hello] .greet { height: clamp(90px, calc(100dvh - 470px), 300px) } }
 @media (max-height: 720px) { .onboard[data-phase=hello] .cue .tap-art { transform: scale(.8); margin: -13px 0 } }
-.onboard[data-phase=ask] .greet { height: clamp(64px, 12dvh, 150px) }
-.onboard[data-phase=ask] .cue { gap: var(--s3) }
-.onboard[data-phase=ask] .cue .tap-art { transform: scale(.6); margin: -26px 0 }
-.onboard :is(.ob-reply, .ob-heard) { font-size: clamp(17px, 4.6vw, 20px) }
-.onboard .ob-show { font-size: clamp(26px, 7vw, 50px) }
+
+/* ---------- onboarding v8: one touch on the slab starts it; then two halves like home, the question on top, the answer below ---------- */
+.ob-split { flex: 1; min-height: 0; width: 100%; max-width: 1080px; margin: 0 auto; display: flex; flex-direction: column; gap: var(--s2) }
+.ob-punch { flex: 1; height: auto; min-height: 0; width: 100%; gap: clamp(14px, 3.5dvh, 40px) }
+.ob-show { display: block; max-width: 22ch; margin: 0 auto; font-size: clamp(28px, 7.4vw, 48px); font-weight: 800; line-height: 1.35; text-wrap: balance; overflow-wrap: anywhere }
+.ob-show:empty { display: none }
+.ob-mic { display: none }
+.ob-ans { display: none }
+.onboard[data-phase=ask] .ob-split { display: grid; grid-template-rows: minmax(0, 55fr) minmax(0, 45fr) }
+.onboard[data-phase=ask] :is(.ob-split, .ob-kb, .ob-type) { max-width: 760px } /* the same width as home's two halves */
+.onboard[data-phase=ask] .ob-punch { background: var(--paper); color: var(--ink); box-shadow: inset 0 0 0 1.5px var(--line); padding: var(--s4) var(--s5); animation: none }
+.onboard[data-phase=ask] .ob-punch:active { transform: none }
+.onboard[data-phase=ask] :is(.greet, .cue) { display: none }
+.onboard[data-phase=ask] .ob-mic { display: grid; place-items: center; position: absolute; right: 6px; bottom: 6px; width: 48px; height: 48px; color: var(--mute) }
+.ob-mic .ic { position: relative; z-index: 1; width: 22px; height: 22px; grid-area: 1 / 1 } .ob-mic .m-off { display: none }
+.ob-mic[data-state=on] { color: var(--accent-text) }
+.ob-mic[data-state=on]::before { content: ""; grid-area: 1 / 1; width: 34px; height: 34px; border-radius: 50%; background: var(--accent-soft) }
+.ob-mic:not([data-state=on]) .m-on { display: none } .ob-mic:not([data-state=on]) .m-off { display: block }
+.onboard[data-phase=ask] .ob-ans { position: relative; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--s3);
+  padding: var(--s4); border-radius: var(--r-l); background: var(--sunk); text-align: center; overflow: hidden; contain: layout paint }
+.ob-wait { display: none; flex-direction: column; align-items: center; gap: var(--s2); color: var(--mute) }
+.ob-ans:is([data-state=listen], [data-state=hear]) .ob-wait { display: flex }
+.ob-wait .cue-dots { display: flex; height: 40px }
+.ob-ans[data-state=listen] .cue-dots i { background: var(--mute) }
+.ob-ans[data-state=hear] .cue-t { color: var(--ink) }
+.ob-card { display: none; flex-direction: column; align-items: center; gap: 2px; width: min(560px, 100%); padding: var(--s3) var(--s5); border-radius: var(--r-m); background: var(--paper) }
+.ob-ans[data-state=got] .ob-card { display: flex }
+.ob-label { font-weight: 700; font-size: 16px; line-height: 1.35; color: var(--mute) }
+.ob-value { font-size: clamp(24px, 6.4vw, 38px); font-weight: 800; line-height: 1.3; overflow-wrap: anywhere; text-wrap: balance }
+.ob-reply { margin: 0; max-width: 30ch; font-size: clamp(17px, 4.6vw, 20px); font-weight: 700; line-height: 1.4; color: var(--mute); overflow-wrap: anywhere; text-wrap: balance }
+.ob-reply:empty, .ob-ans[data-state=got] .ob-reply { display: none }
+.ob-hint { display: none; margin: 0; max-width: 34ch; font-size: 15px; font-weight: 600; line-height: 1.4; color: var(--mute); overflow-wrap: anywhere; text-wrap: balance }
+.ob-ans[data-state=got] .ob-hint { display: block }
+@media (max-height: 700px) { .onboard[data-phase=ask] .ob-hint { display: none } .onboard[data-phase=ask] .ob-ans { gap: var(--s2); padding: var(--s3) } }
 
 /* ---------- view transitions between screens ---------- */
 ::view-transition-old(root), ::view-transition-new(root) { animation-duration: .18s }

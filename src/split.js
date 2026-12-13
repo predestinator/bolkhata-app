@@ -1,8 +1,9 @@
-// The home screen's two halves (docs/CONTRACTS-v7.md).
-//   Top:    while the owner speaks, what is understood and the options to pick from; after a question, the answer,
+// The home screen's two halves (docs/CONTRACTS-v7.md, paced by docs/CONTRACTS-v8.md).
+//   Top:    from the first words, what is understood and the options to pick from; after a question, the answer,
 //           large; idle, today's totals and the greeting, small. A tap on it pauses or resumes listening.
-//   Bottom: the one action card (the ticket), its 3-second countdown ring, cancel, and a short undo after a save;
-//           idle, a calm "speak" cue.
+//   Bottom: calm while the owner speaks (a quiet listening cue); the card only once the sentence is final and read. The
+//           card waits: "haan" or a tap saves, "nahi" or the x clears. A new deal while a card waits keeps the older one
+//           above as "waiting". The countdown ring comes back only with Settings > Save by itself (6 s). Undo after a save.
 // Both halves keep one height. Content changes by opacity and transform only, so nothing on screen jumps.
 //
 // The state lives here, not in the DOM: a re-render of home (language switch, view transition) paints the same halves
@@ -10,7 +11,7 @@
 // so the pure parts load in node tests.
 import { $, esc, tt, icon } from './ui.js';
 
-export const COUNTDOWN_MS = 3000;
+export const COUNTDOWN_MS = 6000; // only when the owner turned on "Save by itself after a pause"
 export const UNDO_MS = 5000;
 
 const M = {
@@ -21,12 +22,14 @@ const M = {
   dkind: '', firm: false, // the deal's kind (its colour) and whether it is settled
   ask: null,       // { text, lang }: that question
   card: null,      // { html, mode: 'count' | 'wait' | 'fill' | 'preview' | 'order', kind }
+  waiting: [],     // [{ html, key, kind }]: older cards kept above the active one, newest last
+  hear: '',        // '' | 'on' (the owner is speaking: a quiet cue, no card yet) | 'read' (the sentence is being read)
   mic: 'off',      // 'on' | 'paused' | 'off'
   undoUntil: 0,
 };
 const cd = { total: 0, left: 0, at: 0, timer: 0, tick: 0, done: null, held: false };
 let sayT = 0, undoT = 0;
-const hooks = { onUndo: () => {}, onCancel: () => {}, onRow: () => {} };
+const hooks = { onUndo: () => {}, onCancel: () => {}, onRow: () => {}, onWaiting: () => {} };
 export function init(h) { Object.assign(hooks, h); }
 
 const doc = () => typeof document !== 'undefined';
@@ -48,6 +51,58 @@ export function entryState(draft, known) {
 export const sayLen = (text) => { const n = String(text || '').length; return n <= 48 ? 's' : n <= 120 ? 'm' : 'l'; };
 /** Seconds shown in the ring: 3, 2, 1. */
 export const secondsLeft = (ms) => Math.max(1, Math.ceil(ms / 1000));
+
+// ---------- "haan" and "nahi" for a waiting card, in all 11 languages ----------
+// Whole replies only (a few words, nothing else of substance): "haan likh do", "theek hai", "nahi rehne do". A sentence
+// with a name or a number in it is read as a sentence (a correction, or a new deal), never as a yes or a no.
+const SAVE_PHRASES = `haan|han|haa|ha|haanji|theek hai|thik hai|theek|thik|ok|okay|save|save karo|save kar do|ho gaya|hogaya|likh do|likho|likh lo|likh dijiye|sahi|sahi hai|bilkul|chalega|done
+  |हाँ|हां|हा|हाँजी|हांजी|ठीक है|ठीक|सेव|सेव करो|सेव कर दो|हो गया|लिख दो|लिखो|लिख लो|लिख दीजिए|सही|सही है|बिल्कुल|बिलकुल|चलेगा
+  |yes|yeah|yep|correct|right|write it|save it|thats right|that is right|go ahead|confirm
+  |हो|होय|बरोबर|ठीक आहे|सेव्ह|झालं|झाले|लिहा|लिहून घ्या|चालेल|ho|hoy|barobar|zala|jhala|liha
+  |হ্যাঁ|হাঁ|ঠিক আছে|ঠিক|সেভ|হয়ে গেছে|লিখে দাও|লিখে রাখো|লেখো|আচ্ছা|একদম
+  |అవును|ఔను|సరే|సరి|ఓకే|సేవ్|అయిపోయింది|రాసుకో|రాయండి|రాయి|అలాగే
+  |ஆமா|ஆமாம்|சரி|ஓகே|சேவ்|முடிஞ்சது|எழுதிக்கோ|எழுதுங்க|எழுது|சரிதான்
+  |હા|હાં|બરાબર|ઠીક છે|સેવ|થઈ ગયું|લખી દો|લખો|ચાલશે
+  |ಹೌದು|ಸರಿ|ಓಕೆ|ಸೇವ್|ಆಯ್ತು|ಬರೆದುಕೊಳ್ಳಿ|ಬರೆದುಕೋ|ಬರೆಯಿರಿ|ಬರೆ
+  |ହଁ|ହଉ|ଠିକ ଅଛି|ଠିକ୍ ଅଛି|ସେଭ|ହେଇଗଲା|ଲେଖିଦିଅ|ଲେଖ
+  |അതെ|ശരി|ഓക്കേ|ഓകെ|സേവ്|കഴിഞ്ഞു|എഴുതിക്കോ|എഴുതൂ|ശരിയാണ്
+  |ਹਾਂ|ਹਾਂਜੀ|ਠੀਕ ਹੈ|ਠੀਕ|ਸਹੀ|ਸੇਵ|ਹੋ ਗਿਆ|ਲਿਖ ਦਿਓ|ਲਿਖੋ|ਚੱਲੇਗਾ`;
+const CANCEL_PHRASES = `nahi|nahin|nai|na|naa|no|mat|mat likho|mat likhna|galat|galat hai|cancel|rehne do|rahne do|chhodo|chodo|hatao|radd|radd karo
+  |नहीं|नही|ना|मत|मत लिखो|मत लिखना|गलत|ग़लत|गलत है|ग़लत है|कैंसल|रहने दो|छोड़ो|छोडो|हटाओ|रद्द|रद्द करो
+  |nope|wrong|dont|do not|not this|leave it|delete|delete it|scrap it
+  |नाही|नको|चूक|चुकीचं|चुकीचे|राहू दे|काढा|nako|naahi|chuk
+  |না|নাহ|বাতিল|ভুল|ক্যানসেল|থাক|লিখো না
+  |వద్దు|కాదు|లేదు|తప్పు|క్యాన్సిల్|రద్దు|వద్దులే
+  |இல்ல|இல்லை|வேண்டாம்|வேணாம்|தப்பு|தவறு|கேன்சல்|ரத்து
+  |ના|નહીં|નહિ|ખોટું|રદ|કેન્સલ|રહેવા દો
+  |ಬೇಡ|ಇಲ್ಲ|ಅಲ್ಲ|ತಪ್ಪು|ಕ್ಯಾನ್ಸಲ್|ರದ್ದು
+  |ନା|ନାହିଁ|ଭୁଲ|ବାତିଲ|କ୍ୟାନସେଲ|ଥାଉ
+  |വേണ്ട|ഇല്ല|അല്ല|തെറ്റ്|ക്യാൻസൽ|റദ്ദ്
+  |ਨਹੀਂ|ਨਾ|ਨਹੀ|ਗਲਤ|ਗ਼ਲਤ|ਰੱਦ|ਕੈਂਸਲ|ਰਹਿਣ ਦਿਓ`;
+const FILLER = new Set(['ji', 'jee', 'जी', 'bhai', 'भाई', 'bhaiya', 'भैया', 'please', 'sir', 'सर', 'ਜੀ', 'জি', 'గారు', 'அண்ணா', 'ભાઈ', 'ಅಣ್ಣ', 'ଭାଇ', 'ചേട്ടാ', 'hai', 'है']);
+const words = (s) => String(s || '').normalize('NFC').toLowerCase().replace(/[’'`]/g, '').replace(/[^\p{L}\p{M}\p{N}\s]/gu, ' ').split(/\s+/).filter(Boolean);
+const phraseSet = (list) => new Set(list.split('|').map((p) => words(p).join(' ')).filter(Boolean));
+const SAVE_SET = phraseSet(SAVE_PHRASES), CANCEL_SET = phraseSet(CANCEL_PHRASES);
+/** True when toks split wholly into phrases of set (up to three words each) and fillers. */
+function covers(toks, set) {
+  const ok = [true];
+  for (let i = 1; i <= toks.length; i++) {
+    ok[i] = false;
+    for (let n = 1; n <= 3 && n <= i && !ok[i]; n++) {
+      const p = toks.slice(i - n, i).join(' ');
+      if (ok[i - n] && (set.has(p) || (n === 1 && FILLER.has(p)))) ok[i] = true;
+    }
+  }
+  return toks.some((t) => !FILLER.has(t)) && ok[toks.length];
+}
+/** A whole reply to a waiting card: 'save' ("haan", "theek hai", "likh do", "ho gaya"...), 'cancel' ("nahi", "galat"...), or null. */
+export function replyKind(text) {
+  const toks = words(text);
+  if (!toks.length || toks.length > 5) return null;
+  if (covers(toks, SAVE_SET)) return 'save';
+  if (covers(toks, CANCEL_SET)) return 'cancel';
+  return null;
+}
 
 // ---------- painting ----------
 function paintTop() {
@@ -78,14 +133,19 @@ function paintMic() {
   b.dataset.state = M.mic;
   b.setAttribute('aria-pressed', String(M.mic === 'on'));
   b.setAttribute('aria-label', M.mic === 'on' ? tt('micPause') : tt('micResume'));
-  const cue = el('#spCue');
-  if (cue) cue.textContent = tt(M.mic === 'on' ? 'cueOn' : M.mic === 'paused' ? 'cuePaused' : 'cueOff');
+  paintCue();
   const split = el('#split'); if (split) split.dataset.mic = M.mic;
+}
+/** The calm bottom half: "speak" when idle, a quiet "listening" while the owner speaks, "reading" before the card comes. */
+function paintCue() {
+  const cue = el('#spCue');
+  if (cue) cue.textContent = tt(M.hear === 'read' ? 'thinking' : M.hear === 'on' && M.mic === 'on' ? 'listening' : M.mic === 'on' ? 'cueOn' : M.mic === 'paused' ? 'cuePaused' : 'cueOff');
+  const bot = el('#spBot'); if (bot) bot.dataset.hear = M.hear;
 }
 function rowHTML() {
   const m = M.card?.mode;
   if (m === 'count' || m === 'wait' || m === 'fill') {
-    const hint = tt(m === 'fill' ? 'tapFill' : m === 'wait' ? 'isRight' : 'tapSave');
+    const hint = tt(m === 'fill' ? 'tapFill' : 'tapSave');
     return `<button type="button" class="sp-x" id="spCancel" aria-label="${esc(tt('cancel'))}" data-speak="${esc(tt('cancel'))}">${icon('x')}</button><p class="sp-hint">${esc(hint)}</p>`;
   }
   if (m === 'order') {
@@ -107,6 +167,13 @@ function paintBottom() {
     if (box._html !== html) { box.innerHTML = html; box._html = html; if (M.card) paintRing(true); }
     box.dataset.kind = M.card?.kind || '';
   }
+  const wait = el('#spWait');
+  if (wait) {
+    const html = M.card ? waitingHTML() : '';
+    if (wait._html !== html) { wait.innerHTML = html; wait._html = html; for (const b of wait.querySelectorAll('[data-wait]')) b.onclick = (e) => { e.stopPropagation(); hooks.onWaiting(b.dataset.wait); }; }
+    bot.dataset.waiting = M.card && M.waiting.length ? String(M.waiting.length) : '';
+  }
+  paintCue();
   const row = el('#spRow');
   if (row) {
     const html = rowHTML();
@@ -117,6 +184,11 @@ function wireRow(row) {
   const x = row.querySelector('#spCancel'); if (x) x.onclick = () => hooks.onCancel();
   const u = row.querySelector('#spUndo'); if (u) u.onclick = () => { clearUndo(); hooks.onUndo(); };
   for (const b of row.querySelectorAll('[data-row]')) b.onclick = () => hooks.onRow(b.dataset.row);
+}
+/** The older cards above the active one, newest nearest to it; at most two shown, then a count. */
+function waitingHTML() {
+  const list = M.waiting.slice(-2), more = M.waiting.length - list.length;
+  return `${more > 0 ? `<span class="sp-more">+${more}</span>` : ''}${list.map((w) => w.html).join('')}`;
 }
 /** The ring: its state for CSS, the seconds inside it. fresh: a new card element (its animation starts over). */
 function paintRing(fresh = false) {
@@ -196,6 +268,12 @@ export function clearCard() {
   paintBottom();
 }
 export const cardMode = () => M.card?.mode || null;
+/** The older cards kept above the active one (app.js owns them; html from views.waitHTML, key to bring one back). */
+export function waiting(list = []) { M.waiting = list.map((w) => ({ html: w.html, key: String(w.key), kind: w.kind || '' })); paintBottom(); }
+export const waitingCount = () => M.waiting.length;
+/** The owner is speaking ('on'), the sentence is being read ('read'), or neither (''): the calm cue says which. */
+export function hearing(state = '') { M.hear = state === 'on' || state === 'read' ? state : ''; paintCue(); }
+export const hearingState = () => M.hear;
 export const hasCard = () => !!M.card && M.card.mode !== 'preview';
 
 // ---------- the countdown ----------
@@ -254,5 +332,6 @@ export const undoOpen = () => M.undoUntil > Date.now();
 
 /** Test hook: the halves as the owner sees them. */
 export function snapshot() {
-  return { top: M.top, say: M.top === 'say' ? M.say?.kind : null, ask: M.ask?.text || null, card: M.card?.mode || null, kind: M.card?.kind || null, mic: M.mic, undo: undoOpen(), countdown: countdownState() };
+  return { top: M.top, say: M.top === 'say' ? M.say?.kind : null, ask: M.ask?.text || null, card: M.card?.mode || null, kind: M.card?.kind || null, mic: M.mic, undo: undoOpen(), countdown: countdownState(),
+    waiting: M.waiting.length, hear: M.hear };
 }

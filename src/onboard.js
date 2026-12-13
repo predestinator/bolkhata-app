@@ -792,3 +792,102 @@ export function answer(profile = {}, step = 'done', text = '', lang = 'hi') {
   if (r.phone) patch.phone = r.phone;
   return { profile: withStep(profile, 'upi', patch), ok: true, reply: r.vpa ? vpaOk(r.vpa, L) : phoneOk(r.phone, L) };
 }
+
+// ---- Voice first (v8, docs/CONTRACTS-v8.md "Onboarding") ---------------------------------------------------------
+// The app asks by itself and listens by itself. The first answer is the shop's name, and its language picks the app's
+// language; the language question comes only when that is unclear. At most three questions: shop, owner, and UPI or
+// phone (optional, "later" by default). Each answer is read back in one line (answer().reply) on the way to the next
+// question; "galat" redoes the one before, "baad mein" skips. The lines here are short: they are spoken.
+
+/** The steps of the voice-first setup, in order. 'lang' is asked only when the first answer's language is unclear. */
+export const VOICE_STEPS = ['shop', 'owner', 'upi'];
+export const MAX_QUESTIONS = 3;
+
+const VQ = {
+  hello: {
+    hi: 'नमस्ते, मैं बोलखाता हूँ।', mr: 'नमस्कार, मी बोलखाता.', en: 'Namaste, I am BolKhata.', bn: 'নমস্কার, আমি বোলখাতা।', te: 'నమస్కారం, నేను బోల్‌ఖాతా.',
+    ta: 'வணக்கம், நான் போல்காதா.', gu: 'નમસ્તે, હું બોલખાતા છું.', kn: 'ನಮಸ್ಕಾರ, ನಾನು ಬೋಲ್‌ಖಾತಾ.', or: 'ନମସ୍କାର, ମୁଁ ବୋଲଖାତା।', ml: 'നമസ്കാരം, ഞാൻ ബോൽഖാതാ.',
+    pa: 'ਸਤ ਸ੍ਰੀ ਅਕਾਲ, ਮੈਂ ਬੋਲਖਾਤਾ ਹਾਂ।',
+  },
+  shop: {
+    hi: 'आपकी दुकान का नाम क्या है?', mr: 'तुमच्या दुकानाचं नाव काय?', en: 'What is your shop called?', bn: 'আপনার দোকানের নাম কী?', te: 'మీ దుకాణం పేరు ఏమిటి?',
+    ta: 'உங்கள் கடையின் பெயர் என்ன?', gu: 'તમારી દુકાનનું નામ શું છે?', kn: 'ನಿಮ್ಮ ಅಂಗಡಿಯ ಹೆಸರೇನು?', or: "ଆପଣଙ୍କ ଦୋକାନର ନାମ କ'ଣ?", ml: 'നിങ്ങളുടെ കടയുടെ പേര് എന്താണ്?',
+    pa: 'ਤੁਹਾਡੀ ਦੁਕਾਨ ਦਾ ਨਾਮ ਕੀ ਹੈ?',
+  },
+  upi: {
+    hi: 'पैसे लेने के लिए UPI आईडी या फ़ोन नंबर? अभी नहीं तो बोलिए, बाद में।', mr: 'पैसे घेण्यासाठी UPI आयडी किंवा फोन नंबर? आत्ता नको तर म्हणा, नंतर.',
+    en: 'A UPI ID or phone number for payments? Or say later.', bn: 'টাকা নেওয়ার জন্য UPI আইডি বা ফোন নম্বর? না হলে বলুন, পরে।',
+    te: 'డబ్బుల కోసం UPI ఐడీ లేదా ఫోన్ నంబర్? లేకపోతే, తర్వాత అనండి.', ta: 'பணம் பெற UPI ஐடி அல்லது போன் நம்பர்? இல்லையென்றால், பிறகு என்று சொல்லுங்கள்.',
+    gu: 'પૈસા માટે UPI આઈડી કે ફોન નંબર? નહીં તો બોલો, પછી.', kn: 'ಹಣಕ್ಕಾಗಿ UPI ಐಡಿ ಅಥವಾ ಫೋನ್ ನಂಬರ್? ಇಲ್ಲದಿದ್ದರೆ, ಆಮೇಲೆ ಎನ್ನಿ.',
+    or: 'ଟଙ୍କା ପାଇଁ UPI ଆଇଡି କିମ୍ବା ଫୋନ୍ ନମ୍ବର? ନହେଲେ କୁହନ୍ତୁ, ପରେ।', ml: 'പണത്തിന് UPI ഐഡി അല്ലെങ്കിൽ ഫോൺ നമ്പർ? ഇല്ലെങ്കിൽ, പിന്നെ എന്ന് പറയൂ.',
+    pa: 'ਪੈਸਿਆਂ ਲਈ UPI ਆਈਡੀ ਜਾਂ ਫ਼ੋਨ ਨੰਬਰ? ਨਹੀਂ ਤਾਂ ਬੋਲੋ, ਬਾਅਦ ਵਿੱਚ।',
+  },
+  lang: {
+    hi: 'किस भाषा में बात करें?', mr: 'कोणत्या भाषेत बोलूया?', en: 'Which language shall we talk in?', bn: 'কোন ভাষায় কথা বলব?', te: 'ఏ భాషలో మాట్లాడుకుందాం?',
+    ta: 'எந்த மொழியில் பேசலாம்?', gu: 'કઈ ભાષામાં વાત કરીએ?', kn: 'ಯಾವ ಭಾಷೆಯಲ್ಲಿ ಮಾತಾಡೋಣ?', or: 'କେଉଁ ଭାଷାରେ କଥା ହେବା?', ml: 'ഏത് ഭാഷയിൽ സംസാരിക്കാം?',
+    pa: 'ਕਿਹੜੀ ਭਾਸ਼ਾ ਵਿੱਚ ਗੱਲ ਕਰੀਏ?',
+  },
+  redo: {
+    hi: 'ठीक है, फिर से।', mr: 'ठीक आहे, पुन्हा.', en: 'Okay, once more.', bn: 'ঠিক আছে, আবার।', te: 'సరే, మళ్ళీ.', ta: 'சரி, மீண்டும்.',
+    gu: 'સારું, ફરીથી.', kn: 'ಸರಿ, ಮತ್ತೊಮ್ಮೆ.', or: 'ଠିକ୍ ଅଛି, ପୁଣି ଥରେ।', ml: 'ശരി, ഒന്നുകൂടി.', pa: 'ਠੀਕ ਹੈ, ਫਿਰ ਤੋਂ।',
+  },
+};
+
+/**
+ * The next voice-first question. profile.answered lists the steps done (or skipped); profile.asked counts the questions
+ * already put; profile.needLang asks the language next. Returns { step, say, show, lang }: say is spoken (short), show
+ * is written large. step 'done' when the setup is over (all answered, or MAX_QUESTIONS asked).
+ */
+export function voiceQuestion(profile = {}, lang = 'hi') {
+  const done = answeredOf(profile), asked = profile.asked || 0;
+  const L = pick(profile.lang || lang);
+  const step = profile.needLang && !done.includes('lang') ? 'lang' : VOICE_STEPS.find((s) => !done.includes(s)) || 'done';
+  if (step === 'done' || asked >= MAX_QUESTIONS) return { step: 'done', say: summary(profile, L), show: readyLine(profile, L), lang: L };
+  if (step === 'lang') return { step, say: T(L, VQ.lang), show: T(L, VQ.lang), lang: L };
+  const say = step === 'owner' ? T(L, Q.owner.say) : T(L, VQ[step]);
+  return { step, say: asked === 0 && step === 'shop' ? `${T(L, VQ.hello)} ${say}` : say, show: T(L, Q[step].show), lang: L };
+}
+/** "Okay, once more." in lang: said before a question is asked again. */
+export const redoLine = (lang) => T(lang, VQ.redo);
+
+/**
+ * The language of the first answer, and whether it is clear. A language named, a script of its own, a greeting, or
+ * marker words decide it (sure); the AI listener's own detection decides it at 0.7 or more. Plain Devanagari or Latin
+ * with nothing to tell keeps a close current language (Hindi or Marathi; Hindi or English) as sure; anything else is
+ * unsure and the language question is asked.
+ */
+export function langGuess(text, { current = 'hi', aiLang = null, aiProb = null } = {}) {
+  const cur = pick(current);
+  if (isLang(aiLang) && (aiProb ?? 0) >= 0.7) return { lang: aiLang, sure: true };
+  const said = String(text ?? '').trim();
+  if (!said) return { lang: cur, sure: false };
+  const toks = tokenize(said), ks = toks.map(key);
+  for (const k of ks) for (const [l, names] of LANG_NAMES) if (names.has(k)) return { lang: l, sure: true };
+  const script = scriptLang(said);
+  if (script && script !== 'hi' && script !== 'en') return { lang: script, sure: true };
+  const flat = ` ${ks.join(' ')} `;
+  for (const [l, re] of GREETINGS) if (re.test(flat)) return { lang: l, sure: true };
+  const count = (s) => ks.reduce((n, k) => n + (s.has(k) ? 1 : 0), 0);
+  if (hasDevanagari(said)) {
+    const mr = count(MR_WORDS), hi = count(HI_WORDS);
+    if (mr !== hi) return { lang: mr > hi ? 'mr' : 'hi', sure: true };
+    return ['hi', 'mr'].includes(cur) ? { lang: cur, sure: true } : { lang: 'hi', sure: false };
+  }
+  if (/[a-z]/i.test(said)) {
+    const en = count(EN_WORDS), hi = count(HI_WORDS), mr = count(MR_WORDS);
+    if (mr > hi && mr > en) return { lang: 'mr', sure: true };
+    if (hi && hi >= en) return { lang: 'hi', sure: true };
+    if (en) return { lang: 'en', sure: true };
+    return ['hi', 'en', 'mr'].includes(cur) ? { lang: cur, sure: true } : { lang: 'en', sure: false };
+  }
+  return { lang: cur, sure: false };
+}
+
+/** The value an answered step holds, for the card under the question: { label: settings key, value } or null. */
+export function heardValue(profile = {}, step = 'shop') {
+  if (step === 'shop') return profile.shop ? { key: 'shop', value: profile.shop } : null;
+  if (step === 'owner') return profile.owner ? { key: 'owner', value: profile.owner } : null;
+  if (step === 'upi') return profile.vpa ? { key: 'upi', value: profile.vpa } : profile.phone ? { key: 'shopPhone', value: prettyPhone(profile.phone) } : null;
+  if (step === 'lang') return profile.lang ? { key: 'language', value: profile.lang } : null;
+  return null;
+}

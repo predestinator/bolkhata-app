@@ -78,6 +78,9 @@
 //   listeningState() -> 'on' | 'paused' | 'off'
 //   endSentence() -> bool                  ends the sentence being said now (a tap on the live ticket)
 //   VAD, END_WORDS, endWordIn              timings and the end-word list (stt.js), exported for tests
+// v8 (docs/CONTRACTS-v8.md): setEndHint('incomplete' | 'reply' | 'complete' | null) adapts the endpoint to what the app read
+// so far; onUtterance meta gains device (the on-device words, for a disagreement check); hooks.onBargeIn() when the owner
+// talks over a reply, which then stops (the session listens on its meter only while the reply plays).
 // While a session runs: speak() pauses capture and resumes VAD.resumeMs after the audio ends; a hidden page lets go of the
 // mic and takes it again when visible; stream(text) holds the mic and plays the sentence through onInterim, then
 // onUtterance (source 'stream') and onFinal; listen() resumes, stopListening() pauses, toggleMic() flips;
@@ -87,7 +90,7 @@ import * as STT from './stt.js';
 import { LANG, LANG_LIST, isLang } from './langs.js';
 import { localSpeech, goodVoice, anyVoice } from './ondevice.js';
 
-export { VAD, END_WORDS, endWordIn } from './stt.js';
+export { VAD, END_WORDS, endWordIn, CONTINUE_WORDS, continueWordIn, endSilenceFor } from './stt.js';
 export const LOCALES = Object.fromEntries(LANG_LIST.map((l) => [l.code, l.bcp47]));
 export const VOICE_MODES = ['auto', 'ai', 'device', 'text'];
 /** Timings and limits of the AI voice (adjustable in tests). */
@@ -101,11 +104,11 @@ const hasSynth = () => !!globalThis.speechSynthesis && typeof globalThis.SpeechS
 const clean = (text) => String(text ?? '').replace(/\s+/g, ' ').trim();
 
 let hooks = { onInterim() {}, onFinal() {}, onUtterance() {}, onListening() {}, onSentence() {}, onState() {}, onError() {}, onSpeak() {}, onWorking() {},
-  onVoiceStatus() {}, onLangHeard: null };
+  onVoiceStatus() {}, onLangHeard: null, onBargeIn() {} };
 let provider = null, listening = false, userStopped = false, speaking = false, resumeAfterSpeech = false, nextProvider = null;
 let localState = 'unsupported', cfg = { wispr: false, server: false, ai: false };
 let aiBlockedUntil = 0, lastVoice = null, speechSeq = 0, current = null, stopAudio = null, wired = false;
-let session = null, sessionStarting = null, resumeT = 0, capsLoaded = false;
+let session = null, sessionStarting = null, resumeT = 0, capsLoaded = false, endHint = null;
 
 export const spokenLog = (globalThis.__spoken = []);
 const scripted = () => listening && provider?.id === 'script';
@@ -269,6 +272,8 @@ function sessionOptions() {
     onWorking: (on) => safe(hooks.onWorking, !!on),
     onLangHeard: (h) => safe(hooks.onLangHeard, h),
     onNotice: (n) => { if (n === 'nolocal') { localState = 'unavailable'; safe(hooks.onError, 'nolocal'); } },
+    // The owner spoke over a reply: it stops at once and listening comes back now, not after the usual pause.
+    onBargeIn: () => { stopSpeaking(); clearTimeout(resumeT); session?.release('speaking'); safe(hooks.onBargeIn); },
   };
 }
 
@@ -281,6 +286,7 @@ export async function startContinuous() {
     if (!capsLoaded) await refreshCaps().catch(() => {});
     if (!session) {
       session = STT.continuousSession(sessionOptions());
+      session.setEndHint?.(endHint);
       if (scripted()) session.hold('script');
       if (speaking) session.hold('speaking');
       if (globalThis.document?.visibilityState === 'hidden') session.hold('hidden');
@@ -298,6 +304,13 @@ export function stopContinuous() { const s = session; session = null; clearTimeo
 export const listeningState = () => session?.state() || 'off';
 /** Ends the sentence being said now, without waiting for the silence (a tap on the live ticket). */
 export const endSentence = () => !!session?.endNow();
+/**
+ * v8 adaptive endpointing: what the app read from the words so far. 'incomplete' (a name without an amount, an amount
+ * without a name) waits VAD.incompleteMs; 'reply' (a card or a question waits on a short answer) ends a one- or two-word
+ * reply after VAD.replyMs; 'complete' or null: VAD.endSilenceMs. A trailing joining word (aur, and, ani...) always waits long.
+ */
+export function setEndHint(h) { endHint = ['incomplete', 'reply', 'complete'].includes(h) ? h : null; session?.setEndHint?.(endHint); return endHint; }
+export const endHintNow = () => endHint;
 
 // ---------- choosing a voice ----------
 /**
@@ -393,7 +406,7 @@ export function unlockAudio() {
 const slowError = () => Object.assign(new Error('no audio in time'), { name: 'AbortError', slow: true });
 
 /** Plays a blob on the shared audio element. Rejects when it has not started within startWithin ms. */
-function playBlob(blob, startWithin, chars) {
+function playBlob(blob, startWithin, chars, onStart) {
   const el = audio();
   if (!el) return Promise.reject(new Error('no audio element'));
   const url = URL.createObjectURL(blob);
@@ -410,7 +423,7 @@ function playBlob(blob, startWithin, chars) {
     const stop = () => { try { el.pause(); } catch { /* not playing */ } end(); };
     stopAudio = stop;
     const startT = setTimeout(() => { if (!started) { try { el.pause(); } catch {} end(slowError()); } }, startWithin);
-    el.onplaying = () => { if (started) return; started = true; clearTimeout(startT); safety = setTimeout(stop, Math.min(60000, 4000 + chars * 150)); };
+    el.onplaying = () => { if (started) return; started = true; clearTimeout(startT); safety = setTimeout(stop, Math.min(60000, 4000 + chars * 150)); onStart?.(); };
     el.onended = () => end();
     el.onerror = () => end(started ? null : new Error('audio error'));
     try { el.src = url; const pr = el.play(); pr?.catch?.((e) => end(started ? null : e)); } catch (e) { end(e); }
@@ -418,13 +431,13 @@ function playBlob(blob, startWithin, chars) {
 }
 
 /** Says text with the AI voice. Rejects (so the caller falls back) on any failure or when no audio starts in time. */
-async function playAI(text, c, isCurrent) {
+async function playAI(text, c, isCurrent, onStart) {
   const deadline = Date.now() + AI_VOICE.waitMs;
   let timer;
   const blob = await Promise.race([ttsBlob(text, c), new Promise((_, no) => { timer = setTimeout(() => no(slowError()), AI_VOICE.waitMs); })])
     .finally(() => clearTimeout(timer));
   if (!isCurrent()) return;
-  await playBlob(blob, Math.max(500, deadline - Date.now()), text.length);
+  await playBlob(blob, Math.max(500, deadline - Date.now()), text.length, onStart);
 }
 
 /** Warms the AI voice (this tab and the server cache) for a sentence likely to be said next. */
@@ -435,12 +448,13 @@ export function prefetchSpeech(text, l = lang()) {
 }
 
 // ---------- speaking ----------
-function speakDevice(text, tag, voice, finish) {
+function speakDevice(text, tag, voice, finish, onStart) {
   let safety = 0;
   const end = () => { clearTimeout(safety); finish(); };
   const u = new SpeechSynthesisUtterance(text.replace(/₹/g, '₹ '));
   u.lang = tag; u.rate = 0.95; u.voice = voice || null;
   u.onend = u.onerror = end;
+  u.onstart = () => onStart?.();
   try { speechSynthesis.cancel(); speechSynthesis.speak(u); } catch { return end(); }
   safety = setTimeout(end, Math.min(20000, 2500 + text.length * 90)); // engines that never report the end
 }
@@ -466,6 +480,7 @@ export function speak(text, l = lang(), { quiet = false } = {}) {
     const prev = current; current = null; prev?.cancel();
     let finished = false;
     const mine = () => seq === speechSeq && !finished;
+    const armBarge = () => { if (mine()) session?.bargeArm?.(); }; // the reply is audible now: the owner may talk over it
     const finish = () => {
       if (finished) return; finished = true; done();
       if (seq !== speechSeq) return; // a newer reply took over: it owns `speaking` and the mic resume
@@ -476,12 +491,12 @@ export function speak(text, l = lang(), { quiet = false } = {}) {
     const viaDevice = (voice) => {
       lastVoice = 'device';
       current = { cancel: () => { try { speechSynthesis.cancel(); } catch {} finish(); } };
-      speakDevice(say, tag, voice, finish);
+      speakDevice(say, tag, voice, finish, armBarge);
     };
     speaking = true;
     if (via === 'device') return viaDevice(voiceMode() === 'device' ? anyVoice(c) : goodVoice(c));
     current = { cancel: () => { stopAudio?.(); finish(); } };
-    playAI(say, c, mine).then(() => { if (mine()) lastVoice = 'ai'; finish(); }, (e) => {
+    playAI(say, c, mine, armBarge).then(() => { if (mine()) lastVoice = 'ai'; finish(); }, (e) => {
       if (!mine()) return finish();
       noteAiFailure(e);
       const fallback = voiceMode() === 'auto' && hasSynth() ? goodVoice(c) : null;
