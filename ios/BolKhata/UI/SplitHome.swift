@@ -151,7 +151,9 @@ private struct UnderstandingHalf: View {
         case .asking:
             AskingTop()
         case .answer:
-            if let reply = model.reply {
+            if model.answerBoard != nil {
+                AnswerBoard() // v9l: dues, one customer, period totals as pictures, with Remind / Receipt
+            } else if let reply = model.reply {
                 AnswerTop(reply: reply)
             } else {
                 IdleTop(todayLine: todayLine)
@@ -161,7 +163,10 @@ private struct UnderstandingHalf: View {
         case .ticket:
             DealTop(snap: model.deal?.hasDeal == true || model.deal?.board != nil ? model.deal : nil, space: space)
         case .saved:
-            SavedTop()
+            VStack(spacing: 16) {
+                SavedTop()
+                ReceiptOfferButton() // v9l: draws nothing when no receipt is on offer
+            }
         }
     }
 }
