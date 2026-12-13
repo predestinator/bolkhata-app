@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>BolKhata: the shop's khata, spoken</title>
+<meta name="description" content="A voice-first iPhone ledger for Indian shopkeepers. Speak in any of 11 languages; the entry builds on screen; haan or a tap saves it.">
+<meta name="theme-color" content="#2A1E17">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<meta property="og:title" content="BolKhata: the shop's khata, spoken">
+<meta property="og:description" content="Say it. It's written. A voice-first iPhone ledger for Indian shopkeepers.">
+<meta property="og:image" content="/deck/img/hi-board-card.png">
+<style>
+  :root { --ground: #F5F0E8; --ink: #2A1E17; --soft: #6E5D50; --accent: #C15F3C; --line: #E3D9CC; --dark: #2A1E17; }
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  body { margin: 0; background: var(--ground); color: var(--ink);
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", "Nirmala UI", sans-serif; line-height: 1.45; }
+  a { color: inherit; }
+  .wrap { max-width: 1120px; margin: 0 auto; padding: 0 24px; }
+  header.hero { background: var(--dark); color: #F5F0E8; padding: 72px 0 64px; }
+  .hero h1 { font-size: clamp(48px, 9vw, 104px); line-height: 0.95; margin: 0 0 18px; letter-spacing: -0.02em; }
+  .hero .line { font-size: clamp(22px, 3vw, 32px); margin: 0 0 6px; }
+  .hero .say { font-size: clamp(18px, 2.2vw, 24px); color: #E58B68; margin: 0 0 36px; }
+  .actions { display: flex; flex-wrap: wrap; gap: 12px; }
+  .btn { display: inline-flex; align-items: center; min-height: 52px; padding: 0 22px; border-radius: 12px; font-size: 18px; font-weight: 600;
+    text-decoration: none; background: #F5F0E8; color: var(--ink); }
+  .btn.primary { background: var(--accent); color: #fff; }
+  .btn:focus-visible { outline: 3px solid #E58B68; outline-offset: 3px; }
+  .note { margin: 22px 0 0; color: #CDBFB1; font-size: 15px; }
+  .screens { display: grid; grid-template-columns: repeat(4, 1fr); gap: 18px; margin: -36px auto 0; padding: 0 24px; max-width: 1120px; }
+  .screens figure { margin: 0; }
+  .screens img { width: 100%; height: auto; display: block; border-radius: 22px; border: 1px solid var(--line); background: #fff;
+    box-shadow: 0 10px 30px rgba(42, 30, 23, 0.12); }
+  .screens figcaption { font-size: 15px; color: var(--soft); margin-top: 10px; }
+  section { padding: 64px 0 0; }
+  h2 { font-size: clamp(28px, 4vw, 44px); line-height: 1.1; margin: 0 0 20px; letter-spacing: -0.01em; }
+  .three { display: grid; grid-template-columns: repeat(3, 1fr); gap: 28px; }
+  .three h3 { font-size: 22px; margin: 0 0 8px; }
+  .three p { margin: 0 0 10px; color: var(--ink); font-size: 17px; }
+  .principle { font-size: clamp(30px, 4.6vw, 54px); font-weight: 700; line-height: 1.1; margin: 0 0 22px; letter-spacing: -0.015em; }
+  .principle span { color: var(--accent); }
+  dl.rules { display: grid; grid-template-columns: max-content 1fr; gap: 10px 22px; margin: 0; font-size: 18px; }
+  dl.rules dt { font-weight: 700; }
+  dl.rules dd { margin: 0; color: var(--soft); }
+  table { width: 100%; border-collapse: collapse; font-size: 17px; }
+  th, td { text-align: left; padding: 12px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { width: 28%; font-weight: 700; }
+  .numbers { display: grid; grid-template-columns: repeat(4, 1fr); gap: 20px; }
+  .numbers b { display: block; font-size: clamp(34px, 5vw, 56px); line-height: 1; color: var(--accent); font-variant-numeric: tabular-nums; }
+  .numbers span { color: var(--soft); font-size: 16px; }
+  footer.close { background: var(--dark); color: #F5F0E8; margin-top: 72px; padding: 64px 0; }
+  .close p.big { font-size: clamp(28px, 4.4vw, 50px); font-weight: 700; line-height: 1.1; margin: 0 0 14px; letter-spacing: -0.015em; }
+  .close p.soft { color: #E58B68; font-size: clamp(20px, 2.6vw, 28px); margin: 0 0 36px; }
+  .close .small { margin-top: 28px; color: #CDBFB1; font-size: 15px; }
+  @media (max-width: 860px) {
+    .screens { grid-template-columns: repeat(2, 1fr); }
+    .three, .numbers { grid-template-columns: 1fr 1fr; }
+  }
+  @media (max-width: 560px) {
+    .three { grid-template-columns: 1fr; }
+    dl.rules { grid-template-columns: 1fr; gap: 2px 0; }
+    dl.rules dd { margin-bottom: 10px; }
+    th { width: 40%; }
+  }
+  @media (prefers-reduced-motion: no-preference) { .btn { transition: transform .12s ease; } .btn:active { transform: translateY(1px); } }
+</style>
+</head>
+<body>
+<header class="hero">
+  <div class="wrap">
+    <h1>BolKhata</h1>
+    <p class="line">The shop's khata, spoken. An iPhone app for Indian shopkeepers.</p>
+    <p class="say">Say it. It's written.</p>
+    <div class="actions">
+      <a class="btn primary" href="/deck/">Open the deck</a>
+      <a class="btn" href="/deck/BolKhata.pptx" download>Download PowerPoint</a>
+      <a class="btn" href="https://github.com/predestinator/bolkhata-app">GitHub repository</a>
+    </div>
+    <p class="note">Built for Wispr x Scalar, 13 December 2026, by Sahil Bhalerao. The app runs on iPhone; these are its screens.</p>
+  </div>
+</header>
+
+<div class="screens" role="list">
+  <figure role="listitem"><img src="/deck/img/hi-board-card.png" width="1206" height="2622" alt="The board: big उधार and जमा buttons above Meena Deshmukh's card, 120 rupees on credit, waiting for haan or a tap."><figcaption>The top thinks out loud. The card waits for “haan”.</figcaption></figure>
+  <figure role="listitem"><img src="/deck/img/hi-asks-who.png" width="1206" height="2622" alt="120 rupees on credit with the question किसको? (to whom?) and customer faces to tap."><figcaption>Missing a name, it asks: किसको?</figcaption></figure>
+  <figure role="listitem"><img src="/deck/img/hi-saved.png" width="1206" height="2622" alt="Saved: a tick, a green receipt button, and Ramesh Patil's card, 250 rupees, now due 465 rupees."><figcaption>Saved, with a receipt offer.</figcaption></figure>
+  <figure role="listitem"><img src="/deck/img/hi-answer.png" width="1206" height="2622" alt="A spoken question answered as pictures: today 295 rupees given on credit and 200 received, 3 entries."><figcaption>Questions come back as pictures.</figcaption></figure>
+</div>
+
+<main class="wrap">
+  <section>
+    <h2>Voice is the product</h2>
+    <div class="three">
+      <div>
+        <h3>Hearing</h3>
+        <p>Live Sarvam streaming in 11 Indian languages, detected, not chosen. Customer names go in as key terms.</p>
+        <p>Hold the button and the whole clip is transcribed again in the language actually heard.</p>
+      </div>
+      <div>
+        <h3>Understanding</h3>
+        <p>Gemini reads each sentence into structure; the app's own rules decide what happens.</p>
+        <p>Context carries (“usko 1000 udhaar”), corrections work by voice (“Ramesh nahi, Ganesh”), and unclear words get “say that again”.</p>
+      </div>
+      <div>
+        <h3>Feeling</h3>
+        <p>Top half: the app thinking out loud, as faces and options you can tap. Bottom half: the final card.</p>
+        <p>A 3D hold button with haptics. The mic keeps context; holding makes your words primary.</p>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <p class="principle">AI proposes. <span>The shopkeeper decides.</span> The book remembers.</p>
+    <dl class="rules">
+      <dt>The owner decides</dt><dd>Nothing saves without “haan” or a tap.</dd>
+      <dt>Withhold, don't guess</dt><dd>When unsure, it asks again.</dd>
+      <dt>Adoption beats replacement</dt><dd>It works alongside paper, WhatsApp and UPI.</dd>
+      <dt>Least data</dt><dd>The ledger lives on the phone.</dd>
+    </dl>
+  </section>
+
+  <section>
+    <h2>The loop in numbers</h2>
+    <div class="numbers">
+      <div><b>≈1 s</b><span>end of speech to the card (stream final plus reading)</span></div>
+      <div><b>11/11</b><span>spoken test script through live Gemini and the rules</span></div>
+      <div><b>484</b><span>rules and server tests</span></div>
+      <div><b>335</b><span>iOS tests</span></div>
+    </div>
+  </section>
+
+  <section>
+    <h2>Stack and APIs</h2>
+    <table>
+      <tr><th>iPhone app</th><td>SwiftUI, Swift 6, iOS 26; Core Haptics; ActivityKit (Dynamic Island, in progress)</td></tr>
+      <tr><th>One shared brain</th><td>The deal rules in JavaScript (src/session.js), run on iPhone through JavaScriptCore</td></tr>
+      <tr><th>Hearing</th><td>Sarvam saaras:v4 realtime speech-to-text over a WebSocket, plus REST for held clips; Sarvam bulbul:v3 voice</td></tr>
+      <tr><th>Understanding</th><td>Google Gemini 3.5 Flash-Lite structured output for every sentence; Gemini Decisions API for language</td></tr>
+      <tr><th>Reminders and payments</th><td>WhatsApp Cloud API for reminders and receipts; UPI deep links for the balance</td></tr>
+      <tr><th>Server</th><td>Node on fly.io (Singapore), one dependency (ws); device logs from every run</td></tr>
+    </table>
+  </section>
+
+  <section>
+    <h2>One voice brain, many counters</h2>
+    <p style="font-size:18px;margin:0 0 8px">In the app today: kirana credit and payments, restaurant orders by table, collections over WhatsApp and UPI.</p>
+    <p style="font-size:18px;color:var(--soft);margin:0">Next: pharmacies, wholesalers and distributors, tailors and repair shops, farm produce mandis, job work for small makers. Any counter where people talk money.</p>
+  </section>
+</main>
+
+<footer class="close">
+  <div class="wrap">
+    <p class="big">Piecing digital infrastructure, one UX point and one process at a time.</p>
+    <p class="soft">AI is unfathomable. Getting ready is inevitable.</p>
+    <div class="actions">
+      <a class="btn primary" href="/deck/">Open the deck</a>
+      <a class="btn" href="/deck/BolKhata.pptx" download>Download PowerPoint</a>
+      <a class="btn" href="https://github.com/predestinator/bolkhata-app">GitHub repository</a>
+    </div>
+  </div>
+</footer>
+</body>
+</html>

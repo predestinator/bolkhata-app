@@ -12,6 +12,7 @@ COPY docs/screenshots ./docs/screenshots
 # The competition deck at /deck (its build scripts and content.mjs stay out of the image).
 COPY deck/index.html deck/deck.js deck/BolKhata.pptx ./deck/
 COPY deck/img ./deck/img
+COPY site ./site
 ENV PORT=8080
 EXPOSE 8080
 USER node

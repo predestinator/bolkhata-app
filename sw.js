@@ -17,7 +17,7 @@ self.addEventListener('install', (e) => e.waitUntil(caches.open(C).then((c) => c
 self.addEventListener('activate', (e) => e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== C).map((k) => caches.delete(k)))).then(() => self.clients.claim())));
 self.addEventListener('fetch', (e) => {
   const u = new URL(e.request.url);
-  if (e.request.method !== 'GET' || u.origin !== location.origin || u.pathname.includes('/api/') || u.pathname.endsWith('/healthz') || u.pathname.startsWith(DECK_PATH)) return;
+  if (e.request.method !== 'GET' || u.origin !== location.origin || u.pathname.includes('/api/') || u.pathname.endsWith('/healthz') || u.pathname.startsWith(DECK_PATH) || u.pathname === '/') return; // '/' is the submission page, always from the network
   const pay = u.pathname === PAY_PATH; // /pay?pa=… is pay.html with the payment in its query
   e.respondWith((async () => {
     const hit = await caches.match(pay ? 'pay.html' : e.request, { ignoreSearch: true });

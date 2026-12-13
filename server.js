@@ -60,7 +60,7 @@ import { LANG, LANG_LIST, isLang, fromAiTag } from './src/langs.js';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.txt': 'text/plain; charset=utf-8', '.pptx': 'application/vnd.openxmlformats-officedocument.presentationml.presentation' };
-const PUBLIC = /^\/(index\.html|pay\.html|pay|styles\.css|manifest\.webmanifest|sw\.js|icon\.svg|icons\/[\w.-]+\.png|src\/[\w.-]+\.js|docs\/screenshots\/[\w.-]+\.png|deck|deck\/|deck\/index\.html|deck\/deck\.js|deck\/img\/[\w.-]+\.png|deck\/BolKhata\.pptx)?$/;
+const PUBLIC = /^\/(app|index\.html|pay\.html|pay|styles\.css|manifest\.webmanifest|sw\.js|icon\.svg|icons\/[\w.-]+\.png|src\/[\w.-]+\.js|docs\/screenshots\/[\w.-]+\.png|deck|deck\/|deck\/index\.html|deck\/deck\.js|deck\/img\/[\w.-]+\.png|deck\/BolKhata\.pptx)?$/;
 const WISPR_HOST = 'https://platform-api.wisprflow.ai';
 const SARVAM_HOST = 'https://api.sarvam.ai';
 const GEMINI_HOST = 'https://generativelanguage.googleapis.com';
@@ -2126,7 +2126,9 @@ export function createServer({ key = process.env.WISPR_API_KEY || '', wisprUrl =
       // /deck is the competition deck (deck/index.html); the trailing slash keeps its relative img/ and deck.js paths working.
       if (url.pathname === '/deck') return send(301, undefined, 'text/plain; charset=utf-8', { Location: `/deck/${url.search}` });
       // /pay is the customer-facing UPI pay page that reminders link to (pay.html).
-      const file = path.join(ROOT, url.pathname === '/' ? 'index.html' : url.pathname === '/pay' ? 'pay.html' : url.pathname === '/deck/' ? 'deck/index.html' : url.pathname);
+      // '/' is the submission page (site/index.html: the iPhone app's screens, the deck, the repository); the web build of the
+      // app is at /app (same index.html; its relative asset paths resolve from /).
+      const file = path.join(ROOT, url.pathname === '/' ? 'site/index.html' : url.pathname === '/app' ? 'index.html' : url.pathname === '/pay' ? 'pay.html' : url.pathname === '/deck/' ? 'deck/index.html' : url.pathname);
       let info;
       try { info = url.pathname === '/sw.js' ? await swInfo() : await fileInfo(file); } catch { return send(404, 'not found', 'text/plain; charset=utf-8'); }
       // HTML, the service worker and the deck revalidate every time so updates land; everything else is versioned by the SW cache.
