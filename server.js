@@ -1438,6 +1438,7 @@ function streamService(o) {
       S.partial = null; S.lastRead = '';
       st.finals++;
       if (lang && text) S.lastLang = lang;
+      if (lang && text && langConfidence != null && langConfidence >= 0.6) S.sureLang = lang; // only a confident final
       const h = S.hold;
       if (h) { h.votes.push({ lang, conf: langConfidence }); if (text) h.finals.push(text); h.lastSeq = seq; }
       out({ type: 'final', seq, text, lang, langConfidence });
@@ -1497,7 +1498,11 @@ function streamService(o) {
       st.holds++; st.holdBytes += h.bytes; if (h.capped) st.holdCapped++;
       // Only a confident language picks the REST language; otherwise Sarvam detects it ('unknown'). Never the app's or the
       // session's language: on a phone set to English, Hindi held audio re-transcribed as en-IN came back empty or garbled.
-      const pick = holdLanguage(h.votes.filter((v) => v.conf != null && v.conf >= 0.6), S.lang !== 'auto' ? S.lang : null);
+      // A confident final in the hold, else the session's fixed language, else the last confident language this session,
+      // else the app's language when it is an Indian one, else Sarvam detects it. Never English by default: a phone set to
+      // English re-transcribed Hindi as en-IN; and plain auto-detect once heard clean Hindi as Telugu.
+      const prior = S.lang !== 'auto' ? S.lang : S.sureLang ?? (isLang(S.context?.lang) && S.context.lang !== 'en' ? S.context.lang : null);
+      const pick = holdLanguage(h.votes.filter((v) => v.conf != null && v.conf >= 0.6), prior);
       const pcm = Buffer.concat(h.frames);
       h.frames = [];
       let text = '', lang = pick.lang, langConfidence = pick.conf, fallback = false;

@@ -485,7 +485,8 @@ export function createSession(ctx = {}) {
     if (words < SESSION.switchWords) return;
     if (r.lang === S.lang) { S.streak = null; return; }
     S.streak = S.streak && S.streak.lang === r.lang ? { lang: r.lang, n: S.streak.n + 1 } : { lang: r.lang, n: 1 };
-    if (OWN_SCRIPT.has(r.lang) || S.streak.n >= 2) { S.lang = r.lang; S.streak = null; emit('lang:' + r.lang); }
+    // Two confident sentences in a row, in any script: one misheard clip (clean Hindi once came back as Telugu) never flips the app.
+    if (S.streak.n >= 2) { S.lang = r.lang; S.streak = null; emit('lang:' + r.lang); }
   }
 
   // ---- the board's options (the top half: tap one to set that slot; sessionTap(slot, value))
