@@ -194,5 +194,19 @@ extension L10n {
         .restaurant: "ഹോട്ടൽ",
         .demoRestaurant: "ഹോട്ടൽ ഡെമോ",
         .loadDemoRestaurantAsk: "ഇപ്പോഴുള്ള എല്ലാ എൻട്രികളും പോകും. ഡെമോ ഡാറ്റ ലോഡ് ചെയ്യട്ടേ?",
+        // hands-free home, the action card, answers (v7)
+        .hfListening: "കേൾക്കുന്നു. പറഞ്ഞാൽ മതി.",
+        .hfPaused: "നിർത്തിയിരിക്കുന്നു. കേൾക്കാൻ ഇവിടെ തൊടുക.",
+        .hfSpeakCue: "കണക്ക്, ഓർഡർ അല്ലെങ്കിൽ ഒരു ചോദ്യം പറയൂ",
+        .hfTapToSave: "സേവ് ചെയ്യാൻ കാർഡിൽ തൊടുക",
+        .hfAutoSave: "തനിയെ സേവ് ആകും. നിർത്താൻ “വേണ്ട” എന്ന് പറയൂ.",
+        .hfToggleHint: "കേൾക്കൽ നിർത്തുക അല്ലെങ്കിൽ വീണ്ടും തുടങ്ങുക",
+        .undoLast: "തിരിച്ചെടുക്കുക",
+        .cardWho: "ആര്?",
+        .cardHowMuch: "എത്ര?",
+        .kQuestion: "ചോദ്യം",
+        .askOffline: "ഇന്റർനെറ്റ് വരുമ്പോൾ ഇതിന് ഉത്തരം പറയാം.",
+        .askUnavailable: "ഇപ്പോൾ ഉത്തരം ലഭ്യമല്ല.",
+        .askFailed: "ഉത്തരം കിട്ടിയില്ല. വീണ്ടും ചോദിക്കൂ.",
     ]
 }

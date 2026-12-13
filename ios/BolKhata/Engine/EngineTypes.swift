@@ -13,6 +13,8 @@ enum DealKind: String, Codable, Sendable {
     case credit, payment, register, balance, remind, undo, period, close, dues, open, confirm, cancel
     /// A restaurant order being spoken (dishes, a table, "bas").
     case order
+    /// A question no command answers (v7): the answer goes to the top half, no card.
+    case question
 }
 
 /// Intents returned by `interpret` (src/commands.js).
@@ -20,6 +22,8 @@ enum Intent: String, Codable, Sendable {
     case confirm, cancel, register, entry, balance, open, remind, undo, period, close, calendar, dues, home, help, notfound, unknown
     /// A restaurant order (only when the business is a restaurant and a menu is given).
     case order
+    /// A question no command answers (v7, src/commands.js): `text` carries it for POST /api/ask.
+    case question
 
     init(from decoder: Decoder) throws {
         let raw = try decoder.singleValueContainer().decode(String.self)
@@ -124,9 +128,11 @@ struct Command: Decodable, Sendable {
     var nameDev: String?
     var phone: String?
     var entry: RegisterEntry?
+    /// The question as asked (intent `question`).
+    var text: String?
 
     enum CodingKeys: String, CodingKey {
-        case intent, raw, lang, customer, guessName, guessDev, type, amount, items, missing, no, period, name, nameDev, phone, entry
+        case intent, raw, lang, customer, guessName, guessDev, type, amount, items, missing, no, period, name, nameDev, phone, entry, text
     }
 
     init(intent: Intent, raw: String, lang: Lang) {
@@ -151,6 +157,7 @@ struct Command: Decodable, Sendable {
         nameDev = try? c.decodeIfPresent(String.self, forKey: .nameDev)
         phone = try? c.decodeIfPresent(String.self, forKey: .phone)
         entry = try? c.decodeIfPresent(RegisterEntry.self, forKey: .entry)
+        text = try? c.decodeIfPresent(String.self, forKey: .text)
     }
 }
 

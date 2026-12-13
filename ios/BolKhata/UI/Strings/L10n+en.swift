@@ -194,5 +194,19 @@ extension L10n {
         .restaurant: "Restaurant",
         .demoRestaurant: "Restaurant demo",
         .loadDemoRestaurantAsk: "This replaces every entry you have with demo data. Load it?",
+        // hands-free home, the action card, answers (v7)
+        .hfListening: "Listening. Just speak.",
+        .hfPaused: "Paused. Tap here to listen.",
+        .hfSpeakCue: "Say an entry, an order or a question",
+        .hfTapToSave: "Tap the card to save",
+        .hfAutoSave: "Saves by itself. Say “no” to stop.",
+        .hfToggleHint: "Pauses or resumes listening",
+        .undoLast: "Undo",
+        .cardWho: "Who?",
+        .cardHowMuch: "How much?",
+        .kQuestion: "Question",
+        .askOffline: "I can answer that when the phone is online.",
+        .askUnavailable: "Answers are not available right now.",
+        .askFailed: "I could not get an answer. Please ask again.",
     ]
 }

@@ -309,6 +309,7 @@ struct KindChip: View {
         case .confirm: L10n.t(.kConfirm, lang)
         case .cancel: L10n.t(.kCancel, lang)
         case .order: L10n.t(.kOrder, lang)
+        case .question: L10n.t(.kQuestion, lang)
         case nil: L10n.t(.listening, lang)
         }
     }

@@ -194,5 +194,19 @@ extension L10n {
         .restaurant: "ਢਾਬਾ / ਹੋਟਲ",
         .demoRestaurant: "ਹੋਟਲ ਡੈਮੋ",
         .loadDemoRestaurantAsk: "ਹੁਣ ਦੀਆਂ ਸਾਰੀਆਂ ਐਂਟਰੀਆਂ ਹਟ ਜਾਣਗੀਆਂ। ਡੈਮੋ ਡਾਟਾ ਲੋਡ ਕਰੀਏ?",
+        // hands-free home, the action card, answers (v7)
+        .hfListening: "ਸੁਣ ਰਿਹਾ ਹਾਂ। ਬੱਸ ਬੋਲੋ।",
+        .hfPaused: "ਰੁਕਿਆ ਹੋਇਆ ਹੈ। ਸੁਣਨ ਲਈ ਇੱਥੇ ਦਬਾਓ।",
+        .hfSpeakCue: "ਹਿਸਾਬ, ਆਰਡਰ ਜਾਂ ਕੋਈ ਸਵਾਲ ਬੋਲੋ",
+        .hfTapToSave: "ਸੇਵ ਕਰਨ ਲਈ ਕਾਰਡ ਦਬਾਓ",
+        .hfAutoSave: "ਆਪਣੇ-ਆਪ ਸੇਵ ਹੋ ਜਾਵੇਗਾ। ਰੋਕਣ ਲਈ “ਨਹੀਂ” ਬੋਲੋ।",
+        .hfToggleHint: "ਸੁਣਨਾ ਰੋਕੋ ਜਾਂ ਫਿਰ ਸ਼ੁਰੂ ਕਰੋ",
+        .undoLast: "ਵਾਪਸ ਲਓ",
+        .cardWho: "ਕੌਣ?",
+        .cardHowMuch: "ਕਿੰਨਾ?",
+        .kQuestion: "ਸਵਾਲ",
+        .askOffline: "ਇੰਟਰਨੈੱਟ ਆਉਣ ਤੇ ਇਸਦਾ ਜਵਾਬ ਦੇ ਸਕਾਂਗਾ।",
+        .askUnavailable: "ਹੁਣੇ ਜਵਾਬ ਨਹੀਂ ਮਿਲ ਸਕਦਾ।",
+        .askFailed: "ਜਵਾਬ ਨਹੀਂ ਮਿਲਿਆ। ਫਿਰ ਪੁੱਛੋ।",
     ]
 }
