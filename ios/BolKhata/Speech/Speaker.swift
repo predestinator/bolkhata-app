@@ -110,6 +110,32 @@ struct VoiceCache: Sendable {
 /// Speaks replies: the AI voice from the server (cached on disk), or a good iPhone voice, or nothing, as the
 /// Settings mode says (VoicePlan). `say` returns when the sentence has been spoken, cut off or skipped, so the app
 /// listens again only after it has stopped talking and never hears itself.
+/// The iPhone's installed voices, read once off the main actor. nil until loaded (then the AI voice speaks, or nothing).
+enum VoiceCatalog {
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var voices: [AVSpeechSynthesisVoice]?
+    nonisolated(unsafe) private static var started = false
+
+    nonisolated static func prewarm() {
+        lock.lock(); defer { lock.unlock() }
+        guard !started else { return }
+        started = true
+        Thread.detachNewThread {
+            let t = Date()
+            let list = AVSpeechSynthesisVoice.speechVoices().filter {
+                !$0.voiceTraits.contains(.isNoveltyVoice) && !$0.voiceTraits.contains(.isPersonalVoice)
+            }
+            lock.lock(); voices = list; lock.unlock()
+            blog("voice.catalog", .info, ["count": list.count, "ms": Int(Date().timeIntervalSince(t) * 1000)])
+        }
+    }
+
+    nonisolated static func installed() -> [AVSpeechSynthesisVoice]? {
+        lock.lock(); defer { lock.unlock() }
+        return voices
+    }
+}
+
 @MainActor
 final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegate {
     /// What Settings shows: what would speak now, and whether a good iPhone voice is installed.
@@ -146,6 +172,7 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
     var aiReady: Bool { network.isOnline && server.voiceAvailable != false }
 
     init(server: Server, network: NetworkMonitor, cache: VoiceCache = VoiceCache()) {
+        VoiceCatalog.prewarm()
         self.server = server
         self.network = network
         self.cache = cache
@@ -289,9 +316,9 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
     /// Marathi may use a Hindi voice (both read Devanagari); English takes any English voice, Indian first.
     static func deviceVoices(for lang: Lang) -> (good: AVSpeechSynthesisVoice?, anyQuality: AVSpeechSynthesisVoice?) {
         let codes = voiceLanguages(for: lang)
-        let installed = AVSpeechSynthesisVoice.speechVoices().filter {
-            !$0.voiceTraits.contains(.isNoveltyVoice) && !$0.voiceTraits.contains(.isPersonalVoice)
-        }
+        // Never AVSpeechSynthesisVoice.speechVoices() here: on the main actor it blocked the app for 54 s in the simulator
+        // (every sound, button and frame waited). The list is loaded once off the main actor (VoiceCatalog.prewarm).
+        let installed = VoiceCatalog.installed() ?? []
         var good: AVSpeechSynthesisVoice?
         var fallback: AVSpeechSynthesisVoice?
         for code in codes {
