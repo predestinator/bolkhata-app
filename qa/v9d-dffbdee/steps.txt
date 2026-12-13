@@ -1,0 +1,36 @@
+01 launch: demo book, home
+02 credit-full-mid: रमेश को दो किलो चावल एक सौ बीस उधार
+03 credit-full: रमेश को दो किलो चावल एक सौ बीस उधार
+04 say-haan-mid: हाँ
+05 say-haan: हाँ
+06 pause-name-mid: रमेश को
+07 pause-name: रमेश को
+08 pause-rest-mid: दो सौ उधार
+09 pause-rest: दो सौ उधार
+10 correction-mid: नहीं, ढाई सौ
+11 correction: नहीं, ढाई सौ
+12 haan-2-mid: हाँ
+13 haan-2: हाँ
+14 payment-mid: इमरान ने पाँच सौ दिए
+15 payment: इमरान ने पाँच सौ दिए
+16 haan-3-mid: हाँ
+17 haan-3: हाँ
+18 missing-who-mid: एक सौ बीस उधार
+19 missing-who: एक सौ बीस उधार
+20 fill-who-mid: मीना
+21 fill-who: मीना
+22 cancel-mid: नहीं
+23 cancel: नहीं
+24 english-mid: Meena two hundred credit
+25 english: Meena two hundred credit
+26 question-mid: आज कितनी बिक्री हुई?
+27 question: आज कितनी बिक्री हुई?
+28 silence-check-mid: 
+29 silence-check: 
+30 onboarding: fresh start
+31 ob-shop-mid: श्री गणेश किराना
+32 ob-shop: श्री गणेश किराना
+33 ob-name-mid: सुनील
+34 ob-name: सुनील
+35 ob-later-mid: बाद में
+36 ob-later: बाद में
