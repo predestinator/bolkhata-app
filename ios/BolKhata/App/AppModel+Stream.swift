@@ -110,7 +110,10 @@ extension AppModel {
     private func streamPhase(_ p: StreamClient.Phase) {
         if p == .live {
             // A turn the endpoint detector had begun is the stream's now: its final ends it.
-            if hearing && handsFree == .on { streamHearing = true }
+            if hearing && handsFree == .on {
+                streamHearing = true
+                watchTurn()
+            }
             return
         }
         guard p != .connecting else { return }
@@ -142,6 +145,7 @@ extension AppModel {
             if streamTurns.heard(at: now, appSpeaking: appSpeaking), !appSpeaking { turnBegan() }
         case .partial(let seq, let text, _):
             if holdWords.collecting { holdWords.turnOpen = true }
+            if streamHearing { watchTurn() }
             if streamTurns.heard(seq: seq, at: now, appSpeaking: appSpeaking), !appSpeaking { turnBegan() }
             if streamFor == .onboarding, !appSpeaking { onboardingStreamWords() }
             guard streamFor == .counter, streamTurns.accepts(seq: seq, final: false) else { return }
@@ -178,9 +182,29 @@ extension AppModel {
         guard streamFor == .counter, handsFree == .on, !hearing else { return }
         streamHearing = true
         sentenceBegan()
+        watchTurn()
+    }
+
+    /// v9e: a turn the stream holds with nothing from it for 4 s is let go, so the top half never shimmers for ever.
+    func watchTurn() {
+        turnWatch?.cancel()
+        turnWatch = nil
+        guard streamHearing else { return }
+        turnWatch = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(4))
+            guard !Task.isCancelled, let self, self.streamHearing else { return }
+            streamLog.info("a turn had nothing for 4 s; let go")
+            self.streamHearing = false
+            self.hearing = false
+            self.sentenceStart = nil
+            self.finishSentenceView()
+            self.resumeCountdownIfQuiet()
+        }
     }
 
     private func streamFinal(seq: Int, text: String, lang: String?, conf: Double?, at now: Date) {
+        turnWatch?.cancel()
+        turnWatch = nil
         let began = streamTurns.began(seq) ?? now
         let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
         // The app's own voice (or its echo) in the turn: nobody said it (v9).
@@ -213,6 +237,16 @@ extension AppModel {
         }
         // The phone's recognizer and recording start clean for the next turn (they are the fallback's).
         speech.discardWords()
+        // A bare "haan" / "nahi" to the card on screen goes straight to it, even in a turn the app's question began (v9e).
+        let cardWaiting = confirmation != nil || pendingOrder != nil || deal?.isReady == true
+        let lastLine = promptSpoken.flatMap { $0.split(separator: "|", maxSplits: 1).last.map(String.init) }
+        if cardWaiting, let said = BareReply.answer(words, echo: echo, lastLine: lastLine, at: now) {
+            streamTurns.drop(seq)
+            finishSentenceView()
+            dealFinal(n, .reply(save: said == .save))
+            resumeCountdownIfQuiet()
+            return
+        }
         guard counts else {
             if !words.isEmpty { streamLog.info("a turn overlapped the app's voice; dropped") }
             finishSentenceView()

@@ -280,6 +280,14 @@ extension AppModel {
         d.firm = true
         confirmation = .entry(d)
         await confirmPending(lang)
+        // v9e: the tick and the print are the feedback; the top half is idle again 2 s after a save.
+        if let shown = reply?.id {
+            Task { [weak self] in
+                try? await Task.sleep(for: .seconds(2))
+                guard let self, self.reply?.id == shown else { return }
+                self.reply = nil
+            }
+        }
     }
 
     private func saveDealOrder(_ e: DealSnapshot.Entry) async {

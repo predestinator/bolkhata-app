@@ -155,3 +155,20 @@ struct HeldSessionTests {
         #expect(again.slots?.amount?.value == 600)
     }
 }
+
+struct BareReplyTests {
+    @Test func aDandaIsNoWordAndAYesAfterTheAppsVoiceIsTheOwners() {
+        var echo = EchoGuard()
+        echo.started(at: t0)
+        echo.ended(at: t0.addingTimeInterval(1))
+        let ask = "इमरान, ₹500 जमा?"
+        let inTail = BareReply.answer("हाँ।", echo: echo, lastLine: ask, at: t0.addingTimeInterval(1.2))
+        let after = BareReply.answer("हाँ।", echo: echo, lastLine: ask, at: t0.addingTimeInterval(1.5))
+        let no = BareReply.answer("नहीं।", echo: echo, lastLine: nil, at: t0.addingTimeInterval(2))
+        let echoOfYes = BareReply.answer("हाँ", echo: echo, lastLine: "हाँ?", at: t0.addingTimeInterval(2))
+        let sentence = BareReply.answer("हाँ दो सौ उधार", echo: echo, lastLine: ask, at: t0.addingTimeInterval(2))
+        #expect(inTail == nil)
+        #expect(after == .save && no == .cancel)
+        #expect(echoOfYes == nil && sentence == nil)
+    }
+}

@@ -291,6 +291,8 @@ final class AppModel {
     @ObservationIgnored var holdWindow: ClosedRange<Date>?
     /// When the card on screen became ready (nil: none is).
     @ObservationIgnored var cardReadyAt: Date?
+    /// Lets go of a stream turn that brought nothing for 4 s (AppModel+Stream.swift).
+    @ObservationIgnored var turnWatch: Task<Void, Never>?
     @ObservationIgnored var streamAudioTask: Task<Void, Never>?
 
     @ObservationIgnored var owner: Owner = .counter
