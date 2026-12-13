@@ -154,10 +154,10 @@ test('QA 1: the prompt language does not flip on replies or short utterances; sw
   assert.equal(x.lang, 'hi', 'a reply never switches');
   x = s.apply(R({ whoId: 'c5', kind: 'credit', amount: 200, lang: 'en', confidence: 0.95 }), { text: 'Meena two hundred credit' });
   assert.equal(x.lang, 'hi', 'one English sentence is normal code-mixing');
-  assert.equal(x.prompt.text, 'हाँ?');
+  assert.match(x.prompt.text, /, ₹200 उधार\?$/, 'the read-back names the amount and the kind');
   x = s.apply(R({ whoId: 'c5', amount: 250, lang: 'en', confidence: 0.95 }), { text: 'no make it two fifty' });
   assert.equal(x.lang, 'en', 'two full English sentences in a row at 0.85+'); assert.ok(x.events.includes('lang:en'));
-  assert.equal(x.prompt.text, 'Save?');
+  assert.match(x.prompt.text, /, ₹250 credit\?$/);
   // Marathi: two in a row; a Hindi one between resets; short ones and weak ones do not count
   ({ s } = mk());
   s.apply(R({ whoId: 'c1', kind: 'credit', amount: 50, lang: 'mr' }), { text: 'रमेशला पन्नास रुपये लिहा' });
@@ -169,9 +169,9 @@ test('QA 1: the prompt language does not flip on replies or short utterances; sw
   x = s.apply(R({ amount: 90, lang: 'mr', confidence: 0.8 }), { text: 'नव्वद रुपये लिहा भाऊ' });
   assert.equal(x.lang, 'hi', 'below SESSION.switchAt');
   x = s.apply(R({ amount: 95, lang: 'mr' }), { words: 4 });
-  assert.equal(x.lang, 'mr'); assert.equal(x.prompt.text, 'हो?');
+  assert.equal(x.lang, 'mr'); assert.equal(x.prompt.text, 'रमेश पाटील, ₹95 उधार?');
   // a language with its own script: one full, sure reading
-  for (const [lang, ok] of [['ta', 'சரியா?'], ['bn', 'ঠিক আছে?']]) {
+  for (const [lang, ok] of [['ta', 'Ramesh Patil, ₹50 கடன்?'], ['bn', 'Ramesh Patil, ₹50 ধার?']]) {
     const t = mk().s;
     x = t.apply(R({ whoId: 'c1', kind: 'credit', amount: 50, lang }), { words: 3 });
     assert.equal(x.lang, lang); assert.equal(x.prompt.text, ok);
@@ -405,7 +405,7 @@ test('restaurant orders: dishes add up across sentences; "bas" completes; the or
 test('new customers in their own script: Tamil and Bengali names are names; Marathi and English prompts', () => {
   for (const [name, lang] of [['ரமேஷ்', 'ta'], ['সুরেশ', 'bn'], ['सुरेश', 'mr'], ['Suresh', 'en']]) {
     const x = mk({ lang }).s.apply(R({ newName: name, kind: 'credit', amount: 100, lang }));
-    assert.equal(x.ready, true, name); assert.equal(x.slots.who.newName, name); assert.equal(x.prompt.text, PROMPTS.confirm[lang]);
+    assert.equal(x.ready, true, name); assert.equal(x.slots.who.newName, name); assert.equal(x.prompt.text, `${name}, ₹100 ${PROMPTS.credit[lang]}?`);
   }
 });
 
@@ -475,6 +475,63 @@ test('entry keys stay unique across sessions and app launches; parse.js readings
   assert.equal(mk().s.apply(null).state, 'idle', 'junk in, nothing changes');
 });
 
+// ---------------------------------------------------------------- v9e: press and hold
+
+test('v9e: the read-back names who, the amount and the kind (इमरान, ₹500 जमा?)', () => {
+  const { s } = mk();
+  const x = s.apply(R({ newName: 'इमरान', kind: 'payment', amount: 500 }), { text: 'इमरान ने पाँच सौ दिए', held: true });
+  assert.equal(x.ready, true);
+  assert.equal(x.prompt.slot, 'confirm');
+  assert.equal(x.prompt.text, 'इमरान, ₹500 जमा?');
+});
+
+test('v9e: a held reading locks its slots; a later reading that was not held cannot overwrite them', () => {
+  const { s } = mk();
+  let x = s.apply(R({ whoId: 'c1', kind: 'credit', amount: 500, confidence: 0.6 }), { held: true });
+  assert.equal(x.slots.amount.locked, true, 'held: locked even at 0.6');
+  assert.equal(x.slots.who.locked, true); assert.equal(x.slots.kind.locked, true);
+  x = s.apply(R({ amount: 5, kind: 'payment', confidence: 0.99 }), { text: 'पाँच' });
+  assert.equal(x.slots.amount.value, 500, 'ambient words never overwrite a held amount');
+  assert.equal(x.slots.kind.value, 'credit');
+  x = s.apply(R({ intent: 'correct', amount: 50, confidence: 0.99 }));
+  assert.equal(x.slots.amount.value, 500, 'nor does an ambient correction');
+  x = s.apply(R({ whoId: 'c5', amount: 70, confidence: 0.99 }));
+  assert.equal(x.slots.who.id, 'c1', 'nor does another name push the held deal aside');
+  assert.equal(x.waiting.length, 0);
+  x = s.apply(R({ amount: 600 }), { held: true });
+  assert.equal(x.slots.amount.value, 600, 'a held reading outranks a held reading before it');
+});
+
+test('v9e: a reading that was not held fills slots a held one left empty', () => {
+  const { s } = mk();
+  let x = s.apply(R({ whoId: 'c1', kind: 'credit' }), { held: true });
+  x = s.apply(R({ amount: 120, items: rice }));
+  assert.equal(x.slots.amount.value, 120); assert.equal(x.ready, true);
+  x = s.apply(R({ amount: 150 }));
+  assert.equal(x.slots.amount.value, 150, 'an ambient value is not held: newest wins as before');
+});
+
+test('v9e: held lines and the held table stay; ambient ones add new lines only', () => {
+  const { s } = mk({ business: 'restaurant', menu: DEMO_MENU });
+  const [a, b] = DEMO_MENU;
+  let x = s.apply(R({ kind: 'order', table: 4, lines: [{ itemId: a.id, qty: 2 }] }), { held: true });
+  x = s.apply(R({ table: 7, lines: [{ itemId: a.id, qty: 2 }, { itemId: b.id, qty: 1 }] }));
+  assert.equal(x.slots.table, 4);
+  assert.equal(x.slots.lines.find((l) => l.itemId === a.id).qty, 2, 'an echo of a held line is not added again');
+  assert.equal(x.slots.lines.find((l) => l.itemId === b.id).qty, 1);
+  assert.equal('held' in x.slots.lines[0], false, 'the hold is not part of the line');
+});
+
+test('v9e: the hold lasts until the deal is saved or dropped', () => {
+  const { s } = mk();
+  s.apply(R({ whoId: 'c1', kind: 'credit', amount: 500 }), { held: true });
+  let x = s.cancel();
+  assert.equal(x.slots.who.id, null);
+  x = s.apply(R({ whoId: 'c1', kind: 'credit', amount: 300 }));
+  x = s.apply(R({ amount: 350 }));
+  assert.equal(x.slots.amount.value, 350, 'the next deal is not held');
+});
+
 test('unclear words meant for the app ask to repeat; ambient noise does not', async () => {
   const { createSession } = await import('../src/session.js');
   const customers = [{ id: 'c1', no: 1, name: 'Ramesh Patil', nameDev: 'रमेश पाटील' }];
@@ -504,4 +561,29 @@ test('the board offers faces, kinds and amounts to tap, including x100 for a sma
   x = s.apply({ seq: 2, final: true, intent: 'deal', kind: 'credit', whoId: null, newName: 'Ramesh', amount: 120, items: [], lines: [], confidence: 0.9 }, { text: 'ramesh 120 udhaar', at: 2000 });
   assert.ok(x.options.who.some((w) => w.id === 'c1') && x.options.who.some((w) => w.id === 'c2'), 'both Rameshes are offered');
   assert.equal(s.cancel().options, null, 'no deal, no board');
+});
+
+test('context carries: a customer just registered or talked about fills a deal said without a who (asked, never locked); a save clears it', () => {
+  const customers = [{ id: 'c1', no: 1, name: 'Ramesh Patil' }, { id: 'c9', no: 9, name: 'Umesh Kankariya', nameDev: 'उमेश कंकरिया' }];
+  const s = createSession({ customers, entries: [], business: 'kirana', lang: 'hi' });
+  const base = { final: true, kind: null, whoId: null, newName: null, amount: null, items: [], lines: [], confidence: 0.95 };
+  s.apply({ ...base, seq: 1, intent: 'register', newName: 'उमेश कंकरिया' }, { text: 'naya grahak umesh kankariya', at: 1000 });
+  let x = s.apply({ ...base, seq: 2, intent: 'deal', kind: 'credit', amount: 1000 }, { text: 'usko 1000 udhaar do', at: 5000 });
+  assert.equal(x.slots.who.id, 'c9', 'the registered name matched to the book');
+  assert.equal(x.slots.who.locked, false, 'a context guess is never locked');
+  assert.equal(x.firm, false);
+  assert.ok(x.events.includes('context:who'));
+  x = s.confirm();
+  assert.equal(x.saved.customerId, 'c9');
+  x = s.apply({ ...base, seq: 3, intent: 'deal', kind: 'credit', amount: 120 }, { text: 'ek sau bees udhaar', at: 9000 });
+  assert.deepEqual(x.missing, ['who'], 'after a save the next deal asks who');
+});
+
+test('a renamed item keeps its quantity', () => {
+  const customers = [{ id: 'c1', no: 1, name: 'Ramesh Patil' }];
+  const s = createSession({ customers, entries: [], business: 'kirana', lang: 'hi' });
+  const base = { final: true, newName: null, lines: [], confidence: 0.95 };
+  s.apply({ ...base, seq: 1, intent: 'deal', kind: 'credit', whoId: 'c1', amount: 120, items: [{ name: 'चावल', qty: 2, unit: 'kg' }] }, { text: 'x', at: 1000 });
+  const x = s.apply({ ...base, seq: 2, intent: 'correct', kind: null, whoId: null, amount: null, items: [], correct: { slot: 'items', value: [{ name: 'दाल', qty: null, unit: null }] } }, { text: 'chawal nahi daal', at: 2000 });
+  assert.deepEqual(x.slots.items, [{ name: 'दाल', qty: 2, unit: 'kg' }]);
 });
