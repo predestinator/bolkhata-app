@@ -118,6 +118,8 @@ enum StreamEvent: Equatable, Sendable {
     case finalWords(seq: Int, text: String, lang: String?, langConfidence: Double?)
     /// The reading's JSON object, as /api/read returns it.
     case reading(seq: Int, final: Bool, reading: Data)
+    /// The whole held segment heard again and read (v9e): its words, language and reading.
+    case held(seq: Int, text: String, lang: String?, langConfidence: Double?, reading: Data)
     case error(code: String, fatal: Bool, seq: Int?)
 
     static func decode(_ text: String) -> StreamEvent? {
@@ -143,6 +145,11 @@ enum StreamEvent: Equatable, Sendable {
             guard let seq, let r = m["reading"] as? [String: Any],
                   let body = try? JSONSerialization.data(withJSONObject: r, options: [.sortedKeys]) else { return nil }
             return .reading(seq: seq, final: (m["final"] as? Bool) ?? false, reading: body)
+        case "held":
+            guard let seq, let r = m["reading"] as? [String: Any],
+                  let body = try? JSONSerialization.data(withJSONObject: r, options: [.sortedKeys]) else { return nil }
+            let c = (m["langConfidence"] as? NSNumber)?.doubleValue
+            return .held(seq: seq, text: m["text"] as? String ?? "", lang: lang, langConfidence: c, reading: body)
         case "error":
             return .error(code: m["code"] as? String ?? "error", fatal: (m["fatal"] as? Bool) ?? false, seq: seq)
         default:

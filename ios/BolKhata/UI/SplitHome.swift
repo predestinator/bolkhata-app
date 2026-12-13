@@ -35,6 +35,9 @@ struct HomeView: View {
                 }
             }
 
+            TalkButton()
+                .padding(.top, 8)
+
             HStack(spacing: 0) {
                 navButton(.customers(byDue: false), symbol: "person.2.fill", label: L10n.t(.customers, lang))
                 if restaurant {

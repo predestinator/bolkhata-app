@@ -114,6 +114,8 @@ extension AppModel {
             return
         }
         guard p != .connecting else { return }
+        // A released hold whose last final will not come now: read what it has.
+        if holdWords.ending { finishHold() }
         // The stream is gone: a turn it was hearing ends here, the endpoint detector starts afresh, and finals it had
         // not read are read through /api/read.
         detector.reset()
@@ -136,8 +138,10 @@ extension AppModel {
             streamLog.info("stream ready")
         case .speech(let start):
             guard start else { return }
+            if holdWords.collecting { holdWords.turnOpen = true }
             if streamTurns.heard(at: now, appSpeaking: appSpeaking), !appSpeaking { turnBegan() }
         case .partial(let seq, let text, _):
+            if holdWords.collecting { holdWords.turnOpen = true }
             if streamTurns.heard(seq: seq, at: now, appSpeaking: appSpeaking), !appSpeaking { turnBegan() }
             if streamFor == .onboarding, !appSpeaking { onboardingStreamWords() }
             guard streamFor == .counter, streamTurns.accepts(seq: seq, final: false) else { return }
@@ -152,8 +156,16 @@ extension AppModel {
                 return
             }
             streamTurns.applied(seq)
+            // A final inside a hold is a piece of the held sentence: drawn while held, applied only as the whole (v9e).
+            if holdWords.has(seq: seq) {
+                if holding { applyInterim(reading, text: streamTurns.text(seq) ?? "", at: streamTurns.began(seq) ?? now) }
+                return
+            }
             guard let p = streamPending.removeValue(forKey: seq) else { return }
             dealFinal(p.n, .reading(reading, text: p.text, words: SpokenText.words(p.text).count, at: p.at))
+        case .held(let seq, let text, _, _, let reading):
+            guard streamFor == .counter else { return }
+            heldReading(reading, text: text, seq: seq)
         case .error(let code, let fatal, let seq):
             streamLog.info("stream error \(code, privacy: .public) fatal \(fatal, privacy: .public)")
             // A final the server could not read: /api/read reads it instead.
@@ -179,6 +191,18 @@ extension AppModel {
             return
         }
         guard streamFor == .counter else { return }
+        if holdWords.collecting {
+            // Held (or just released): one sentence with the hold's other finals, never a deal on its own (v9e).
+            streamHearing = false
+            if hearing {
+                hearing = false
+                sentenceStart = nil
+            }
+            speech.discardWords()
+            finishSentenceView()
+            _ = holdTook(seq: seq, text: counts ? words : "")
+            return
+        }
         let n = finals.take()
         streamOrdinals[seq] = n
         // While the stream is up it owns the turns: whoever began this one, its final ends it.

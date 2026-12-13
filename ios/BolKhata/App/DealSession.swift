@@ -166,11 +166,13 @@ final class DealSession {
     }
 
     /// The reading the server returned (its JSON object), with the number it was asked under and whether it is final.
-    func apply(reading: Data, seq: Int, final: Bool, text: String, words: Int, at: Date) throws -> DealSnapshot {
+    /// `held`: the owner held the talk button for these words (v9e): the slots they set lock and outrank context.
+    func apply(reading: Data, seq: Int, final: Bool, text: String, words: Int, at: Date, held: Bool = false) throws -> DealSnapshot {
         var r = (try JSONSerialization.jsonObject(with: reading)) as? [String: Any] ?? [:]
         r["seq"] = seq
         r["final"] = final
-        let meta: [String: Any] = ["text": text, "words": words, "at": (at.timeIntervalSince1970 * 1000).rounded()]
+        var meta: [String: Any] = ["text": text, "words": words, "at": (at.timeIntervalSince1970 * 1000).rounded()]
+        if held { meta["held"] = true }
         return try snap("sessionApply", [id, r, meta])
     }
 
@@ -353,8 +355,8 @@ struct FinalOrder<Item: Sendable>: Sendable {
 
 /// One final step for the deal session, applied in sentence order.
 enum DealStep: Sendable {
-    /// A reading from the server (/api/read or the stream), of `text`.
-    case reading(Data, text: String, words: Int, at: Date)
+    /// A reading from the server (/api/read or the stream), of `text`; `held`: said while the talk button was held (v9e).
+    case reading(Data, text: String, words: Int, at: Date, held: Bool = false)
     /// A bare "haan" / "nahi" to the card on screen, heard on the phone.
     case reply(save: Bool)
 }
