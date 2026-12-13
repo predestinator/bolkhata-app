@@ -27,7 +27,7 @@ const E = (customerId, daysAgo, type, amount, extra = {}) => ({ id: 'x' + ++eid,
 test('the snapshot shape', () => {
   const { s } = mk();
   const x = s.snapshot();
-  assert.deepEqual(Object.keys(x), ['state', 'slots', 'missing', 'prompt', 'ready', 'firm', 'entry', 'saved', 'question', 'answer', 'command', 'repeat', 'endHint', 'guard', 'priorSuggestion', 'waiting', 'lang', 'events']);
+  assert.deepEqual(Object.keys(x), ['state', 'slots', 'missing', 'prompt', 'ready', 'firm', 'entry', 'saved', 'question', 'answer', 'command', 'repeat', 'options', 'endHint', 'guard', 'priorSuggestion', 'waiting', 'lang', 'events']);
   assert.deepEqual(Object.keys(x.slots), ['who', 'kind', 'amount', 'items', 'lines', 'table', 'done', 'status']);
   assert.deepEqual(Object.keys(x.slots.who), ['id', 'name', 'no', 'newName', 'guess', 'sure', 'locked']);
   assert.equal(x.state, 'idle'); assert.equal(x.prompt, null); assert.equal(x.endHint, 'incomplete'); assert.deepEqual(x.events, []);
@@ -546,4 +546,19 @@ test('unclear words meant for the app ask to repeat; ambient noise does not', as
   assert.equal(snap.repeat, null, 'cleared by the next input');
   snap = s.apply(none(4), { text: 'मम', at: 4000 });
   assert.equal(snap.repeat?.text, 'फिर से बोलिए?', 'a reply while the app asks the amount');
+});
+
+test('the board offers faces, kinds and amounts to tap, including x100 for a small heard amount', () => {
+  const customers = [{ id: 'c1', no: 1, name: 'Ramesh Patil', nameDev: 'रमेश पाटील' }, { id: 'c2', no: 2, name: 'Rameshwar Joshi' }, { id: 'c3', no: 3, name: 'Imran Shaikh' }];
+  const s = createSession({ customers, entries: [], business: 'kirana', lang: 'en' });
+  let x = s.apply({ seq: 1, final: true, intent: 'deal', kind: 'payment', whoId: 'c3', newName: null, amount: 5, items: [], lines: [], confidence: 0.9 }, { text: 'imran ne paanch', at: 1000 });
+  assert.deepEqual(x.options.amount.slice(0, 2), [5, 500]);
+  assert.equal(x.options.who[0].id, 'c3');
+  assert.deepEqual(x.options.kind, ['credit', 'payment']);
+  x = s.tap('amount', 500);
+  assert.equal(x.slots.amount.value, 500);
+  s.cancel();
+  x = s.apply({ seq: 2, final: true, intent: 'deal', kind: 'credit', whoId: null, newName: 'Ramesh', amount: 120, items: [], lines: [], confidence: 0.9 }, { text: 'ramesh 120 udhaar', at: 2000 });
+  assert.ok(x.options.who.some((w) => w.id === 'c1') && x.options.who.some((w) => w.id === 'c2'), 'both Rameshes are offered');
+  assert.equal(s.cancel().options, null, 'no deal, no board');
 });

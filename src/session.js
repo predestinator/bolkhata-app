@@ -456,6 +456,37 @@ export function createSession(ctx = {}) {
     if (OWN_SCRIPT.has(r.lang) || S.streak.n >= 2) { S.lang = r.lang; S.streak = null; emit('lang:' + r.lang); }
   }
 
+  // ---- the board's options (the top half: tap one to set that slot; sessionTap(slot, value))
+  /** Up to 4 faces, both kinds, up to 3 amounts, for the open deal; null without one. */
+  function optionsOf(d, at) {
+    if (!d) return null;
+    const lang = S.lang;
+    const seen = new Set(), who = [];
+    const add = (id) => { const c = customer(id); if (c && !seen.has(c.id) && who.length < 4) { seen.add(c.id); who.push({ id: c.id, name: displayName(c, lang), no: c.no ?? null }); } };
+    add(d.who.id);
+    const heard = String(d.who.guess || d.who.newName || '').trim().toLowerCase();
+    if (heard.length >= 2) {
+      const first = heard.split(/\s+/)[0];
+      for (const c of env().customers.values()) {
+        const names = [c.name, c.nameDev].filter(Boolean).map((n) => String(n).toLowerCase());
+        if (names.some((n) => n.startsWith(first) || n.split(/\s+/).some((w) => w.startsWith(first.slice(0, 3))))) add(c.id);
+      }
+    }
+    for (const w of S.waiting) add(w.who.id);
+    for (let i = S.saves.length - 1; i >= 0; i--) add(S.saves[i].whoId);
+    const recent = entries().slice().sort((a, b) => (Number(b.at ?? b.time ?? 0)) - (Number(a.at ?? a.time ?? 0)));
+    for (const e of recent) { add(e.customerId); if (who.length >= 4) break; }
+    const kind = C.business === 'restaurant' ? ['order', 'credit', 'payment'] : ['credit', 'payment'];
+    const amounts = [];
+    const put = (a) => { const n = Number(a); if (Number.isFinite(n) && n > 0 && !amounts.includes(n) && amounts.length < 3) amounts.push(n); };
+    const a = d.amount.value;
+    put(a);
+    if (a != null && a < 10) put(a * 100);       // "paanch" heard for "paanch sau"
+    else if (a != null && a < 100) put(a * 10);
+    if (d.who.id) put(priorsFor(d.who.id, entries(), at).usualAmount);
+    return { who, kind, amount: amounts };
+  }
+
   // ---- inputs
   function interim(r, at) {
     if (S.lastFinal != null && r.seq != null && r.seq <= S.lastFinal) { emit('stale'); return; }
@@ -602,6 +633,7 @@ export function createSession(ctx = {}) {
       answer: S.answer,
       command: S.command,
       repeat: S.repeat,
+      options: optionsOf(S.deal, at),
       endHint: endHint(pv, complete, at),
       guard,
       priorSuggestion: sg ? { ...sg, say: prompt.say, text: prompt.text } : null,

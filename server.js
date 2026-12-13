@@ -1495,7 +1495,9 @@ function streamService(o) {
     }
     async function held(h) {
       st.holds++; st.holdBytes += h.bytes; if (h.capped) st.holdCapped++;
-      const pick = holdLanguage(h.votes, S.lang !== 'auto' ? S.lang : S.lastLang ?? S.context.lang);
+      // Only a confident language picks the REST language; otherwise Sarvam detects it ('unknown'). Never the app's or the
+      // session's language: on a phone set to English, Hindi held audio re-transcribed as en-IN came back empty or garbled.
+      const pick = holdLanguage(h.votes.filter((v) => v.conf != null && v.conf >= 0.6), S.lang !== 'auto' ? S.lang : null);
       const pcm = Buffer.concat(h.frames);
       h.frames = [];
       let text = '', lang = pick.lang, langConfidence = pick.conf, fallback = false;
