@@ -75,6 +75,13 @@ struct SettingsView: View {
                             Text(verbatim: L10n.t(.autoSaveHint, lang)).font(.footnote).foregroundStyle(Theme.inkSoft)
                         }
                     }
+                    // v9l: off by default; after a save a "Receipt?" button shows for a few seconds.
+                    Toggle(isOn: $profile.autoReceipt) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(verbatim: SendWords.autoReceipt.t(lang))
+                            Text(verbatim: SendWords.autoReceiptHint.t(lang)).font(.footnote).foregroundStyle(Theme.inkSoft)
+                        }
+                    }
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(verbatim: "\(L10n.t(.speechEngine, lang)) · \(lang.nativeName)")
