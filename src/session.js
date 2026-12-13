@@ -77,6 +77,7 @@ const SAY = {
   whoPaid: { hi: 'किसने?', mr: 'कोणी?', en: 'Who paid?', bn: 'কে দিল?', te: 'ఎవరు ఇచ్చారు?', ta: 'யார் கொடுத்தார்?', gu: 'કોણે આપ્યા?', kn: 'ಯಾರು ಕೊಟ್ಟರು?', or: 'କିଏ ଦେଲେ?', ml: 'ആര് തന്നു?', pa: 'ਕਿਸਨੇ ਦਿੱਤੇ?' },
   amount: { hi: 'कितना?', mr: 'किती?', en: 'How much?', bn: 'কত?', te: 'ఎంత?', ta: 'எவ்வளவு?', gu: 'કેટલા?', kn: 'ಎಷ್ಟು?', or: 'କେତେ?', ml: 'എത്ര?', pa: 'ਕਿੰਨੇ?' },
   kind: { hi: 'उधार या जमा?', mr: 'उधार की जमा?', en: 'Credit or paid?', bn: 'ধার না জমা?', te: 'అప్పా జమా?', ta: 'கடனா வரவா?', gu: 'ઉધાર કે જમા?', kn: 'ಸಾಲವೋ ಜಮಾವೋ?', or: 'ଧାର ନା ଜମା?', ml: 'കടമോ വരവോ?', pa: 'ਉਧਾਰ ਜਾਂ ਜਮ੍ਹਾ?' },
+  repeat: { hi: 'फिर से बोलिए?', mr: 'पुन्हा सांगा?', en: 'Say that again?', bn: 'আবার বলুন?', te: 'మళ్ళీ చెప్పండి?', ta: 'மீண்டும் சொல்லுங்கள்?', gu: 'ફરી બોલો?', kn: 'ಮತ್ತೆ ಹೇಳಿ?', or: 'ପୁଣି କୁହନ୍ତୁ?', ml: 'വീണ്ടും പറയൂ?', pa: 'ਫਿਰ ਬੋਲੋ?' },
   confirm: { hi: 'हाँ?', mr: 'हो?', en: 'Save?', bn: 'ঠিক আছে?', te: 'సరేనా?', ta: 'சரியா?', gu: 'બરાબર?', kn: 'ಸರಿಯೇ?', or: 'ଠିକ୍?', ml: 'ശരിയാണോ?', pa: 'ਠੀਕ ਹੈ?' },
   double: { hi: 'दो बार?', mr: 'दोनदा?', en: 'Twice?', bn: 'দুবার?', te: 'రెండుసార్లా?', ta: 'இரண்டு முறையா?', gu: 'બે વાર?', kn: 'ಎರಡು ಸಲವೇ?', or: 'ଦୁଇଥର?', ml: 'രണ്ടു തവണയോ?', pa: 'ਦੋ ਵਾਰ?' },
   sure: { hi: 'पक्का?', mr: 'नक्की?', en: 'sure?', bn: 'ঠিক তো?', te: 'నిజమేనా?', ta: 'உறுதியா?', gu: 'પાક્કું?', kn: 'ಖಚಿತವೇ?', or: 'ନିଶ୍ଚିତ?', ml: 'ഉറപ്പാണോ?', pa: 'ਪੱਕਾ?' },
@@ -262,6 +263,7 @@ export function createSession(ctx = {}) {
     saves: [],          // [{ key, whoId, newName, kind, amount, at, entry }], newest last (for 'double' and undo)
     answer: null,       // { intent, whoId, period, question } until the next input
     command: null,      // { intent, ... } until the next input
+    repeat: null,       // { text } when the last words meant for the app were not clear, until the next input
     saved: null,        // the entry just saved, until the next input
     state: 'idle',      // the last settled state (without the interim)
     events: [],
@@ -383,7 +385,7 @@ export function createSession(ctx = {}) {
     d.told.guard = g;
     S.state = ready ? 'ready' : 'asking';
   }
-  const fresh = () => { S.preview = null; S.answer = null; S.command = null; S.saved = null; };
+  const fresh = () => { S.preview = null; S.answer = null; S.command = null; S.saved = null; S.repeat = null; };
   function open(r, at, meta, id = S.nextId++) {
     const d = blankDeal(id, at);
     fill(d, r, env());
@@ -447,7 +449,13 @@ export function createSession(ctx = {}) {
     if (r.seq != null) S.lastFinal = r.seq;
     fresh();
     heardLang(r, meta);
-    if (r.confidence < SESSION.minConfidence || r.intent === 'none') { settle(at); return; }
+    if (r.confidence < SESSION.minConfidence || r.intent === 'none') {
+      // Words meant for the app (held, or a reply while it asked something) that were not clear: ask once to repeat.
+      const words = typeof meta?.text === 'string' ? meta.text.trim().split(/\s+/).filter(Boolean).length : Number(meta?.words) || 0;
+      const meant = meta?.held === true || (S.deal && !!promptOf(S.deal, at, S.lang));
+      if (words >= 1 && meant) { S.repeat = { text: pick(SAY.repeat, S.lang) }; emit('repeat'); }
+      settle(at); return;
+    }
     const d = S.deal;
     switch (r.intent) {
       case 'confirm': {
@@ -562,6 +570,7 @@ export function createSession(ctx = {}) {
       question: S.answer?.question ?? null,
       answer: S.answer,
       command: S.command,
+      repeat: S.repeat,
       endHint: endHint(pv, complete, at),
       guard,
       priorSuggestion: sg ? { ...sg, say: prompt.say, text: prompt.text } : null,

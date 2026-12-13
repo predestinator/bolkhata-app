@@ -27,7 +27,7 @@ const E = (customerId, daysAgo, type, amount, extra = {}) => ({ id: 'x' + ++eid,
 test('the snapshot shape', () => {
   const { s } = mk();
   const x = s.snapshot();
-  assert.deepEqual(Object.keys(x), ['state', 'slots', 'missing', 'prompt', 'ready', 'firm', 'entry', 'saved', 'question', 'answer', 'command', 'endHint', 'guard', 'priorSuggestion', 'waiting', 'lang', 'events']);
+  assert.deepEqual(Object.keys(x), ['state', 'slots', 'missing', 'prompt', 'ready', 'firm', 'entry', 'saved', 'question', 'answer', 'command', 'repeat', 'endHint', 'guard', 'priorSuggestion', 'waiting', 'lang', 'events']);
   assert.deepEqual(Object.keys(x.slots), ['who', 'kind', 'amount', 'items', 'lines', 'table', 'done', 'status']);
   assert.deepEqual(Object.keys(x.slots.who), ['id', 'name', 'no', 'newName', 'guess', 'sure', 'locked']);
   assert.equal(x.state, 'idle'); assert.equal(x.prompt, null); assert.equal(x.endHint, 'incomplete'); assert.deepEqual(x.events, []);
@@ -473,4 +473,20 @@ test('entry keys stay unique across sessions and app launches; parse.js readings
   assert.equal(mk().s.apply({ intent: 'unknown', confidence: 0.9 }).state, 'idle');
   assert.equal(mk().s.apply(R({ whoId: 'not-a-customer', kind: 'credit', amount: 10 })).slots.who.id, null, 'an id Gemini made up is not a customer');
   assert.equal(mk().s.apply(null).state, 'idle', 'junk in, nothing changes');
+});
+
+test('unclear words meant for the app ask to repeat; ambient noise does not', async () => {
+  const { createSession } = await import('../src/session.js');
+  const customers = [{ id: 'c1', no: 1, name: 'Ramesh Patil', nameDev: 'रमेश पाटील' }];
+  const s = createSession({ customers, entries: [], business: 'kirana', lang: 'hi' });
+  const none = (seq) => ({ seq, final: true, intent: 'none', kind: null, whoId: null, newName: null, amount: null, items: [], lines: [], confidence: 0.2 });
+  let snap = s.apply(none(1), { text: 'कुछ बातें', at: 1000 });
+  assert.equal(snap.repeat, null, 'ambient: no deal, not held');
+  snap = s.apply(none(2), { text: 'अरे वो', at: 2000, held: true });
+  assert.equal(snap.repeat?.text, 'फिर से बोलिए?');
+  assert.ok(snap.events.includes('repeat'));
+  snap = s.apply({ seq: 3, final: true, intent: 'deal', kind: null, whoId: 'c1', newName: null, amount: null, items: [], lines: [], confidence: 0.9 }, { text: 'रमेश', at: 3000 });
+  assert.equal(snap.repeat, null, 'cleared by the next input');
+  snap = s.apply(none(4), { text: 'मम', at: 4000 });
+  assert.equal(snap.repeat?.text, 'फिर से बोलिए?', 'a reply while the app asks the amount');
 });
