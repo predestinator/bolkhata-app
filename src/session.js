@@ -600,9 +600,20 @@ export function createSession(ctx = {}) {
           const hasSlot = w || r.amount != null || r.kind || r.items.length || r.lines.length || r.phoneHeard;
           if (!hasSlot) { settle(at); return; }
           S.deal = open(r, at, meta);
+        } else if (w && hasWho(d) && !sameWho(d.who, w) && d.who.src === 'context') {
+          // The who was only a context guess: the name said now replaces it on the same card.
+          d.who = { ...w };
+          if (meta?.text) d.raw.push(String(meta.text));
+          emit('corrected:who');
+          ticks(d, at, ['who']);
+          break;
         } else if (w && hasWho(d) && !sameWho(d.who, w) && !keeps(d.who, held)) {
           if (onlyWho(d)) S.deal = open(r, at, meta, d.id);
           else { S.waiting.push(d); emit('waiting'); S.deal = open(r, at, meta); }
+        } else if (!w && r.amount != null && r.kind && r.kind !== 'order' && isReady(d, at) && kindOf(d, at).value && r.kind !== kindOf(d, at).value && !keeps(d.kind, held) && !keeps(d.amount, held)) {
+          // A finished card is waiting and the words are a different kind with their own amount ("120 udhaar" on Imran's
+          // paid ₹500): a new deal; the waiting card is kept, never overwritten.
+          S.waiting.push(d); emit('waiting'); S.deal = open(r, at, meta);
         } else {
           const ch = fill(d, r, env(), held);
           fromFocus(d, at);

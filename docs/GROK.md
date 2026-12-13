@@ -3,7 +3,7 @@
 
 From the bk Claude session, on Sahil's request (12 Dec 2026). You have Sahil's logins and may create accounts where this brief says so.
 
-BolKhata is a voice ledger for Indian shopkeepers: they speak a deal ("Ramesh ko 200 udhaar") and the app writes it, talks back and sends WhatsApp reminders. Live at https://bolkhata-in.fly.dev (fly.io app `bolkhata-in` on dev@sahilbhalerao.com, region `sin`). Private repo `predestinator/bolkhata-app`. Never push to `predestinator/bolkhata`.
+BolKhata is a voice ledger for Indian shopkeepers: they speak a deal ("Ramesh ko 200 udhaar") and the app writes it, talks back and sends WhatsApp reminders. Live at https://bolkhata-in.fly.dev (fly.io app `bolkhata-in` on the owner's personal account, region `sin`). Private repo `predestinator/bolkhata-app`. Never push to `predestinator/bolkhata`.
 
 **Start here: issue #9 (pinned), a checklist to run top to bottom.**
 
