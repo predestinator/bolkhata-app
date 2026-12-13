@@ -268,5 +268,6 @@ const pick = (key) => {
   if (!s) throw new Error(`deck: no slide ${key}`);
   return s;
 };
-export const SLIDES = ['title', 'market', 'insight', 'compare', 'moat', 'built', 'loop', 'Hearing', 'Understanding', 'Feeling',
+export const SLIDES = ['title', 'market', 'insight', 'compare', 'moat', 'map',
+  'loop', 'Hearing', 'Understanding', 'Feeling', 'built', 'table', 'numbers', 'statement',
   'risks', 'principles', 'install', 'closing', 'close'].map(pick);
