@@ -35,8 +35,11 @@ xcrun simctl install "$UDID" "$APP"
 
 n=0
 shot() { n=$((n + 1)); local f; f="$(printf '%s/%02d-%s.png' "$OUT" "$n" "$1")"; xcrun simctl io "$UDID" screenshot "$f" >/dev/null 2>&1; echo "$(printf '%02d' "$n") $1: $2" >> "$OUT/steps.txt"; }
-hi() { say -v Lekha "$1"; }
-en() { say -v Samantha "$1"; }
+# HOLD=1 (default): each line is said while the talk button is held (Darwin notifications, Debug builds: App/TestHooks.swift).
+HOLD="${HOLD:-1}"
+press() { [[ "$HOLD" == 1 ]] && xcrun simctl spawn "$UDID" notifyutil -p "com.sahilbhalerao.bolkhata.hold.$1" >/dev/null 2>&1; true; }
+hi() { press start; sleep 0.3; say -v Lekha "$1"; sleep 0.4; press end; }
+en() { press start; sleep 0.3; say -v Samantha "$1"; sleep 0.4; press end; }
 step() { local name="$1" lang="$2" text="$3" wait="${4:-3}"; if [[ "$lang" == hi ]]; then hi "$text"; else en "$text"; fi; sleep 0.8; shot "$name-mid" "$text"; sleep "$wait"; shot "$name" "$text"; }
 
 xcrun simctl terminate "$UDID" "$BUNDLE" 2>/dev/null || true
@@ -60,6 +63,7 @@ step silence-check hi "" 6
 
 xcrun simctl terminate "$UDID" "$BUNDLE" 2>/dev/null || true
 xcrun simctl launch "$UDID" "$BUNDLE" -BKReset 1 >/dev/null
+HOLD=0  # onboarding asks and listens hands-free
 sleep 4; shot onboarding "fresh start"
 step ob-shop  hi "श्री गणेश किराना" 4
 step ob-name  hi "सुनील" 4

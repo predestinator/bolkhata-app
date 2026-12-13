@@ -32,6 +32,9 @@ struct BolKhataApp: App {
             let options = LaunchOptions(arguments: ProcessInfo.processInfo.arguments)
             model.apply(options)
             RemoteLog.launch(business: model.profile.businessKind.rawValue, lang: model.lang.rawValue, demo: options.demo)
+            #if DEBUG
+            TestHooks.install(model)
+            #endif
             _model = State(initialValue: model)
             startupError = nil
         } catch {
