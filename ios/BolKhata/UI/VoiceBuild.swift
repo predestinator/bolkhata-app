@@ -38,6 +38,51 @@ enum VoiceState {
     }
 }
 
+// MARK: - The one face of the top half (v9i)
+
+/// What the top half shows: exactly one face at a time, chosen from plain values read off the model and the snapshot,
+/// so the choice is testable without a view. `answer` and `askAgain` carry their id, so a new one replaces the old.
+enum TopFace: Hashable, Sendable {
+    case idle
+    case hearing
+    case asking
+    case answer(UUID)
+    case askAgain(UUID)
+    case ticket
+    case saved
+
+    struct Inputs: Equatable, Sendable {
+        /// The "say that again" on screen, if any.
+        var askAgain: UUID? = nil
+        /// A question is with the server.
+        var asking = false
+        /// The reply on screen, if any.
+        var reply: UUID? = nil
+        var dealState: String? = nil
+        /// The ticket is ready: it has moved to the bottom half.
+        var ready = false
+        /// The snapshot has a slot filled or a question.
+        var hasDeal = false
+        /// A sentence is coming in or being read.
+        var busy = false
+        var restaurant = false
+        /// A printed card waits below with its undo.
+        var savedJustNow = false
+    }
+
+    static func choose(_ i: Inputs) -> TopFace {
+        if let id = i.askAgain { return .askAgain(id) }
+        if i.asking { return .asking }
+        if let r = i.reply, i.dealState == "answer" { return .answer(r) }
+        if i.ready { return .idle }
+        if i.hasDeal { return .ticket }
+        if i.busy { return i.restaurant ? .hearing : .ticket }
+        if i.savedJustNow { return .saved }
+        if let r = i.reply { return .answer(r) }
+        return .idle
+    }
+}
+
 // MARK: - The voice line (the one status on the screen)
 
 /// A line along the top edge that moves with the voice: it follows the microphone while the owner speaks and rests as a
@@ -55,8 +100,8 @@ struct VoiceLine: View {
                     .font(.headline)
                 Text(verbatim: model.t(.hfPaused))
                     .font(.subheadline.weight(.semibold))
-                    .lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
                     .layoutPriority(1)
             }
             VoiceWave(live: live)
@@ -68,7 +113,7 @@ struct VoiceLine: View {
         .foregroundStyle(live ? Theme.accent : Theme.inkSoft)
         .dynamicTypeSize(...DynamicTypeSize.xxLarge)
         .padding(.horizontal, 18)
-        .frame(minHeight: 48)
+        .frame(height: 52)
         .allowsHitTesting(false)
     }
 }
@@ -301,25 +346,25 @@ struct TicketBuild: View {
         let w = s?.who
         let hasWho = w?.id != nil || !(w?.newName ?? w?.guess ?? "").isEmpty
         let amount = s?.amount?.value ?? 0
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .top, spacing: 14) {
+        VStack(alignment: .leading, spacing: 8) {
+            // v9i: big and plain. The face with the name, the kind's arrow; the amount on its own line below.
+            HStack(alignment: .center, spacing: 12) {
                 WhoPiece(who: w, look: SlotLook.of(has: hasWho, locked: w?.locked == true, slot: "who", asking: asking, busy: busy),
                          locked: w?.locked == true, askKey: askKey)
                 KindPiece(kind: kind, look: SlotLook.of(has: kind != nil, locked: s?.kind?.locked == true, slot: "kind", asking: asking,
                                                         busy: busy),
                           locked: s?.kind?.locked == true, askKey: askKey)
-                AmountPiece(amount: amount, tint: tint,
-                            look: SlotLook.of(has: amount > 0, locked: s?.amount?.locked == true, slot: "amount", asking: asking, busy: busy),
-                            locked: s?.amount?.locked == true, askKey: askKey)
-                Spacer(minLength: 0)
             }
+            AmountPiece(amount: amount, tint: tint,
+                        look: SlotLook.of(has: amount > 0, locked: s?.amount?.locked == true, slot: "amount", asking: asking, busy: busy),
+                        locked: s?.amount?.locked == true, askKey: askKey)
             if !(s?.items ?? []).isEmpty || !(s?.lines ?? []).isEmpty {
                 BuildItems(items: s?.items ?? [], lines: s?.lines ?? [], kind: kind)
             }
         }
         .padding(.leading, 30)
         .padding(.trailing, 14)
-        .padding(.vertical, 14)
+        .padding(.vertical, 10)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background {
             TicketShape().fill(Theme.paper).shadow(color: .black.opacity(0.10), radius: 6, y: 2)
@@ -368,7 +413,7 @@ private struct WhoPiece: View {
         let lang = model.lang
         let c = who?.id.flatMap { model.ledger.customer(id: $0) }
         let name = c?.firstName(lang) ?? who?.newName ?? who?.guess
-        VStack(spacing: 4) {
+        HStack(spacing: 10) {
             switch look {
             case .shown, .guess:
                 Group {
@@ -378,17 +423,16 @@ private struct WhoPiece: View {
                         FaceView(name: name ?? "?", no: model.ledger.nextNumber(), size: 56, ghost: true)
                     }
                 }
+                .frame(width: 56, height: 56)
                 .modifier(Shimmer(active: look == .guess))
                 .modifier(PulseOnce(trigger: locked))
                 .transition(.scale(scale: 0.4).combined(with: .opacity))
                 if let name, !name.isEmpty {
                     Text(verbatim: name)
-                        .font(.footnote.weight(.semibold))
+                        .font(.system(size: 30, weight: .bold))
                         .foregroundStyle(Theme.ink)
-                        .multilineTextAlignment(.center)
-                        .lineLimit(2)
-                        .lineSpacing(lang.extraLineSpacing)
-                        .fixedSize(horizontal: false, vertical: true)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.6)
                 }
             case .missing:
                 SlotOutline(shape: Circle(), symbol: "person.fill", width: 56, height: 56, strong: true)
@@ -404,7 +448,7 @@ private struct WhoPiece: View {
                     .transition(.opacity)
             }
         }
-        .frame(width: 84)
+        .frame(maxWidth: .infinity, minHeight: 72, maxHeight: 72, alignment: .leading)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(verbatim: c?.displayName(lang) ?? name ?? model.t(.cardWho)))
     }
@@ -424,18 +468,18 @@ private struct KindPiece: View {
             switch look {
             case .shown, .guess:
                 Image(systemName: KindArrow.symbol(kind))
-                    .font(.system(size: 30, weight: .bold))
+                    .font(.system(size: 44, weight: .bold))
                     .foregroundStyle(tint)
-                    .frame(width: 44, height: 56)
+                    .frame(width: 64, height: 48)
                     .modifier(Shimmer(active: look == .guess))
                     .modifier(PulseOnce(trigger: locked))
                     .id(kind)
                     .transition(.push(from: kind == .payment ? .leading : .trailing))
                 Text(verbatim: KindChip.word(kind, lang))
-                    .font(.caption.weight(.bold))
+                    .font(.headline.weight(.bold))
                     .foregroundStyle(tint)
                     .lineLimit(1)
-                    .fixedSize()
+                    .minimumScaleFactor(0.6)
             case .missing:
                 SlotOutline(shape: Capsule(), symbol: "arrow.left.arrow.right", width: 44, height: 56, strong: true)
                     .modifier(Breathing(active: true))
@@ -450,6 +494,7 @@ private struct KindPiece: View {
                     .transition(.opacity)
             }
         }
+        .frame(width: 96, height: 72)
         .clipped()
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(verbatim: kind.map { KindChip.word($0, lang) } ?? "?"))
@@ -465,37 +510,39 @@ private struct AmountPiece: View {
     let askKey: String
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        HStack(alignment: .center, spacing: 10) {
             switch look {
             case .shown, .guess:
                 Text(verbatim: Money.inr(amount))
-                    .font(.system(size: 34, weight: .heavy, design: .rounded))
+                    .font(.system(size: 60, weight: .heavy, design: .rounded))
                     .monospacedDigit()
                     .foregroundStyle(tint)
                     .contentTransition(.numericText(value: amount))
                     .lineLimit(1)
                     .minimumScaleFactor(0.6)
-                    .frame(height: 40)
+                    .layoutPriority(1)
                     .modifier(Shimmer(active: look == .guess))
                     .modifier(PulseOnce(trigger: locked, to: 1.08))
                     .transition(.opacity)
                 NotesStacking(amount: amount, scale: 0.5)
             case .missing:
-                SlotOutline(shape: RoundedRectangle(cornerRadius: 12, style: .continuous), symbol: "indianrupeesign", width: 120,
-                            height: 56, strong: true)
+                SlotOutline(shape: RoundedRectangle(cornerRadius: 12, style: .continuous), symbol: "indianrupeesign", width: 160,
+                            height: 64, strong: true)
                     .modifier(Breathing(active: true))
                     .modifier(PulseOnce(trigger: askKey, to: 1.1))
                     .transition(.opacity)
             case .forming:
-                RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Theme.line).frame(width: 120, height: 56)
+                RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Theme.line).frame(width: 160, height: 64)
                     .modifier(Shimmer(active: true))
                     .transition(.opacity)
             case .empty:
-                SlotOutline(shape: RoundedRectangle(cornerRadius: 12, style: .continuous), symbol: "indianrupeesign", width: 120,
-                            height: 56)
+                SlotOutline(shape: RoundedRectangle(cornerRadius: 12, style: .continuous), symbol: "indianrupeesign", width: 160,
+                            height: 64)
                     .transition(.opacity)
             }
+            Spacer(minLength: 0)
         }
+        .frame(height: 72)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(verbatim: amount > 0 ? Money.inr(amount) : model.t(.cardHowMuch)))
     }

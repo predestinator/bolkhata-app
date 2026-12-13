@@ -12,6 +12,9 @@ struct TalkButton: View {
     @State private var hintTask: Task<Void, Never>?
 
     static let size: CGFloat = 96
+    /// v9i: the button's whole row, reserved at its held size (x1.12) plus the hint line, so nothing above it moves or
+    /// reaches under it.
+    static let rowHeight: CGFloat = (size * 1.12).rounded(.up) + 4 + 30
 
     var body: some View {
         let lang = model.lang
@@ -31,12 +34,14 @@ struct TalkButton: View {
                 .contentShape(Circle())
                 .gesture(press)
                 .sensoryFeedback(.impact(weight: .light), trigger: holding) { _, now in now && hapticsOn }
+                .frame(width: (Self.size * 1.12).rounded(.up), height: (Self.size * 1.12).rounded(.up))
             // Space kept so nothing moves when the hint shows.
             Text(verbatim: L10n.t(.holdToSpeak, lang))
                 .font(.system(size: 24, weight: .semibold))
                 .foregroundStyle(Theme.inkSoft)
                 .lineLimit(1)
                 .minimumScaleFactor(0.6)
+                .frame(height: 30)
                 .opacity(hint ? 1 : 0)
                 .accessibilityHidden(true)
         }
