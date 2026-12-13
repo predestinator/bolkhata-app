@@ -589,3 +589,17 @@ test('a renamed item keeps its quantity', () => {
   const x = s.apply({ ...base, seq: 2, intent: 'correct', kind: null, whoId: null, amount: null, items: [], correct: { slot: 'items', value: [{ name: 'दाल', qty: null, unit: null }] } }, { text: 'chawal nahi daal', at: 2000 });
   assert.deepEqual(x.slots.items, [{ name: 'दाल', qty: 2, unit: 'kg' }]);
 });
+
+test('a different kind with its own amount on a ready card opens a new deal; a name replaces a context guess', () => {
+  const customers = [{ id: 'c3', no: 3, name: 'Imran Shaikh' }, { id: 'c5', no: 5, name: 'Meena Deshmukh' }];
+  const s = createSession({ customers, entries: [], business: 'kirana', lang: 'hi' });
+  const base = { final: true, newName: null, items: [], lines: [], confidence: 0.95 };
+  let x = s.apply({ ...base, seq: 1, intent: 'deal', kind: 'payment', whoId: 'c3', amount: 500 }, { text: 'imran ne paanch sau diye', at: 1000 });
+  assert.equal(x.ready, true);
+  x = s.apply({ ...base, seq: 2, intent: 'deal', kind: 'credit', whoId: null, amount: 120 }, { text: 'ek sau bees udhaar', at: 3000 });
+  assert.equal(x.waiting.length, 1, "Imran's paid card waits");
+  assert.equal(x.slots.amount.value, 120); assert.equal(x.slots.kind.value, 'credit');
+  assert.equal(x.slots.who.id, 'c3', 'context guess: Imran, unlocked'); assert.equal(x.slots.who.locked, false);
+  x = s.apply({ ...base, seq: 3, intent: 'deal', kind: null, whoId: 'c5', amount: null }, { text: 'meena', at: 5000 });
+  assert.equal(x.slots.who.id, 'c5'); assert.equal(x.slots.amount.value, 120); assert.equal(x.waiting.length, 1, 'no extra card');
+});
