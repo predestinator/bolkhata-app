@@ -462,3 +462,15 @@ test('fast: apply() under 5 ms at 300 customers and 3000 entries (also for fresh
   assert.ok(same.median < 5 && same.p95 < 5, JSON.stringify(same));
   assert.ok(fresh.median < 5, JSON.stringify(fresh));
 });
+
+test('entry keys stay unique across sessions and app launches; parse.js readings are understood too', () => {
+  const a = mk().s, b = createSession({ customers: C, lang: 'hi', now: () => T0 + 1 });
+  const ka = a.apply(R({ whoId: 'c1', kind: 'credit', amount: 10 })).entry.key, kb = b.apply(R({ whoId: 'c1', kind: 'credit', amount: 10 })).entry.key;
+  assert.notEqual(ka, kb);
+  assert.equal(createSession({ sessionId: 'shop1', customers: C, now: T0 }).apply(R({ whoId: 'c1', kind: 'credit', amount: 10 })).entry.key, 'shop1-1');
+  const x = mk().s.apply({ intent: 'entry', kind: 'payment', customerId: 'c3', amount: 500, items: [], lines: [], confidence: 0.9 });
+  assert.equal(x.ready, true); assert.equal(x.slots.who.id, 'c3');
+  assert.equal(mk().s.apply({ intent: 'unknown', confidence: 0.9 }).state, 'idle');
+  assert.equal(mk().s.apply(R({ whoId: 'not-a-customer', kind: 'credit', amount: 10 })).slots.who.id, null, 'an id Gemini made up is not a customer');
+  assert.equal(mk().s.apply(null).state, 'idle', 'junk in, nothing changes');
+});

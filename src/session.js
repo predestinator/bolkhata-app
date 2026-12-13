@@ -256,7 +256,6 @@ let SESSIONS = 0;
  */
 export function createSession(ctx = {}) {
   const C = { customers: [], entries: [], menu: [], business: 'kirana', lang: 'hi', now: null, ...ctx };
-  const sid = typeof C.sessionId === 'string' && C.sessionId ? C.sessionId : 's' + (++SESSIONS);
   const S = {
     deal: null, waiting: [], preview: null, nextId: 1,
     lastFinal: null, lastInterim: null,
@@ -276,6 +275,8 @@ export function createSession(ctx = {}) {
     const n = typeof C.now === 'function' ? Number(C.now()) : C.now != null ? Number(C.now) : NaN;
     return Number.isFinite(n) ? n : Date.now();
   };
+  // Entry keys are `${sid}-${dealId}`: the session's start time is in sid, so keys stay unique across app launches.
+  const sid = typeof C.sessionId === 'string' && C.sessionId ? C.sessionId : 's' + Math.round(nowOf()).toString(36) + '.' + (++SESSIONS);
   const emit = (e) => { S.events.push(e); };
   const customer = (id) => (id ? env().customers.get(id) || null : null);
   const entries = () => (Array.isArray(C.entries) ? C.entries : []);
