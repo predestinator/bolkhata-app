@@ -68,6 +68,24 @@ struct DealSnapshot: Decodable, Equatable, Sendable {
     struct Repeat: Decodable, Equatable, Sendable {
         var text: String?
     }
+    /// v9k: the board's choices for the open deal (src/session.js `options`): up to 4 faces, the kinds, up to 3 amounts.
+    /// A tap on one sets that slot (sessionTap).
+    struct Options: Decodable, Equatable, Sendable {
+        struct Face: Decodable, Equatable, Sendable, Identifiable {
+            var id: String
+            var name: String?
+            var no: Int?
+        }
+        var who: [Face]?
+        var kind: [String]?
+        var amount: [Double]?
+
+        var faces: [Face] { Array((who ?? []).prefix(4)) }
+        var kinds: [String] { kind ?? [] }
+        var amounts: [Double] { Array((amount ?? []).filter { $0 > 0 }.prefix(3)) }
+        /// Nothing to offer: the row stays hidden.
+        var isEmpty: Bool { faces.isEmpty && kinds.isEmpty && amounts.isEmpty }
+    }
     struct NewCustomer: Decodable, Equatable, Sendable {
         var name: String?
         var phone: String?
@@ -113,9 +131,12 @@ struct DealSnapshot: Decodable, Equatable, Sendable {
     var events: [String]?
     /// `repeat` is a Swift keyword, so the field is decoded under this name.
     var askAgain: Repeat?
+    /// v9k: the board's choices; nil without an open deal.
+    var options: Options?
 
     enum CodingKeys: String, CodingKey {
         case state, slots, missing, prompt, ready, firm, entry, saved, question, answer, command, endHint, waiting, lang, events
+        case options
         case guardKind = "guard"
         case askAgain = "repeat"
     }
@@ -139,6 +160,19 @@ struct DealSnapshot: Decodable, Equatable, Sendable {
         else { return nil }
         return t
     }
+    /// v9k: the board's choices when there is something to offer; nil hides the row.
+    var board: Options? {
+        guard let o = options, !o.isEmpty else { return nil }
+        return o
+    }
+    /// v9k: whether a choice on the board is the value the slot holds now (drawn filled; the others outlined).
+    func isChosen(who id: String) -> Bool { slots?.who?.id == id }
+    func isChosen(kind: String) -> Bool { slots?.kind?.value == kind }
+    func isChosen(amount: Double) -> Bool {
+        guard let v = slots?.amount?.value else { return false }
+        return abs(v - amount) < 0.005
+    }
+
     /// The line to speak for the prompt, in `lang` (else the prompt's own language, else English).
     func say(_ lang: String) -> String? {
         guard let p = prompt else { return nil }

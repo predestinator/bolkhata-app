@@ -18,6 +18,11 @@ final class Feel {
         if soundOn { sounds.play(cue) }
     }
 
+    /// The sound alone (v9k: the talk button makes its own clicks in Core Haptics).
+    func sound(_ cue: Cue, enabled: Bool) {
+        if enabled { sounds.play(cue) }
+    }
+
     func prepare() {
         haptics.prepare()
         sounds.prepare()

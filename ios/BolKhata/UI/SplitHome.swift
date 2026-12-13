@@ -101,7 +101,8 @@ private struct UnderstandingHalf: View {
             hasDeal: model.deal?.hasDeal == true,
             busy: model.capturing || model.working,
             restaurant: model.isRestaurant,
-            savedJustNow: model.ticket != nil || model.printedOrderId != nil))
+            savedJustNow: model.ticket != nil || model.printedOrderId != nil,
+            hasOptions: model.deal?.board != nil))
     }
 
     /// The old face fades out first and the new one fades in after it, so two faces never draw at the same time.
@@ -158,7 +159,7 @@ private struct UnderstandingHalf: View {
         case .askAgain:
             AskAgainTop(text: model.askAgain?.text ?? model.t(.heardNothing))
         case .ticket:
-            DealTop(snap: model.deal?.hasDeal == true ? model.deal : nil, space: space)
+            DealTop(snap: model.deal?.hasDeal == true || model.deal?.board != nil ? model.deal : nil, space: space)
         case .saved:
             SavedTop()
         }
@@ -1038,8 +1039,10 @@ enum DealIcons {
     }
 }
 
-/// The top half while a deal is being spoken: the ticket building from the voice, and under it, small, the question the
-/// app asks for the missing slot. Before the first reading (snap nil) every slot shimmers in place.
+/// The top half while a deal is being spoken, a rough board: the ticket building from the voice (the thinking), the
+/// question the app asks for the missing slot, and under them the choices to tap (DealChoices). Once the ticket is
+/// ready it has moved to the bottom half and only the choices stay, so a wrong value can still be changed. Before the
+/// first reading (snap nil) every slot shimmers in place.
 private struct DealTop: View {
     @Environment(AppModel.self) private var model
     let snap: DealSnapshot?
@@ -1047,30 +1050,43 @@ private struct DealTop: View {
 
     var body: some View {
         let lang = model.lang
+        let ready = snap?.isReady == true
         VStack(alignment: .leading, spacing: 12) {
-            TicketBuild(snap: snap)
-                .modifier(TicketTravel(space: space))
-            if let snap, let p = snap.prompt, let line = snap.say(lang.rawValue) {
+            if !ready {
+                TicketBuild(snap: snap)
+                    .modifier(TicketTravel(space: space))
+                    .allowsHitTesting(false)
+            }
+            if let snap, !ready, let p = snap.prompt, let line = snap.say(lang.rawValue) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Image(systemName: DealIcons.prompt(p.slot))
                     Text(verbatim: line)
                         .lineSpacing(lang.extraLineSpacing)
-                        .fixedSize(horizontal: false, vertical: true)
+                        .lineLimit(2)
+                        .minimumScaleFactor(0.8)
                 }
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(snap.guarded ? Theme.credit : Theme.inkSoft)
                 .padding(.horizontal, 6)
                 .accessibilityElement(children: .combine)
+                .allowsHitTesting(false)
                 .transition(.opacity)
             }
-            if snap == nil { SuggestionRail() }
-            Spacer(minLength: 0)
+            if let snap, let board = snap.board {
+                DealChoices(snap: snap, options: board)
+                    .frame(maxHeight: .infinity, alignment: .top)
+                    .transition(.opacity)
+            } else {
+                if snap == nil { SuggestionRail() }
+                Spacer(minLength: 0)
+            }
         }
         .padding(.horizontal, 16)
         .padding(.top, 6)
+        .padding(.bottom, 8)
         .dynamicTypeSize(...DynamicTypeSize.xxLarge)
-        .allowsHitTesting(snap == nil)
         .animation(.easeInOut(duration: 0.2), value: snap?.prompt)
+        .animation(.snappy(duration: 0.22), value: snap?.options)
     }
 }
 
