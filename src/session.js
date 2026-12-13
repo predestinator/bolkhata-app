@@ -19,7 +19,10 @@
 //           | 'balance' | 'none'  (parse.js names are accepted too: entry, order -> deal; unknown -> none)
 //   done    an order is complete ("bas"); a 'confirm' reading on an order still being taken means the same
 //   tail    'deal' | 'number' | 'other': what the utterance ended on, for endHint (default: kind or amount present)
-// meta = { text?, words?, at? }: the words heard (for the record and the language rule), their count, the time (ms).
+// meta = { text?, words?, at?, held? }: the words heard (for the record and the language rule), their count, the time (ms),
+//   and held: the owner pressed and held the talk button for these words (v9e). A held reading locks the slots it sets
+//   (firm) for the life of the deal; a reading that was not held may fill empty slots but never overwrites a held one,
+//   never replaces a held customer with another deal, and never adds to a held line or item.
 //
 // The rules, in order of precedence:
 //   order     a final reading older than the last final applied (seq) is ignored; a repeat of the same seq too. An
@@ -187,47 +190,72 @@ function whoOf(r) {
   if (r.newName && nameOk(r.newName) && r.confidence >= SESSION.newNameAt && dealWord) return { id: null, newName: r.newName, sure: r.confidence, src: 'words', guess: null };
   return null;
 }
-/** Sets one slot from words; a tapped value gives way only to a sure reading. Returns true when a set value changed. */
-function put(slot, value, sure, src) {
-  if (slot.src === 'tap' && src !== 'tap' && sure < SESSION.lockAt) return false;
+/** Sets one slot from words; a tapped value gives way only to a sure reading, a held one only to another held reading
+ *  (or a tap). Returns true when a set value changed. */
+function put(slot, value, sure, src, held = false) {
+  if (slot.held && !held && src !== 'tap') return false;
+  if (slot.src === 'tap' && src !== 'tap' && sure < SESSION.lockAt && !held) return false;
   const before = slot.value;
-  Object.assign(slot, { value, sure, src });
+  Object.assign(slot, { value, sure: held ? Math.max(sure, SESSION.lockAt) : sure, src, held: !!held });
   return before != null && before !== value;
 }
+/** The slot was set by a held reading and a reading that was not held cannot change it. */
+const keeps = (x, held) => !!x?.held && !held;
 
 /** Applies a deal reading to d (in place). Returns the slots whose earlier value it changed. */
-function fill(d, r, env) {
+function fill(d, r, env, held = false) {
   const changed = [];
   const w = whoOf(r);
-  if (w) {
+  if (w && held) Object.assign(w, { sure: Math.max(w.sure, SESSION.lockAt), held: true });
+  if (w && keeps(d.who, held)) { /* a held customer stays */ }
+  else if (w) {
     if (!hasWho(d)) d.who = w;
-    else if (sameWho(d.who, w) && d.who.src !== 'tap') d.who.sure = Math.max(d.who.sure, w.sure);
+    else if (sameWho(d.who, w) && d.who.src !== 'tap') Object.assign(d.who, { sure: Math.max(d.who.sure, w.sure), held: !!(d.who.held || held) });
     else if (!sameWho(d.who, w) && !(w.newName && d.who.id)) { d.who = w; changed.push('who'); } // a new name never replaces a known customer
   } else if (r.newName && !hasWho(d)) d.who.guess = r.newName;
   if (r.lines.length) {
-    for (const l of r.lines) { const x = d.lines.find((y) => y.itemId === l.itemId); if (x) x.qty += l.qty; else d.lines.push({ ...l }); }
+    for (const l of r.lines) {
+      const x = d.lines.find((y) => y.itemId === l.itemId);
+      if (x && !held && d.held?.has('line:' + l.itemId)) continue;
+      if (held) (d.held ||= new Set()).add('line:' + l.itemId);
+      if (x) x.qty += l.qty; else d.lines.push({ ...l });
+    }
     if (d.kind.value !== 'order' && (env.restaurant || r.kind === 'order')) d.kind = { value: 'order', sure: r.confidence, src: 'words' };
   }
   if (r.kind && d.kind.value === 'order' && r.kind !== 'order') d.status = r.kind === 'credit' ? 'khata' : 'paid';
   else if (r.kind && !(r.kind === 'order' && !d.lines.length && !env.restaurant)) {
-    if (put(d.kind, r.kind, r.confidence, 'words')) changed.push('kind');
+    if (put(d.kind, r.kind, r.confidence, 'words', held)) changed.push('kind');
   }
-  if (r.amount != null && d.kind.value !== 'order') { if (put(d.amount, r.amount, r.confidence, 'words')) changed.push('amount'); d.phoneHeard = false; }
+  if (r.amount != null && d.kind.value !== 'order' && !keeps(d.amount, held)) { if (put(d.amount, r.amount, r.confidence, 'words', held)) changed.push('amount'); d.phoneHeard = false; }
   if (r.phone) { d.phone = r.phone; if (r.phoneHeard && d.amount.value == null) d.phoneHeard = true; }
   for (const it of r.items) {
     const x = d.items.find((y) => y.name.toLowerCase() === it.name.toLowerCase());
+    const key = 'item:' + it.name.toLowerCase();
+    if (x && !held && d.held?.has(key)) continue;
+    if (held) (d.held ||= new Set()).add(key);
     if (x) Object.assign(x, { qty: it.qty ?? x.qty, unit: it.unit ?? x.unit }); else d.items.push({ ...it });
   }
-  if (r.table != null) d.table = r.table;
+  if (r.table != null && !(!held && d.held?.has('table'))) { d.table = r.table; if (held) (d.held ||= new Set()).add('table'); }
   if (r.done) d.done = true;
   if (r.lang) d.lang = r.lang;
   return changed;
 }
 
-/** A correction (intent 'correct'): the slot named, or every slot the reading carries, is replaced. */
-function correct(d, r) {
+/** A correction (intent 'correct'): the slot named, or every slot the reading carries, is replaced. One that was not
+ *  held leaves a held slot as it is; a held one holds what it sets. */
+function correct(d, r, held = false) {
   const changed = [];
-  const set = (slot, fn) => { fn(); changed.push(slot); };
+  const heldList = (slot) => (slot === 'items' ? [...(d.held || [])].some((k) => k.startsWith('item:') || k.startsWith('line:')) : !!d[slot].held);
+  const set = (slot, fn) => {
+    if (!held && heldList(slot)) return;
+    fn();
+    if (held && slot === 'items') {
+      d.held ||= new Set();
+      d.items.forEach((i) => d.held.add('item:' + String(i.name).toLowerCase()));
+      d.lines.forEach((l) => d.held.add('line:' + l.itemId));
+    } else if (held) d[slot].held = slot === 'who' ? hasWho(d) : d[slot].value != null;
+    changed.push(slot);
+  };
   const sure = Math.max(r.confidence, SESSION.lockAt);
   const c = r.correct;
   if (c) {
@@ -335,6 +363,8 @@ export function createSession(ctx = {}) {
       const g = guardOf(d, at);
       if (g === 'double') return mk('double', (l) => pick(SAY.double, l));
       if (g === 'large') return mk('large', (l) => `${inr(d.amount.value)}, ${pick(SAY.sure, l)}`);
+      // The read-back names the amount and the kind (v9e: "इमरान, ₹500 जमा?"), so a misheard amount is heard at once.
+      if (d.kind.value !== 'order' && d.amount.value != null && (k === 'credit' || k === 'payment')) return mk('confirm', (l) => pre(l, `${inr(d.amount.value)} ${pick(SAY[k], l)}?`));
       return mk('confirm', (l) => pick(SAY.confirm, l));
     }
     if (d.kind.value === 'order') return mk(d.lines.length ? 'more' : 'items', (l) => pick(d.lines.length ? SAY.more : SAY.items, l));
@@ -386,7 +416,7 @@ export function createSession(ctx = {}) {
   const fresh = () => { S.preview = null; S.answer = null; S.command = null; S.saved = null; };
   function open(r, at, meta, id = S.nextId++) {
     const d = blankDeal(id, at);
-    fill(d, r, env());
+    fill(d, r, env(), meta?.held === true);
     if (meta?.text) d.raw.push(String(meta.text));
     return d;
   }
@@ -444,6 +474,7 @@ export function createSession(ctx = {}) {
 
   function final(r, at, meta) {
     if (r.seq != null && S.lastFinal != null && r.seq <= S.lastFinal) { emit('stale'); return; }
+    const held = meta?.held === true;
     if (r.seq != null) S.lastFinal = r.seq;
     fresh();
     heardLang(r, meta);
@@ -468,7 +499,7 @@ export function createSession(ctx = {}) {
         settle(at); return;
       case 'correct': {
         if (!d) { emit('ignored'); settle(at); return; }
-        const ch = correct(d, r);
+        const ch = correct(d, r, held);
         if (meta?.text) d.raw.push(String(meta.text));
         ch.forEach((s) => emit('corrected:' + s));
         ticks(d, at, ch);
@@ -496,11 +527,11 @@ export function createSession(ctx = {}) {
           const hasSlot = w || r.amount != null || r.kind || r.items.length || r.lines.length || r.phoneHeard;
           if (!hasSlot) { settle(at); return; }
           S.deal = open(r, at, meta);
-        } else if (w && hasWho(d) && !sameWho(d.who, w)) {
+        } else if (w && hasWho(d) && !sameWho(d.who, w) && !keeps(d.who, held)) {
           if (onlyWho(d)) S.deal = open(r, at, meta, d.id);
           else { S.waiting.push(d); emit('waiting'); S.deal = open(r, at, meta); }
         } else {
-          const ch = fill(d, r, env());
+          const ch = fill(d, r, env(), held);
           if (meta?.text) d.raw.push(String(meta.text));
           ch.forEach((s) => emit('corrected:' + s));
           ticks(d, at, ch);
@@ -586,7 +617,7 @@ export function createSession(ctx = {}) {
   }
 
   const api = {
-    /** One Gemini reading for one utterance. meta: { text?, words?, at? }. */
+    /** One Gemini reading for one utterance. meta: { text?, words?, at?, held? }. */
     apply(reading, meta = {}) {
       const at = nowOf(meta);
       const r = readingOf(reading, env());
