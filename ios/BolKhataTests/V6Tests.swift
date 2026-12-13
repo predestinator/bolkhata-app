@@ -246,7 +246,10 @@ struct LanguageDecisionTests {
         let host = FakeHost()
         live.host = host
         live.begin()
+        // v9: never on two words; a sentence with three words that carry meaning switches.
         live.interim("ரமேஷுக்கு இரண்டு")
+        #expect(host.switched.isEmpty)
+        live.interim("ரமேஷுக்கு இரண்டு கிலோ அரிசி")
         #expect(host.switched == [FakeHost.Switch(lang: .ta, midSentence: true)])
         #expect(live.note == LangNote(lang: .ta, confirmed: true))
     }
@@ -259,9 +262,10 @@ struct LanguageDecisionTests {
         live.langHeard(.bn, prob: 0.6, ms: 2500)
         #expect(live.note == LangNote(lang: .bn, confirmed: false))
         #expect(host.switched.isEmpty)
-        // Still not confirmed when the sentence ends, with another language heard: the default language (English here).
+        // Still not confirmed when the sentence ends: v9 never switches on a short sentence, and English needs two full
+        // English sentences and a sure AI reading.
         live.finish(text: "Ramesh ko 200", wordLang: .hi, aiLang: nil, aiProb: nil)
-        #expect(host.switched == [FakeHost.Switch(lang: .en, midSentence: false)])
+        #expect(host.switched.isEmpty)
     }
 
     @Test func aChipTapPinsAHintAndListeningGoesOn() throws {

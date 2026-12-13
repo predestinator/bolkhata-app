@@ -224,6 +224,19 @@ final class AppModel {
     /// The question last spoken about the card on screen: a question is spoken once, then only shown.
     @ObservationIgnored var lastAsked: String?
 
+    // MARK: Heard right (v9)
+
+    /// When the app's own voice sounded: listening is deaf to it and its echo.
+    @ObservationIgnored var echo = EchoGuard()
+    /// When the sentence being heard began (to drop one that overlapped the app's voice).
+    @ObservationIgnored var sentenceStart: Date?
+    /// A bare yes or no read from the phone's words while a card waits: taken without AI listening.
+    @ObservationIgnored var quickReplyWords: String?
+    /// Just after set-up, hands-free waits until then, so set-up's last words and their echo are not a sentence.
+    @ObservationIgnored var handsFreeNotBefore: Date?
+    /// The customers' names as words: a name alone never switches the language.
+    @ObservationIgnored var nameWordSet = Set<String>()
+
     @ObservationIgnored var owner: Owner = .counter
     @ObservationIgnored private var undoStack: [UndoRecord] = []
     @ObservationIgnored private var silenceTask: Task<Void, Never>?
@@ -250,6 +263,7 @@ final class AppModel {
         live.host = self
         ledger.onCustomersChanged = { [weak self] in self?.syncCustomers() }
         speaker.modeSource = { [weak self] in self?.profile.voice ?? .auto }
+        speaker.onSound = { [weak self] on in self?.appVoice(on) }
         network.onOnline = { [weak self] in self?.refreshServer(force: true) }
         syncCustomers()
         feel.prepare()
@@ -279,6 +293,7 @@ final class AppModel {
         engine.setCustomers(all.map(\.engine))
         customerIds = Set(all.map(\.id))
         customerChoices = all.prefix(100).map { .init(id: $0.id, name: $0.name) }
+        nameWordSet = Set(all.flatMap { [$0.name, $0.nameDev].compactMap { $0 }.flatMap(SpokenText.words) })
         speech.setContextual(all.flatMap { [$0.name, $0.nameDev].compactMap { $0 } })
         revision += 1
     }
@@ -550,6 +565,8 @@ final class AppModel {
 
     func finishListening() async {
         guard listening == .listening else { return }
+        // Who this sentence is for, fixed now: a set-up answer never reaches the counter, however long AI listening takes (v9).
+        let owner = self.owner
         silenceTask?.cancel()
         watchTask?.cancel()
         let partialWords = aiWords
@@ -735,6 +752,8 @@ final class AppModel {
     /// `ai`: the server's reading (POST /api/parse) when it was surer than the rules' (v8); it stands in for the
     /// engine's reading of `text`.
     func handle(_ text: String, via: Via, heardAs: String? = nil, replyIn: Lang? = nil, hints: Hints = Hints(), ai: AIReading? = nil) async {
+        // Set-up owns the microphone: nothing heard during it reaches the book (v9).
+        guard profile.onboarded, owner == .counter else { return }
         let heard = heardAs ?? text
         syncBook()
         // A card that is missing a field accepts a bare answer ("120", "Ramesh", "7").
@@ -744,7 +763,7 @@ final class AppModel {
                 if draft.amount == nil, let amount = p.amount, p.customer == nil {
                     draft.amount = amount
                     confirmation = .entry(draft)
-                    return await review(draft, replyIn ?? p.lang)
+                    return await review(draft, replyIn ?? lang)
                 }
                 if draft.customerId == nil && draft.newName == nil {
                     let c: Customer?
@@ -754,7 +773,7 @@ final class AppModel {
                     if let c {
                         draft.customerId = c.id
                         confirmation = .entry(draft)
-                        return await review(draft, replyIn ?? p.lang)
+                        return await review(draft, replyIn ?? lang)
                     }
                 }
             }
@@ -762,7 +781,8 @@ final class AppModel {
 
         let restaurant = isRestaurant
         let cmd = ai?.command ?? engine.interpret(text, uiLang: lang, hints: hints, restaurant: restaurant)
-        let l = replyIn ?? cmd.lang
+        // Replies are in the app's language; a confirmed switch changes that language first (v9).
+        let l = replyIn ?? lang
         // A restaurant: dishes, a vague ask ("kuch meetha"), a table, or "bas" for an order being taken go onto the
         // order; khata commands read as usual (handleText in src/app.js).
         if restaurant && confirmation == nil {
@@ -783,6 +803,15 @@ final class AppModel {
             var draft = EntryDraft(type: cmd.type ?? .credit, amount: cmd.amount, customerId: c?.id, newName: c == nil ? cmd.guessName : nil,
                                    items: cmd.items ?? [], raw: heard)
             draft.firm = ai != nil ? cmd.type != nil : engine.sense(text, uiLang: lang, hints: hints, restaurant: restaurant).firm || hints.kind != nil
+            // Hands-free (v9): a name not in the book needs a new-customer phrase, or a clear name with a deal word; and a
+            // sentence with neither a known customer nor a deal word makes no card at all (the room, the app's echo).
+            if handsFree == .on && c == nil {
+                if let n = draft.newName, !PhantomFilter.allowsNewCustomer(text: heard, name: n, dealWord: draft.firm) { draft.newName = nil }
+                guard draft.newName != nil || draft.firm else {
+                    log.info("a deal with no customer and no deal word was let go")
+                    return
+                }
+            }
             draft.note = draft.items.map(\.label).joined(separator: ", ")
             draft.cat = engine.categorize(type: draft.type, items: draft.items, note: draft.note, raw: text)
             confirmation = .entry(draft)
@@ -1119,6 +1148,8 @@ final class AppModel {
         }
         if profile.shop.isEmpty || profile.shop == Self.demoShop || profile.shop == Self.demoRestaurant { profile.shop = shop }
         profile.businessKind = kind
+        // A demo book is a set-up shop: the counter opens, not set-up (v9).
+        profile.onboarded = true
         if profile.defaultLang.isEmpty { profile.fallbackLanguage = lang }
         ledger.save()
         reloadRestaurant()
@@ -1197,6 +1228,7 @@ final class AppModel {
     }
 
     func finishOnboarding() {
+        handsFreeNotBefore = Date.now.addingTimeInterval(1.2)
         profile.onboarded = true
         ledger.save()
     }

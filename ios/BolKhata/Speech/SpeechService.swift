@@ -114,6 +114,11 @@ final class SpeechService {
         return mic
     }
 
+    /// The microphone and speech recognition have both been answered: no system sheet will pop up while listening (v9).
+    static var permissionsAnswered: Bool {
+        AVAudioApplication.shared.recordPermission != .undetermined && SFSpeechRecognizer.authorizationStatus() != .notDetermined
+    }
+
     nonisolated private static func requestSpeechAuthorization() async -> SFSpeechRecognizerAuthorizationStatus {
         await withCheckedContinuation { continuation in
             SFSpeechRecognizer.requestAuthorization { status in continuation.resume(returning: status) }
@@ -498,6 +503,18 @@ final class SpeechService {
 
     /// While the app speaks, the microphone's audio is dropped.
     func setMuted(_ on: Bool) { capture.setMuted(on) }
+
+    /// Throws away what the recognizer and the recorder hold, without closing the microphone (the app's own voice, the
+    /// room): the next sentence starts clean (v9). Skipped while a cut or a restart is under way.
+    func discardWords() {
+        guard isContinuous, isListening, !ending, restartTask == nil, rearmTask == nil else { return }
+        if recorder != nil {
+            let fresh = UtteranceRecorder(rolling: true)
+            recorder = fresh
+            capture.setRecorder(fresh)
+        }
+        rearm(keepWords: false)
+    }
 
     /// The microphone's energy since the last call, for the endpoint detector.
     func drainEnergy() -> [EnergyFrame] { capture.drainEnergy() }

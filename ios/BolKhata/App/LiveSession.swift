@@ -19,6 +19,12 @@ protocol LiveHost: AnyObject {
     func confirmLanguage(_ lang: Lang, midSentence: Bool) -> Bool
     /// The owner pinned or unpinned a chip: read the words again with the hints.
     func hintsChanged()
+    /// The customers' names as words (lower case): a name alone never switches the language (v9).
+    var nameWords: Set<String> { get }
+}
+
+extension LiveHost {
+    var nameWords: Set<String> { [] }
 }
 
 /// Which language is being listened for, shown quietly on the stage in its own name: being confirmed, or switched to.
@@ -145,6 +151,8 @@ final class LiveSession {
     @ObservationIgnored private var aiFor = ""
     @ObservationIgnored private var started: Date?
     @ObservationIgnored private(set) var confirmer = LanguageConfirmer()
+    /// v9: whether a language the confirmer heard is enough to switch the whole app.
+    @ObservationIgnored private(set) var gate = LanguageGate()
     @ObservationIgnored private var lastSuggest: ContinuousClock.Instant?
     @ObservationIgnored private var suggestTask: Task<Void, Never>?
     @ObservationIgnored private var aiTask: Task<Void, Never>?
@@ -330,24 +338,41 @@ final class LiveSession {
 
     private func add(_ e: LangEvidence) {
         guard let host else { return }
-        apply(confirmer.add(e, current: host.lang, fallback: host.fallbackLang, listening: host.isListeningNow, decide: decide()))
+        let best = bestAI(with: e)
+        let out = confirmer.add(e, current: host.lang, fallback: host.fallbackLang, listening: host.isListeningNow, decide: decide())
+        apply(out, text: text, best: best, observed: false)
+    }
+
+    /// The surest AI reading of each language in this sentence so far.
+    private func bestAI(with e: LangEvidence?) -> [Lang: Double] {
+        var best: [Lang: Double] = [:]
+        for x in confirmer.evidence + (e.map { [$0] } ?? []) where x.source == .ai { best[x.lang] = max(best[x.lang] ?? 0, x.prob) }
+        return best
+    }
+
+    /// A finished sentence that cannot settle the language now: it still counts for the gate.
+    func observe(text words: String) {
+        gate.observe(words, names: host?.nameWords ?? [])
     }
 
     /// The sentence is over (spoken, not typed): settles the language. Returns the language switched to, or nil.
     @discardableResult
     func finish(text words: String, wordLang: Lang?, aiLang: Lang?, aiProb: Double?) -> Lang? {
         guard let host else { return nil }
+        gate.observe(words, names: host.nameWords)
+        var best = bestAI(with: nil)
+        if let aiLang, let aiProb { best[aiLang] = max(best[aiLang] ?? 0, aiProb) }
         let ms = started == nil ? 2000 : elapsedMs
         let out = confirmer.finish(text: words, wordLang: wordLang, aiLang: aiLang, aiProb: aiProb, ms: ms, current: host.lang,
                                    fallback: host.fallbackLang, decide: decide())
         started = nil
-        if case .switchTo(let l, _) = out { return apply(out) ? l : nil }
+        if case .switchTo(let l, _) = out, apply(out, text: words, best: best, observed: true) { return l }
         if note?.confirmed == false { show(nil) }
         return nil
     }
 
     @discardableResult
-    private func apply(_ out: LanguageConfirmer.Outcome) -> Bool {
+    private func apply(_ out: LanguageConfirmer.Outcome, text words: String, best: [Lang: Double], observed: Bool) -> Bool {
         switch out {
         case .none:
             return false
@@ -355,7 +380,13 @@ final class LiveSession {
             show(LangNote(lang: l, confirmed: false))
             return false
         case .switchTo(let l, let mid):
-            guard host?.confirmLanguage(l, midSentence: mid) == true else { return false }
+            guard let host else { return false }
+            // v9: never on a short reply; Hindi and Marathi, and English, need more than one sentence's guess.
+            guard gate.allows(l, from: host.lang, text: words, aiProb: best[l], names: host.nameWords, observed: observed) else {
+                log.info("language switch to \(l.rawValue, privacy: .public) held: not enough evidence")
+                return false
+            }
+            guard host.confirmLanguage(l, midSentence: mid) else { return false }
             switchedThisSentence = true
             log.info("language confirmed: \(l.rawValue, privacy: .public)\(mid ? " mid-sentence" : "", privacy: .public)")
             show(LangNote(lang: l, confirmed: true))

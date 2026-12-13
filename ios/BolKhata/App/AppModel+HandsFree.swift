@@ -84,6 +84,9 @@ extension AppModel {
             handsFree = .denied
             return
         }
+        // Just after set-up: its last words and their echo are not the first sentence (v9).
+        if let t = handsFreeNotBefore, t > .now { try? await Task.sleep(for: .seconds(t.timeIntervalSinceNow)) }
+        handsFreeNotBefore = nil
         guard wantsHandsFree else { return }
         owner = .counter
         refreshServer()
@@ -139,6 +142,8 @@ extension AppModel {
     }
 
     private func pollOnce() {
+        // A card waiting for "haan": a short reply counts as a sentence (v9).
+        detector.awaitingReply = confirmation != nil || pendingOrder != nil
         for frame in speech.drainEnergy() {
             if frame.muted {
                 // The app is speaking: only the barge-in detector listens, for the owner talking over it.
@@ -168,8 +173,18 @@ extension AppModel {
     /// long a pause ends the sentence.
     private func heardHandsFree(_ text: String) {
         guard handsFree == .on else { return }
+        // The app's own voice and its echo: nothing heard then counts (v9).
+        guard !echo.deaf(at: .now) else { return }
         if EndWords.endsSentence(text) { detector.endWordHeard = true }
         guard hearing else { return }
+        // A bare yes or no while a card waits: the sentence ends after a short quiet and is taken at once (v9).
+        if (confirmation != nil || pendingOrder != nil) && SpokenText.words(text).count <= 3 && CardWords.reply(text) != nil {
+            quickReplyWords = text
+            detector.endWordHeard = true
+        } else if quickReplyWords != nil {
+            quickReplyWords = nil
+            detector.endWordHeard = EndWords.endsSentence(text)
+        }
         liveText = text
         // Once progressive AI listening has words for this sentence, they drive the reading instead.
         if aiWords == nil {
@@ -192,6 +207,8 @@ extension AppModel {
 
     private func sentenceBegan() {
         hearing = true
+        sentenceStart = .now
+        quickReplyWords = nil
         replyTask?.cancel()
         reply = nil
         holdCountdown()
@@ -230,9 +247,24 @@ extension AppModel {
     /// still being read waits its turn.
     private func sentenceEnded() {
         hearing = false
-        let end = SentenceEnd(partialWords: aiWords, hints: live.hints)
+        let now = Date.now
+        let began = sentenceStart ?? now
+        sentenceStart = nil
+        let end = SentenceEnd(partialWords: aiWords, hints: live.hints, quickReply: quickReplyWords)
+        quickReplyWords = nil
         aiWords = nil
         stopEarlyWork()
+        // The app's own voice (or its echo) was in it: nobody said this (v9). Its words go with it.
+        if echo.overlaps(start: began, end: now) {
+            handsFreeLog.info("a sentence overlapped the app's voice; dropped")
+            live.end()
+            sense = nil
+            liveOrder = nil
+            resetHolds()
+            speech.discardWords()
+            resumeCountdownIfQuiet()
+            return
+        }
         play(.tick)
         if sentenceTask != nil {
             queuedEnd = end
@@ -269,12 +301,17 @@ extension AppModel {
         var settled = false
         var aiText: String?
         var aiEnglish: String?
-        // "Haan" / "nahi" to the card on screen, clear on the phone already: taken at once, no round trip.
-        let quickReply = (confirmation != nil || pendingOrder != nil) && CardWords.reply(phone) != nil
+        // "Haan" / "nahi" to the card on screen, clear on the phone already (now or while it was spoken): taken at once,
+        // no round trip to AI listening (v9).
+        let cardWaiting = confirmation != nil || pendingOrder != nil
+        let quickReply = cardWaiting && (CardWords.reply(phone) != nil || e.quickReply.flatMap(CardWords.reply) != nil)
+        if quickReply, CardWords.reply(phone) == nil, let early = e.quickReply { text = early }
+        var aiHeardNothing = false
         if !quickReply, let audio = utterance.audio, let heard = await aiListen(audio, keyterms: customerNames()) {
             // The AI listener's words are the sentence (v8); the phone's were only the preview. The language first
             // (script, words, the AI listener, the probe), so the card and the reply are in it.
             let native = heard.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            aiHeardNothing = native.isEmpty && (heard.english ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             let words = native.isEmpty ? text : native
             live.finish(text: words, wordLang: wordLang(words), aiLang: Lang(tag: heard.lang) ?? Lang(tag: heard.aiLang), aiProb: heard.prob)
             settled = true
@@ -288,6 +325,15 @@ extension AppModel {
         if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, let partial = e.partialWords { text = partial }
         let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty else {
+            finishSentenceView()
+            return
+        }
+        // Nothing worth reading (v9): one stray word with no card waiting, noise AI listening heard nothing in, a string of
+        // digits as an amount, or set-up still owning the microphone.
+        let amount = engine.sense(clean, uiLang: lang).amount
+        guard profile.onboarded, PhantomFilter.keep(words: SpokenText.words(clean).count, cardPending: cardWaiting,
+                                                    undoShown: ticket != nil || autoSave.showsUndo, aiHeardNothing: aiHeardNothing, amount: amount) else {
+            handsFreeLog.info("a sentence was let go: too short, noise, or no deal")
             finishSentenceView()
             return
         }
@@ -326,7 +372,8 @@ extension AppModel {
         }
         let restaurant = isRestaurant
         let cmd = ai?.command ?? engine.interpret(text, uiLang: lang, hints: hints, restaurant: restaurant)
-        let l = replyIn ?? cmd.lang
+        // Replies are in the app's language; a confirmed switch changes that language first (v9).
+        let l = replyIn ?? lang
         let mentioned = cmd.customer.map { [$0.id] } ?? []
         // A card that asked who or how much takes a bare answer ("250", "Ramesh"), a yes or a no, or a new sentence.
         if case .entry(let d) = confirmation, d.amount == nil || (d.customerId == nil && d.newName == nil) {
@@ -664,14 +711,23 @@ extension AppModel {
         bargedIn = false
         await speaker.say(text, lang: l, mode: mode)
         let cut = bargedIn
-        // Cut short by the owner: their words are wanted now. Otherwise a quarter second for the room to fall quiet.
-        if !cut { try? await Task.sleep(for: .milliseconds(250)) }
+        // Cut short by the owner: their words are wanted now. Otherwise the microphone stays shut 400 ms more for the
+        // room's echo of the app's voice, and whatever the recognizer made of it is thrown away (v9).
+        if !cut { try? await Task.sleep(for: .seconds(EchoGuard.tail)) }
         muteDepth = max(0, muteDepth - 1)
         guard muteDepth == 0 else { return }
-        if handsFree == .on { speech.setMuted(false) }
+        if handsFree == .on {
+            speech.setMuted(false)
+            if !cut { speech.discardWords() }
+        }
         if !cut { detector.reset() }
         bargedIn = false
         resumeCountdownIfQuiet()
+    }
+
+    /// The app's voice started or stopped (any path, set-up included): listening leaves it and its echo out (v9).
+    func appVoice(_ sounding: Bool) {
+        if sounding { echo.started(at: .now) } else { echo.ended(at: .now, cut: bargedIn) }
     }
 
     /// The owner spoke over the app: it stops at once (what it was saying stays on screen).

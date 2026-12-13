@@ -33,6 +33,8 @@ struct VAD: Equatable, Sendable {
     var replySilenceMs: Double = 900
     /// Less speech than this is a cough or a click, not a sentence.
     var minSpeechMs: Double = 300
+    /// A reply to the card on screen ("haan") may be this short (v9).
+    var replyMinSpeechMs: Double = 150
     /// Quiet that ends the sentence after an end word ("bas", "that's all", "ho gaya").
     var endWordSilenceMs: Double = 350
     /// A sentence is cut here even while the owner talks on (AI listening takes at most 28 s of audio).
@@ -88,6 +90,8 @@ struct EndpointDetector: Sendable {
     var endWordHeard = false
     /// What the words so far say about the pause that ends them (Pacing). Back to normal with each sentence.
     var pause: SentencePause = .normal
+    /// A card waits for "haan" or "nahi": shorter speech counts as a sentence (v9). Set by the app, kept across sentences.
+    var awaitingReply = false
 
     init(vad: VAD = .standard, floor: Float = 0.005) {
         self.vad = vad
@@ -124,7 +128,8 @@ struct EndpointDetector: Sendable {
         guard quietMs >= needed || tooLong else { return .none }
         let spoken = speechMs
         finish()
-        return spoken >= vad.minSpeechMs || tooLong ? .ended(speechMs: spoken) : .discarded
+        let minSpeech = awaitingReply ? vad.replyMinSpeechMs : vad.minSpeechMs
+        return spoken >= minSpeech || tooLong ? .ended(speechMs: spoken) : .discarded
     }
 
     /// Forgets the sentence in progress (the app spoke, or the sentence was ended by hand); the noise floor stays.

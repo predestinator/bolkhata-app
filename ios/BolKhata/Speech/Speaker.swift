@@ -135,6 +135,9 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
     var modeSource: @MainActor () -> VoiceMode = { .auto }
     /// What spoke the last sentence; nil before the first.
     private(set) var lastKind: VoiceKind?
+    /// Told when the app's own voice starts and stops sounding (either voice), so listening can leave it out (v9).
+    var onSound: (@MainActor (_ sounding: Bool) -> Void)?
+    private var sounding = false
 
     var isSpeaking: Bool { synthesizer.isSpeaking || player?.isPlaying == true }
 
@@ -230,6 +233,7 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
         var started = false
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
             waiting = continuation
+            setSounding(true)
             started = player.play()
             if !started { finish(id) }
         }
@@ -247,6 +251,7 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
         current = ObjectIdentifier(utterance)
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
             waiting = continuation
+            setSounding(true)
             synthesizer.speak(utterance)
         }
     }
@@ -283,8 +288,15 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
     private func finish(_ id: ObjectIdentifier?) {
         if let id, id != current { return }
         current = nil
+        setSounding(false)
         waiting?.resume()
         waiting = nil
+    }
+
+    private func setSounding(_ on: Bool) {
+        guard sounding != on else { return }
+        sounding = on
+        onSound?(on)
     }
 
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {

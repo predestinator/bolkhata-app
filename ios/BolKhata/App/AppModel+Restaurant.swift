@@ -221,6 +221,7 @@ extension AppModel: LiveHost {
     var isOnline: Bool { network.isOnline && !quiet }
 
     func knowsCustomer(_ id: String) -> Bool { customerIds.contains(id) }
+    var nameWords: Set<String> { nameWordSet }
     func understandPeople() -> [Server.UnderstandRequest.Choice] { customerChoices }
 
     func confirmLanguage(_ l: Lang, midSentence: Bool) -> Bool {

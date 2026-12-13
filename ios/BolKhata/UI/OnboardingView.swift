@@ -405,6 +405,12 @@ struct OnboardingView: View {
         switch flow.phase {
         case .asking(let step, let again):
             guard !typing else { return }
+            // The microphone and speech recognition are asked for before the first question, so the system sheets never
+            // land on top of an answer (v9).
+            if !model.quiet && !SpeechService.permissionsAnswered {
+                _ = await model.speech.requestPermissions()
+                guard !Task.isCancelled else { return }
+            }
             let quietly = silentTurn
             silentTurn = false
             if !quietly {
