@@ -151,6 +151,12 @@ extension AppModel {
             do {
                 let snap = try s.apply(reading: data, seq: seq, final: true, text: text, words: words, at: at, held: held)
                 show(snap, final: true)
+                // v9l: "Ramesh ko yaad dilao": the session's command {intent: 'remind', whoId}. The snapshot's command carries
+                // no whoId here, so it is read from the reading itself (the session checked that customer exists).
+                if snap.command?.intent == "remind", !snap.allEvents.contains("stale") {
+                    let who = RemindTarget.whoId(in: data)
+                    afterwards { [weak self] in await self?.remindByVoice(who) }
+                }
             } catch {
                 blog("error.dealApply", .error, ["error": "\(error)"])
                 dealLog.error("a reading did not apply: \(error.localizedDescription, privacy: .public)")
@@ -233,6 +239,10 @@ extension AppModel {
         if DealFeedback.cue(snap.allEvents) == .tick { play(.tick) }
         streamSnapshotChanged(snap)
         guard final else { return }
+        // v9l: an answer is drawn in the top half too (AnswerBoard), from the book as it is now.
+        if let a = snap.answer, let intent = a.intent, !snap.allEvents.contains("stale") {
+            showBoard(BoardAnswer(intent: intent, whoId: a.whoId, period: a.period))
+        }
         // v9f: a question is asked of the server at once (/api/ask), also while a card waits; it never queues behind the
         // saves and speech before it. The waiting card stays in the bottom half, the answer fills the top.
         if let q = DealAnswer.question(in: snap) {
