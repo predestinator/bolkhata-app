@@ -187,19 +187,19 @@ struct LanguageDecisionTests {
         #expect(tooSoon == .confirming(.bn))
     }
 
-    /// The app's own policy: one AI reading at 0.85 after a second, or two agreeing at 0.7.
+    /// The app's own policy: one AI reading at 0.85 after a second (v9: two agreeing at 0.7 no longer switch).
     private var early: LanguageConfirmer.Decide {
         { [engine] ev, current, fallback, final in
             engine.langDecision(ev, current: current, fallback: fallback, final: final, minProb: LiveSession.sureProb, minMs: LiveSession.sureAfterMs)
         }
     }
 
-    @Test func twoAgreeingReadingsOrOneSureOneSwitchEarly() {
+    @Test func oneSureReadingSwitchesTwoAtPointSevenDoNot() {
         var c = LanguageConfirmer()
         let first = c.add(LangEvidence(lang: .ta, prob: 0.72, ms: 1200, source: .ai), current: .hi, fallback: .hi, listening: true, decide: early)
         #expect(first == .confirming(.ta))
         let second = c.add(LangEvidence(lang: .ta, prob: 0.74, ms: 1500, source: .ai), current: .hi, fallback: .hi, listening: true, decide: early)
-        #expect(second == .switchTo(.ta, midSentence: true))
+        #expect(second == .confirming(.ta))
         // Two readings that disagree confirm nothing.
         var split = LanguageConfirmer()
         _ = split.add(LangEvidence(lang: .ta, prob: 0.8, ms: 1200, source: .ai), current: .hi, fallback: .hi, listening: true, decide: early)
