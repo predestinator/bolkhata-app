@@ -110,6 +110,32 @@ struct VoiceCache: Sendable {
 /// Speaks replies: the AI voice from the server (cached on disk), or a good iPhone voice, or nothing, as the
 /// Settings mode says (VoicePlan). `say` returns when the sentence has been spoken, cut off or skipped, so the app
 /// listens again only after it has stopped talking and never hears itself.
+/// The iPhone's installed voices, read once off the main actor. nil until loaded (then the AI voice speaks, or nothing).
+enum VoiceCatalog {
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var voices: [AVSpeechSynthesisVoice]?
+    nonisolated(unsafe) private static var started = false
+
+    nonisolated static func prewarm() {
+        lock.lock(); defer { lock.unlock() }
+        guard !started else { return }
+        started = true
+        Thread.detachNewThread {
+            let t = Date()
+            let list = AVSpeechSynthesisVoice.speechVoices().filter {
+                !$0.voiceTraits.contains(.isNoveltyVoice) && !$0.voiceTraits.contains(.isPersonalVoice)
+            }
+            lock.lock(); voices = list; lock.unlock()
+            blog("voice.catalog", .info, ["count": list.count, "ms": Int(Date().timeIntervalSince(t) * 1000)])
+        }
+    }
+
+    nonisolated static func installed() -> [AVSpeechSynthesisVoice]? {
+        lock.lock(); defer { lock.unlock() }
+        return voices
+    }
+}
+
 @MainActor
 final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegate {
     /// What Settings shows: what would speak now, and whether a good iPhone voice is installed.
@@ -135,6 +161,9 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
     var modeSource: @MainActor () -> VoiceMode = { .auto }
     /// What spoke the last sentence; nil before the first.
     private(set) var lastKind: VoiceKind?
+    /// Told when the app's own voice starts and stops sounding (either voice), so listening can leave it out (v9).
+    var onSound: (@MainActor (_ sounding: Bool) -> Void)?
+    private var sounding = false
 
     var isSpeaking: Bool { synthesizer.isSpeaking || player?.isPlaying == true }
 
@@ -143,6 +172,7 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
     var aiReady: Bool { network.isOnline && server.voiceAvailable != false }
 
     init(server: Server, network: NetworkMonitor, cache: VoiceCache = VoiceCache()) {
+        VoiceCatalog.prewarm()
         self.server = server
         self.network = network
         self.cache = cache
@@ -164,16 +194,21 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
         let cached = mode == .device ? nil : cache.data(for: key)
         var kind = VoicePlan.choose(mode, aiReady: aiReady, cached: cached != nil, goodDevice: voices.good != nil, anyDevice: voices.anyQuality != nil)
         if kind == .ai {
+            blog("voice.start", .info, ["text": clean, "lang": lang.rawValue, "source": cached != nil ? "aiCached" : "ai"])
             if await speakAI(clean, lang: lang, key: key, cached: cached, gen: gen) {
                 lastKind = .ai
+                blog("voice.end", .info, ["source": "ai", "current": gen == generation])
                 return
             }
+            blog("voice.aiFailed", .warn, ["lang": lang.rawValue])
             guard gen == generation else { return }
             kind = VoicePlan.choose(mode, aiReady: false, cached: false, goodDevice: voices.good != nil, anyDevice: voices.anyQuality != nil)
         }
         lastKind = kind
         guard kind == .device, let voice = mode == .device ? (voices.good ?? voices.anyQuality) : voices.good else { return }
+        blog("voice.start", .info, ["text": clean, "lang": lang.rawValue, "source": "device", "voice": voice.identifier])
         await speakDevice(clean, voice: voice)
+        blog("voice.end", .info, ["source": "device", "current": gen == generation])
     }
 
     func stop() {
@@ -228,10 +263,13 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
         let id = ObjectIdentifier(player)
         current = id
         var started = false
+        // v9c: a player whose end is never reported (seen in the simulator) must not hold the microphone shut forever.
+        let limit = player.duration.isFinite && player.duration > 0 ? player.duration + 1.5 : 15
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
             waiting = continuation
+            setSounding(true)
             started = player.play()
-            if !started { finish(id) }
+            if !started { finish(id) } else { watchdog(id, seconds: limit) }
         }
         if self.player === player { self.player = nil }
         return started
@@ -244,10 +282,33 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
         utterance.voice = voice
         utterance.rate = AVSpeechUtteranceDefaultSpeechRate * 0.96
         utterance.preUtteranceDelay = 0.05
-        current = ObjectIdentifier(utterance)
+        let id = ObjectIdentifier(utterance)
+        current = id
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
             waiting = continuation
+            setSounding(true)
             synthesizer.speak(utterance)
+            watchdog(id, seconds: Self.deviceLimit(text))
+        }
+    }
+
+    /// The longest an iPhone voice may take for `text` before it counts as finished (v9c): its end is not always reported.
+    nonisolated static func deviceLimit(_ text: String) -> TimeInterval {
+        min(30, max(3, Double(text.count) * 0.12 + 2))
+    }
+
+    /// Ends the sentence `id` after `seconds` if nothing reported its end, so a lost delegate call never wedges the
+    /// listening that waits for the app's voice to stop (the v9b freeze after a card's question).
+    private func watchdog(_ id: ObjectIdentifier, seconds: TimeInterval) {
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(seconds))
+            guard let self, self.current == id else { return }
+            self.log.info("the voice did not report its end; released")
+            blog("voice.watchdog", .warn, ["seconds": seconds])
+            if self.synthesizer.isSpeaking { self.synthesizer.stopSpeaking(at: .immediate) }
+            self.player?.stop()
+            self.player = nil
+            self.finish(id)
         }
     }
 
@@ -255,9 +316,9 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
     /// Marathi may use a Hindi voice (both read Devanagari); English takes any English voice, Indian first.
     static func deviceVoices(for lang: Lang) -> (good: AVSpeechSynthesisVoice?, anyQuality: AVSpeechSynthesisVoice?) {
         let codes = voiceLanguages(for: lang)
-        let installed = AVSpeechSynthesisVoice.speechVoices().filter {
-            !$0.voiceTraits.contains(.isNoveltyVoice) && !$0.voiceTraits.contains(.isPersonalVoice)
-        }
+        // Never AVSpeechSynthesisVoice.speechVoices() here: on the main actor it blocked the app for 54 s in the simulator
+        // (every sound, button and frame waited). The list is loaded once off the main actor (VoiceCatalog.prewarm).
+        let installed = VoiceCatalog.installed() ?? []
         var good: AVSpeechSynthesisVoice?
         var fallback: AVSpeechSynthesisVoice?
         for code in codes {
@@ -283,8 +344,15 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
     private func finish(_ id: ObjectIdentifier?) {
         if let id, id != current { return }
         current = nil
+        setSounding(false)
         waiting?.resume()
         waiting = nil
+    }
+
+    private func setSounding(_ on: Bool) {
+        guard sounding != on else { return }
+        sounding = on
+        onSound?(on)
     }
 
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {

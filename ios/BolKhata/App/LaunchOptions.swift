@@ -13,7 +13,35 @@ import Foundation
 /// part way through the sample sentence (the understanding and chips on top, only a quiet "listening" below: v8), `card`
 /// is the sample deal on the card waiting for "haan" or a tap (it never saves), `waiting` is that card with a second deal
 /// put aside above it (v8), and `answer` is the answer to "how much was sold today" in the top half.
+///
+/// v9l, one-time set-up of a real phone without putting anyone's details in the source (pass them in the Xcode scheme
+/// or on the launch command, e.g. `xcrun devicectl device process launch … -BKAddCustomer "Name|+91…"`):
+/// `-BKAddCustomer "Name|+91XXXXXXXXXX"` adds that customer unless one already has that phone number (compared as
+/// E.164 digits; stored as the app stores phones, the last ten digits of an Indian number), and `-BKVPA <upi id>` sets
+/// the shop's UPI ID. Both are applied at every launch that carries them and change nothing the second time, so a
+/// scheme can keep them. A malformed value is ignored.
 struct LaunchOptions: Equatable {
+    /// `-BKAddCustomer "Name|+91XXXXXXXXXX"`: a name and a phone number the server can send to.
+    struct NewCustomer: Equatable, Sendable {
+        var name: String
+        var phone: String
+
+        init(name: String, phone: String) {
+            self.name = name
+            self.phone = phone
+        }
+
+        /// "Name|phone" with a non-empty name and a number of 10-15 digits; nil otherwise.
+        init?(argument: String?) {
+            guard let raw = argument, let bar = raw.firstIndex(of: "|") else { return nil }
+            let name = raw[..<bar].trimmingCharacters(in: .whitespacesAndNewlines)
+            let phone = raw[raw.index(after: bar)...].trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !name.isEmpty, PhoneNumber.e164(phone) != nil else { return nil }
+            self.name = name
+            self.phone = phone
+        }
+    }
+
     enum Screen: String, CaseIterable, Sendable {
         case onboarding, home, live, check, customer, settings, dayend, menu, order
         case mid, card, answer, waiting
@@ -30,11 +58,15 @@ struct LaunchOptions: Equatable {
     var reply = false
     var scroll: String?
     var ticket = false
+    var addCustomer: NewCustomer?
+    var vpa: String?
 
-    var isEmpty: Bool { screen == nil && lang == nil && demo == nil && !reset && step == nil && !reply && scroll == nil && !ticket }
+    var isEmpty: Bool {
+        screen == nil && lang == nil && demo == nil && !reset && step == nil && !reply && scroll == nil && !ticket && addCustomer == nil && vpa == nil
+    }
 
     init(screen: Screen? = nil, lang: Lang? = nil, demo: String? = nil, reset: Bool = false, step: OnboardingView.Step? = nil, reply: Bool = false,
-         scroll: String? = nil, ticket: Bool = false) {
+         scroll: String? = nil, ticket: Bool = false, addCustomer: NewCustomer? = nil, vpa: String? = nil) {
         self.screen = screen
         self.lang = lang
         self.demo = demo
@@ -43,6 +75,8 @@ struct LaunchOptions: Equatable {
         self.reply = reply
         self.scroll = scroll
         self.ticket = ticket
+        self.addCustomer = addCustomer
+        self.vpa = vpa
     }
 
     /// Reads `-Key value` pairs from the process arguments; anything unknown is ignored.
@@ -59,7 +93,22 @@ struct LaunchOptions: Equatable {
                   step: value("BKStep").flatMap(OnboardingView.Step.init(name:)),
                   reply: flag("BKReply"),
                   scroll: value("BKScroll"),
-                  ticket: flag("BKTicket"))
+                  ticket: flag("BKTicket"),
+                  addCustomer: NewCustomer(argument: value("BKAddCustomer")),
+                  vpa: value("BKVPA").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.flatMap { UPIPay.validVPA($0) ? $0 : nil })
+    }
+}
+
+/// The one-time set-up the launch arguments ask for (v9l), kept apart from the screens so it is tested.
+@MainActor
+enum LaunchSetup {
+    /// Adds the customer unless one already has the same phone number (as E.164 digits). Returns the customer added, or
+    /// nil when there was one already (or the book is full).
+    @discardableResult
+    static func addCustomerOnce(name: String, nameDev: String?, phone: String, lang: Lang, ledger: Ledger) -> Customer? {
+        guard let wanted = PhoneNumber.e164(phone) else { return nil }
+        if ledger.customers().contains(where: { PhoneNumber.e164($0.phone) == wanted }) { return nil }
+        return try? ledger.addCustomer(name: name, nameDev: nameDev, phone: phone, lang: lang)
     }
 }
 
@@ -132,6 +181,7 @@ extension AppModel {
             profile.fallbackLanguage = l
         }
         if let demo = o.demo { loadDemo(Business(rawValue: demo) ?? .kirana, announce: false) }
+        applySetup(o)
         onboardingStart = o.step
         scrollAnchor = o.scroll
         guard let screen = o.screen else {
@@ -161,6 +211,19 @@ extension AppModel {
         }
         if o.reply { showSampleReply() }
         if o.ticket { showSampleTicket() }
+    }
+
+    /// `-BKVPA` and `-BKAddCustomer` (v9l): idempotent, so a scheme can keep them. Nothing personal is logged.
+    private func applySetup(_ o: LaunchOptions) {
+        if let vpa = o.vpa, profile.vpa != vpa {
+            profile.vpa = vpa
+            blog("launch.vpa", .info, ["set": true])
+        }
+        guard let add = o.addCustomer else { return }
+        let dev = engine.hasDevanagari(add.name)
+        let added = LaunchSetup.addCustomerOnce(name: dev ? engine.latinName(add.name) : add.name, nameDev: dev ? add.name : nil,
+                                                phone: add.phone, lang: lang, ledger: ledger)
+        blog("launch.addCustomer", .info, ["added": added != nil, "customer": added?.id ?? ""])
     }
 
     /// The ticket that prints after saving the sample deal (nothing is written to the book).

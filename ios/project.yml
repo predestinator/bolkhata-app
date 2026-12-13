@@ -29,6 +29,19 @@ targets:
       # The shared language engine, bundled from src/ by scripts/bundle-engine.mjs.
       - path: BolKhata/Resources/engine.js
         buildPhase: resources
+      # The Live Activity's attributes, also compiled into BolKhataLive.
+      - path: Shared
+    # The Dynamic Island extension (BolKhataLive) is not embedded until Xcode on the build Mac has an Apple ID signed in
+    # (the free team must create its App ID): put back `dependencies: - target: BolKhataLive, embed: true` then.
+    # Written by xcodegen and merged with the generated Info.plist: the two Live Activity keys have no INFOPLIST_KEY_ setting.
+    info:
+      path: Support/BolKhata-Info.plist
+      properties:
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSSupportsLiveActivities: true
+        NSSupportsLiveActivitiesFrequentUpdates: true
+        UIBackgroundModes: [audio]
     settings:
       base:
         PRODUCT_NAME: BolKhata
@@ -51,6 +64,31 @@ targets:
       testTargets:
         - BolKhataTests
       gatherCoverageData: false
+  # The listening Live Activity (Dynamic Island and Lock Screen). No App Group or paid capability: the app starts and
+  # updates it locally (ActivityKit, pushType nil).
+  BolKhataLive:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "26.0"
+    sources:
+      - path: BolKhataLive
+      - path: Shared
+    info:
+      path: Support/BolKhataLive-Info.plist
+      properties:
+        CFBundleDisplayName: BolKhata
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    settings:
+      base:
+        PRODUCT_NAME: BolKhataLive
+        PRODUCT_BUNDLE_IDENTIFIER: com.sahilbhalerao.bolkhata.live
+        TARGETED_DEVICE_FAMILY: "1"
+        GENERATE_INFOPLIST_FILE: YES
+        SKIP_INSTALL: YES
+        APPLICATION_EXTENSION_API_ONLY: YES
   BolKhataTests:
     type: bundle.unit-test
     platform: iOS

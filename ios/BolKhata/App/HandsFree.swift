@@ -251,4 +251,6 @@ struct SentenceEnd: Sendable {
     var partialWords: String?
     /// The chips the owner pinned while speaking.
     var hints: Hints
+    /// The phone's words while they read as a bare yes or no to the card on screen (v9).
+    var quickReply: String? = nil
 }

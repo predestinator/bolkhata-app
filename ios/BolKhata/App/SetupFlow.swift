@@ -3,23 +3,29 @@ import Foundation
 // Set-up by voice (docs/CONTRACTS-v8.md). The app asks, then listens by itself; the owner just answers. The first answer's
 // language becomes the app's language (the language question comes only when that is unclear). Each answer is read back
 // in one line and set-up moves on; "nahi" / "galat" goes back to the last one, "baad mein" / "skip" skips. Silence asks
-// again once, then moves on. Typing is a fallback. Pure, so every turn is tested without a microphone.
+// again once, then the typed field comes up (v9f). Typing is a fallback. Pure, so every turn is tested without a microphone.
 
-/// The language an answer was spoken in, when it is clear enough to switch the app to it.
+/// The language an answer was spoken in, when it is clear enough to switch the app to it (v9f). The first set-up answer
+/// sets the app's language at once when it is clear: a script of its own (Devanagari is Hindi unless Marathi is heard),
+/// or AI listening at least 0.6 sure (the live stream's `lang`/`langConfidence`, or /api/listen's). A Latin name alone
+/// is unclear: then the language question comes.
 enum LangPick: Equatable, Sendable {
     case sure(Lang)
     case unsure
 
-    /// One AI reading this sure decides (LiveSession.sureProb).
-    static let sureProb = 0.85
+    /// AI listening this sure decides (LanguageSwitch.minProbability).
+    static let sureProb = LanguageSwitch.minProbability
 
     /// - wordLang: the language the words read as, only when the words decide it (not a fallback).
     static func from(text: String, aiLang: Lang?, aiProb: Double?, wordLang: Lang?) -> LangPick {
         if let script = Lang.distinctScript(of: text) { return .sure(script) }
-        if let ai = aiLang, let p = aiProb {
-            if p >= sureProb { return .sure(ai) }
-            if p >= LanguageSwitch.minProbability, ai == wordLang { return .sure(ai) }
+        var heard: Lang?
+        if let ai = aiLang, let p = aiProb, p >= sureProb { heard = ai }
+        if Lang.isDevanagari(text) {
+            // Hindi and Marathi share the letters: Marathi only when its words, or a sure listener, say so.
+            return .sure(wordLang == .mr || heard == .mr ? .mr : .hi)
         }
+        if let ai = heard { return .sure(ai) }
         if let w = wordLang, SpokenText.words(text).count >= 3, aiLang == nil || aiLang == w { return .sure(w) }
         return .unsure
     }
@@ -40,23 +46,23 @@ enum SetupWords {
         // English
         "later", "skip", "skip it", "not now", "none", "nothing", "don't have", "dont have", "i don't have", "no upi", "pass", "next",
         // Marathi
-        "नंतर", "नंतर सांगतो", "वगळा", "नाही आहे", "पुढे", "nantar",
+        "नंतर", "नंतर सांगतो", "वगळा", "नाही आहे", "पुढे", "nantar", "nantar sangto",
         // Bengali
-        "পরে", "বাদ দাও", "নেই", "পরে বলব", "pore",
+        "পরে", "বাদ দাও", "নেই", "পরে বলব", "pore", "pore bolbo",
         // Telugu
-        "తర్వాత", "తరువాత", "లేదు", "వదిలేయి", "తర్వాత చెప్తా",
+        "తర్వాత", "తరువాత", "లేదు", "వదిలేయి", "తర్వాత చెప్తా", "tarvata", "taruvata",
         // Tamil
-        "அப்புறம்", "பிறகு", "அப்பறம்", "விடுங்க", "இல்லை அப்புறம்",
+        "அப்புறம்", "பிறகு", "அப்பறம்", "விடுங்க", "இல்லை அப்புறம்", "appuram", "piragu",
         // Gujarati
         "પછી", "છોડો", "નથી", "પછી કહીશ", "pachhi",
         // Kannada
-        "ಆಮೇಲೆ", "ನಂತರ", "ಬಿಡಿ", "ಇಲ್ಲ ಆಮೇಲೆ",
+        "ಆಮೇಲೆ", "ನಂತರ", "ಬಿಡಿ", "ಇಲ್ಲ ಆಮೇಲೆ", "aamele",
         // Odia
-        "ପରେ", "ଛାଡ", "ଛାଡ଼",
+        "ପରେ", "ଛାଡ", "ଛାଡ଼", "ପରେ କହିବି",
         // Malayalam
-        "പിന്നെ", "പിന്നീട്", "ഇല്ല പിന്നെ", "വിട്ടേക്ക്",
+        "പിന്നെ", "പിന്നീട്", "ഇല്ല പിന്നെ", "വിട്ടേക്ക്", "pinne",
         // Punjabi
-        "ਬਾਅਦ ਵਿੱਚ", "ਬਾਅਦ ਚ", "ਛੱਡੋ", "ਨਹੀਂ ਹੈ", "ਅਗਲਾ",
+        "ਬਾਅਦ ਵਿੱਚ", "ਬਾਅਦ ਚ", "ਛੱਡੋ", "ਨਹੀਂ ਹੈ", "ਅਗਲਾ", "baad vich",
     ]
 
     static let redo: [String] = [
@@ -128,6 +134,8 @@ struct SetupFlow: Equatable, Sendable {
         case clear(Step)
         /// The app's language from now on.
         case language(Lang)
+        /// Silence twice (v9f): the typed field comes up for this question, which is still being asked.
+        case type(Step)
     }
 
     /// The questions, in order. The language question is asked only when the first answer's language was unclear.
@@ -177,7 +185,8 @@ struct SetupFlow: Equatable, Sendable {
         badUpi = false
         if text.isEmpty {
             if a.typed { return [] }
-            return again ? skip(step) : ask(step, again: true)
+            // Asked again once after silence; silence again: the keyboard for this question.
+            return again ? [.type(step)] : ask(step, again: true)
         }
         switch SetupWords.read(text) {
         case .skip?:
@@ -232,7 +241,8 @@ struct SetupFlow: Equatable, Sendable {
     mutating func advance() {
         switch phase {
         case .heard(let step, _), .skipped(let step):
-            if !languageSettled && !askedLanguage && step != .lang {
+            // "Baad mein" skips the question and moves on; only an answer in an unclear language asks for it (v9b).
+            if case .heard = phase, !languageSettled && !askedLanguage && step != .lang {
                 askedLanguage = true
                 set(.asking(.lang, again: false))
                 return

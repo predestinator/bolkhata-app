@@ -82,20 +82,15 @@ struct OnboardingView: View {
         VStack(spacing: 14) {
             status(lang)
             Spacer(minLength: 0)
-            if flow.step == .shop && flow.history.isEmpty {
-                Text(verbatim: L10n.t(.obWelcome, lang))
-                    .font(.title3.weight(.semibold))
-                    .foregroundStyle(Theme.inkSoft)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
+            // The spoken question leads; on screen it is big (v9f: people cannot read much). The welcome is only spoken.
             Text(verbatim: headline(lang))
-                .font(.title.weight(.bold))
+                .font(.system(size: 30, weight: .bold))
                 .foregroundStyle(Theme.ink)
                 .fixedSize(horizontal: false, vertical: true)
                 .contentTransition(.opacity)
             if flow.badUpi {
                 Text(verbatim: L10n.t(.obUpiBad, lang))
-                    .font(.headline)
+                    .font(.title3.weight(.bold))
                     .foregroundStyle(Theme.credit)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -142,7 +137,7 @@ struct OnboardingView: View {
                     answerCard(step, value, lang).transition(.opacity)
                 case .skipped:
                     Text(verbatim: L10n.t(.obLater, lang))
-                        .font(.title2.weight(.semibold))
+                        .font(.system(size: 34, weight: .bold))
                         .foregroundStyle(Theme.inkSoft)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .transition(.opacity)
@@ -165,7 +160,7 @@ struct OnboardingView: View {
         VStack(spacing: 14) {
             if listening && !words.isEmpty {
                 Text(verbatim: words)
-                    .font(.system(size: 30, weight: .bold, design: .rounded))
+                    .font(.system(size: 36, weight: .bold, design: .rounded))
                     .foregroundStyle(Theme.ink.opacity(0.7))
                     .multilineTextAlignment(.center)
                     .lineLimit(3)
@@ -197,53 +192,49 @@ struct OnboardingView: View {
                 .buttonStyle(PressStyle())
                 .accessibilityLabel(Text(verbatim: L10n.t(.obTapToAnswer, lang)))
             }
-            if !flow.history.isEmpty {
-                Text(verbatim: L10n.t(.obRedoHint, lang))
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(Theme.inkSoft)
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.horizontal, 24)
-            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    /// The answer as heard, read back: what it is, and the value, large.
+    /// The answer as heard, read back: its picture, the value very large, and a big tick (v9f: people cannot read much).
     private func answerCard(_ step: Step, _ value: String, _ lang: Lang) -> some View {
-        VStack(spacing: 14) {
-            VStack(alignment: .leading, spacing: 6) {
-                Text(verbatim: label(step, value, lang))
-                    .font(.headline)
-                    .foregroundStyle(Theme.inkSoft)
+        VStack(spacing: 18) {
+            HStack(spacing: 16) {
+                Image(systemName: icon(step, value))
+                    .font(.system(size: 40, weight: .bold))
+                    .foregroundStyle(Theme.accent)
+                    .frame(width: 56)
+                    .accessibilityHidden(true)
                 Text(verbatim: value)
-                    .font(.system(size: 32, weight: .heavy, design: .rounded))
+                    .font(.system(size: 40, weight: .heavy, design: .rounded))
                     .foregroundStyle(Theme.ink)
                     .lineLimit(2)
-                    .minimumScaleFactor(0.6)
+                    .minimumScaleFactor(0.85)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .padding(.leading, 34)
-            .padding(.trailing, 20)
-            .padding(.vertical, 20)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 22)
+            .padding(.vertical, 22)
             .background { TicketShape().fill(Theme.paper).shadow(color: .black.opacity(0.14), radius: 8, y: 3) }
-            .overlay(alignment: .leading) {
-                RoundedRectangle(cornerRadius: 3, style: .continuous)
-                    .fill(Theme.accent)
-                    .frame(width: 6)
-                    .padding(.vertical, 18)
-                    .padding(.leading, 18)
-            }
             .padding(.horizontal, 20)
             .accessibilityElement(children: .combine)
-            Text(verbatim: L10n.t(.obRedoHint, lang))
-                .font(.footnote.weight(.semibold))
-                .foregroundStyle(Theme.inkSoft)
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.horizontal, 24)
+            .accessibilityLabel(Text(verbatim: "\(label(step, value, lang)): \(value)"))
+            Image(systemName: "checkmark.circle.fill")
+                .font(.system(size: 64, weight: .bold))
+                .foregroundStyle(Theme.accent)
+                .symbolEffect(.bounce, value: reduceMotion ? 0 : flow.turn)
+                .accessibilityHidden(true)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    /// The picture for an answer: the shop, the person, the phone or the UPI ID, the language.
+    private func icon(_ step: Step, _ value: String) -> String {
+        switch step {
+        case .shop: "storefront.fill"
+        case .owner: "person.fill"
+        case .upi: Onboarding.upi(value) != nil ? "indianrupeesign.circle.fill" : "phone.fill"
+        case .lang, .done: "character.bubble.fill"
+        }
     }
 
     /// Asked only when the first answer's language was unclear: the eleven languages, each in its own script (or say one).
@@ -405,6 +396,12 @@ struct OnboardingView: View {
         switch flow.phase {
         case .asking(let step, let again):
             guard !typing else { return }
+            // The microphone and speech recognition are asked for before the first question, so the system sheets never
+            // land on top of an answer (v9).
+            if !model.quiet && !SpeechService.permissionsAnswered {
+                _ = await model.speech.requestPermissions()
+                guard !Task.isCancelled else { return }
+            }
             let quietly = silentTurn
             silentTurn = false
             if !quietly {
@@ -415,6 +412,7 @@ struct OnboardingView: View {
                 await speak(welcome ? L10n.t(.obWelcome, lang) + " " + question(step, lang) : question(step, lang), lang)
             }
             guard !Task.isCancelled, !typing, !model.quiet else { return }
+            // Listening starts afresh for every question, after it is spoken; the next answer heard is this one's (v9f).
             let started = ContinuousClock.now
             let heard = await listen()
             guard !Task.isCancelled, !typing else { return }
@@ -454,7 +452,7 @@ struct OnboardingView: View {
         }
     }
 
-    /// Listens for one answer (8 s of silence returns nothing); stops listening if the turn is left.
+    /// Listens afresh for one answer (10 s of silence returns nothing); stops listening if the turn is left.
     private func listen() async -> Spoken {
         let m = model
         return await withTaskCancellationHandler {
@@ -464,13 +462,14 @@ struct OnboardingView: View {
         }
     }
 
-    /// The words as an answer, with the language they were spoken in when that is clear.
+    /// The words as an answer, with the language they were spoken in when that is clear (v9f: a script of its own, or
+    /// the stream's / AI listening's language at 0.6 or more; see LangPick).
     private func answer(from heard: Spoken) -> SetupFlow.Answer {
         let text = heard.text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return SetupFlow.Answer(text: "") }
-        // The words decide the language only when the engine reads the same with either fallback.
+        // The words decide the language only when the engine reads the same with either fallback (Marathi words, say).
         let a = model.engine.detectLang(text, fallback: .hi), b = model.engine.detectLang(text, fallback: .en)
-        let pick = LangPick.from(text: text, aiLang: heard.heardLang, aiProb: heard.prob, wordLang: a == b ? a : nil)
+        let pick = LangPick.from(text: text, aiLang: heard.heardLang ?? heard.lang, aiProb: heard.prob, wordLang: a == b ? a : nil)
         return SetupFlow.Answer(text: text, language: pick)
     }
 
@@ -483,6 +482,9 @@ struct OnboardingView: View {
             case .language(let l):
                 model.profile.language = l
                 model.profile.fallbackLanguage = l
+            case .type:
+                // Silence twice: the keyboard for this question.
+                startTyping()
             }
         }
         model.ledger.save()

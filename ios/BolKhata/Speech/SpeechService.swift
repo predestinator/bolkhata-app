@@ -111,7 +111,13 @@ final class SpeechService {
         if SFSpeechRecognizer.authorizationStatus() == .notDetermined {
             _ = await Self.requestSpeechAuthorization()
         }
+        blog("speech.permissions", mic ? .info : .warn, ["mic": mic, "speech": Int(SFSpeechRecognizer.authorizationStatus().rawValue)])
         return mic
+    }
+
+    /// The microphone and speech recognition have both been answered: no system sheet will pop up while listening (v9).
+    static var permissionsAnswered: Bool {
+        AVAudioApplication.shared.recordPermission != .undetermined && SFSpeechRecognizer.authorizationStatus() != .notDetermined
     }
 
     nonisolated private static func requestSpeechAuthorization() async -> SFSpeechRecognizerAuthorizationStatus {
@@ -322,6 +328,7 @@ final class SpeechService {
     private func receive(_ text: String, isFinal: Bool, gen: Int) {
         guard gen == sessionGen else { return }
         if isFinal {
+            blog("speech.final", .info, ["text": text, "engine": lastEngine])
             finalized += text
             volatile = ""
         } else {
@@ -498,6 +505,21 @@ final class SpeechService {
 
     /// While the app speaks, the microphone's audio is dropped.
     func setMuted(_ on: Bool) { capture.setMuted(on) }
+
+    /// The live stream's tap on the microphone (v9c); nil removes it.
+    func setStreamTap(_ tap: StreamTap?) { capture.setStream(tap) }
+
+    /// Throws away what the recognizer and the recorder hold, without closing the microphone (the app's own voice, the
+    /// room): the next sentence starts clean (v9). Skipped while a cut or a restart is under way.
+    func discardWords() {
+        guard isContinuous, isListening, !ending, restartTask == nil, rearmTask == nil else { return }
+        if recorder != nil {
+            let fresh = UtteranceRecorder(rolling: true)
+            recorder = fresh
+            capture.setRecorder(fresh)
+        }
+        rearm(keepWords: false)
+    }
 
     /// The microphone's energy since the last call, for the endpoint detector.
     func drainEnergy() -> [EnergyFrame] { capture.drainEnergy() }

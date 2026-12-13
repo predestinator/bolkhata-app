@@ -107,17 +107,23 @@ final class ShopProfile {
     var voiceMode: String = "auto"
     /// The owner's own language (`settings.defaultLang` in the web app): set-up sets it, Settings changes it. The app
     /// falls back to it when it is not sure which language was spoken. Empty means not chosen yet, which reads as
-    /// English. Added after 0.3.0 with a default, like `phone`.
+    /// the device's language when it is one of the eleven, else Hindi (v9b). Added after 0.3.0 with a default, like `phone`.
     var defaultLang: String = ""
     /// "kirana" or "restaurant" (`settings.business` in the web app). Added in v6 with a default, like `phone`.
     var business: String = "kirana"
     /// "Save by itself after a pause" (v8, off): a complete card counts down six seconds and saves itself. Off, a card
     /// waits for "haan" or a tap. Added in v8 with a default, like `phone`.
     var autoSave: Bool = false
+    /// "Card from" (v9e): "held" (only words said while the talk button is held build a card) or "any". Empty: the
+    /// business's default (CardFrom.defaultFor). Added in v9e with a default, like `phone`.
+    var cardFrom: String = ""
+    /// "Send receipts automatically" (v9l, off): after a save the receipt goes on WhatsApp by itself. Off, a "Receipt?"
+    /// button shows for a few seconds. Added in v9l with a default, like `phone`.
+    var autoReceipt: Bool = false
     /// Settings from a web backup that this app doesn't use, kept so a backup round-trips unchanged.
     var extraSettings: Data?
 
-    init(shop: String = "", owner: String = "", phone: String = "", vpa: String = "", lang: String = Lang.hi.rawValue, onboarded: Bool = false,
+    init(shop: String = "", owner: String = "", phone: String = "", vpa: String = "", lang: String = Lang.deviceDefault.rawValue, onboarded: Bool = false,
          speak: Bool = true, autoListen: Bool = true, ai: Bool = true, sound: Bool = true, haptics: Bool = true) {
         self.shop = shop
         self.owner = owner
@@ -137,14 +143,20 @@ final class ShopProfile {
         set { lang = newValue.rawValue }
     }
 
-    /// `defaultLang` as a language: English until the owner has chosen one.
     var businessKind: Business {
         get { Business(rawValue: business) ?? .kirana }
         set { business = newValue.rawValue }
     }
 
+    /// `defaultLang` as a language: the device's (else Hindi) until the owner has chosen one.
+    /// "Card from", defaulting from the business until the owner chooses.
+    var cardSource: CardFrom {
+        get { CardFrom(rawValue: cardFrom) ?? .defaultFor(businessKind) }
+        set { cardFrom = newValue.rawValue }
+    }
+
     var fallbackLanguage: Lang {
-        get { Lang(tag: defaultLang) ?? .en }
+        get { Lang(tag: defaultLang) ?? Lang.deviceDefault }
         set { defaultLang = newValue.rawValue }
     }
 
@@ -158,6 +170,8 @@ final class ShopProfile {
         defaultLang = ""
         business = Business.kirana.rawValue
         autoSave = false
+        cardFrom = ""
+        autoReceipt = false
         onboarded = false
         speak = true
         voiceMode = VoiceMode.auto.rawValue

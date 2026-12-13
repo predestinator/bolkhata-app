@@ -35,6 +35,8 @@ struct RootView: View {
         .sheet(item: $model.reminder) { r in ReminderSheet(share: r) }
         .onChange(of: scenePhase) { _, phase in
             if phase != .active && model.listening == .listening { Task { await model.cancelListening() } }
+            // v9n: a pause never outlives a trip to the background; back in front, the counter listens at once.
+            if phase == .background { model.sceneChanged(to: .background) }
         }
         // The counter listens all the time while it is on screen and the app is in front; screenshots never open the mic.
         .onChange(of: handsFreeWanted, initial: true) { _, want in model.setHomeVisible(want) }
@@ -46,7 +48,9 @@ struct RootView: View {
     }
 
     private var handsFreeWanted: Bool {
-        model.profile.onboarded && model.path.isEmpty && scenePhase == .active && model.reminder == nil && model.listening == .idle && !model.quiet
+        // v9q: listening that is already on carries on in the background (UIBackgroundModes audio), so the Dynamic Island
+        // shows the voice while the owner is in WhatsApp or the camera; it never starts from the background.
+        model.profile.onboarded && model.path.isEmpty && (scenePhase == .active || model.handsFree == .on) && model.reminder == nil && model.listening == .idle && !model.quiet
     }
 
     /// The layers over the page. Their comings and goings animate here and only here: an animation on the whole

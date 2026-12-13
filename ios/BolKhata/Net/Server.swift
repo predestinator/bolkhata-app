@@ -45,11 +45,19 @@ final class Server {
         var gemini: Bool
         /// The AI voice can speak; nil from a server older than v6, which then means the same as `ai`.
         var tts: Bool?
+        /// GET /api/stream works (Sarvam realtime and Gemini both configured); false from a server older than v9c.
+        var stream: Bool = false
+        /// The stream takes `hold` start / end and replies `held` with the reading of the whole held segment (v9e).
+        var hold: Bool = false
+        /// WhatsApp templates can be sent (POST /api/whatsapp/send, v9l); false from a server without WhatsApp.
+        var whatsapp: Bool = false
 
-        init(server: Bool, wispr: Bool, ai: Bool, gemini: Bool = false, tts: Bool? = nil) {
-            self.server = server; self.wispr = wispr; self.ai = ai; self.gemini = gemini; self.tts = tts
+        init(server: Bool, wispr: Bool, ai: Bool, gemini: Bool = false, tts: Bool? = nil, stream: Bool = false, hold: Bool = false,
+             whatsapp: Bool = false) {
+            self.server = server; self.wispr = wispr; self.ai = ai; self.gemini = gemini; self.tts = tts; self.stream = stream
+            self.hold = hold; self.whatsapp = whatsapp
         }
-        enum CodingKeys: String, CodingKey { case server, wispr, ai, gemini, tts }
+        enum CodingKeys: String, CodingKey { case server, wispr, ai, gemini, tts, stream, hold, whatsapp }
         init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             server = (try? c.decodeIfPresent(Bool.self, forKey: .server)) ?? true
@@ -57,6 +65,9 @@ final class Server {
             ai = (try? c.decodeIfPresent(Bool.self, forKey: .ai)) ?? false
             gemini = (try? c.decodeIfPresent(Bool.self, forKey: .gemini)) ?? false
             tts = try? c.decodeIfPresent(Bool.self, forKey: .tts)
+            stream = (try? c.decodeIfPresent(Bool.self, forKey: .stream)) ?? false
+            hold = (try? c.decodeIfPresent(Bool.self, forKey: .hold)) ?? false
+            whatsapp = (try? c.decodeIfPresent(Bool.self, forKey: .whatsapp)) ?? false
         }
     }
 
@@ -147,7 +158,7 @@ final class Server {
 
     /// The server's address: the one place it is set. An Info.plist value `BKServerURL` (https only) overrides it,
     /// for a staging build.
-    static let base: URL = {
+    nonisolated static let base: URL = {
         let fallback = URL(string: "https://bolkhata-in.fly.dev")!
         guard let raw = Bundle.main.object(forInfoDictionaryKey: "BKServerURL") as? String,
               let url = URL(string: raw), url.scheme == "https", url.host() != nil
@@ -187,6 +198,15 @@ final class Server {
 
     /// The server has AI listening: true or false once known, nil before the first answer.
     var aiAvailable: Bool? { config?.ai }
+
+    /// The live stream (GET /api/stream) is offered (v9c).
+    var streamReady: Bool { config?.stream == true }
+
+    /// The stream re-hears a held segment itself (`hold` / `held`, v9e); otherwise the app joins the hold's finals.
+    var holdReady: Bool { streamReady && config?.hold == true }
+
+    /// The server can send WhatsApp templates: true or false once known, nil before the first answer (v9l).
+    var whatsappReady: Bool? { config?.whatsapp }
 
     /// The server has the AI voice (`tts ?? ai` in the contract): true or false once known, nil before the first answer.
     var voiceAvailable: Bool? { config.map { $0.tts ?? $0.ai } }
@@ -238,13 +258,15 @@ final class Server {
 
     /// The server said 503 to AI listening: remember that it is off until the next config fetch.
     private func markNoAI() {
-        config = Config(server: true, wispr: config?.wispr ?? false, ai: false, gemini: config?.gemini ?? false, tts: config?.tts)
+        config = Config(server: true, wispr: config?.wispr ?? false, ai: false, gemini: config?.gemini ?? false, tts: config?.tts,
+                        whatsapp: config?.whatsapp ?? false)
         configAt = .now
     }
 
     /// The server said 503 to the AI voice.
     private func markNoVoice() {
-        config = Config(server: true, wispr: config?.wispr ?? false, ai: config?.ai ?? false, gemini: config?.gemini ?? false, tts: false)
+        config = Config(server: true, wispr: config?.wispr ?? false, ai: config?.ai ?? false, gemini: config?.gemini ?? false, tts: false,
+                        whatsapp: config?.whatsapp ?? false)
         configAt = .now
     }
 
@@ -436,6 +458,111 @@ final class Server {
         }
     }
 
+    // MARK: - Reading a sentence in the context of the open deal (v9b)
+
+    /// POST /api/read: Gemini's reading of one sentence (interim with `final` false), returned as the JSON object the
+    /// engine's session applies. Throws `notConfigured` on a 503 (no AI on the server), the URLError when offline, and
+    /// `http` on anything else; the caller keeps a final sentence as a voice note.
+    func read(text: String, lang: Lang, final: Bool, context: [String: Any]) async throws -> Data {
+        var request = URLRequest(url: Self.base.appending(path: "api/read"), timeoutInterval: final ? 8 : 4)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        let body: [String: Any] = ["text": String(text.prefix(400)), "lang": lang.rawValue, "final": final, "context": context]
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        let (data, http) = try await send(request)
+        switch http.statusCode {
+        case 200:
+            guard (try? JSONSerialization.jsonObject(with: data)) is [String: Any] else { throw Failure.badResponse }
+            return data
+        case 503: throw Failure.notConfigured
+        default: throw Failure.http(http.statusCode)
+        }
+    }
+
+    // MARK: - WhatsApp (v9l)
+
+    /// Why a WhatsApp send did not go (server.js whatsappService). Nothing here carries the number or the words.
+    enum WhatsAppError: LocalizedError, Equatable {
+        /// 503: the server has no WhatsApp configured. The caller falls back to the wa.me link.
+        case notConfigured
+        /// 409: the customer sent STOP; nothing more is sent to them.
+        case optedOut
+        /// 429: per phone, per day, or Meta's own rate. Seconds to wait when the server said.
+        case limit(scope: String?, retryAfter: Int?)
+        /// 400: the server refused the body; `detail` names the field, never its value.
+        case badInput(String?)
+        /// 422: the same Idempotency-Key came with another body.
+        case keyReused
+        /// 502: Meta refused or failed; `code` is Meta's numeric error code.
+        case upstream(code: Int?)
+        /// 504: Meta did not answer in time (it may still have sent; a repeat with the same key does not send again).
+        case timeout
+        case http(Int)
+        case badResponse
+
+        var errorDescription: String? {
+            switch self {
+            case .notConfigured: "WhatsApp is not configured on the server"
+            case .optedOut: "The customer opted out of WhatsApp messages"
+            case .limit(let scope, let wait): "WhatsApp limit (\(scope ?? "unknown"), retry after \(wait.map(String.init) ?? "?") s)"
+            case .badInput(let detail): "WhatsApp refused the message: \(detail ?? "bad input")"
+            case .keyReused: "WhatsApp idempotency key reused with another message"
+            case .upstream(let code): "WhatsApp upstream error \(code.map(String.init) ?? "")"
+            case .timeout: "WhatsApp did not answer in time"
+            case .http(let code): "WhatsApp send answered \(code)"
+            case .badResponse: "WhatsApp send answered something unexpected"
+            }
+        }
+    }
+
+    /// The server gives Meta 10 s; the phone waits a little longer.
+    static let whatsappTimeout: TimeInterval = 15
+
+    /// POST /api/whatsapp/send: one template message to `message.to` (E.164 digits). `idempotencyKey` (1-255 visible
+    /// ASCII) makes a repeat with the same key replay the first answer instead of sending twice; the transport's one
+    /// retry after a dropped connection carries the same key. Returns Meta's message id (wamid). Throws `WhatsAppError`,
+    /// or the URLError when there is no network. A 503 marks WhatsApp off until the next config fetch.
+    func whatsappSend(_ message: WhatsAppMessage, idempotencyKey: String) async throws -> String {
+        guard !message.to.isEmpty else { throw WhatsAppError.badInput("to") }
+        var request = URLRequest(url: Self.base.appending(path: "api/whatsapp/send"), timeoutInterval: Self.whatsappTimeout)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue(idempotencyKey, forHTTPHeaderField: "Idempotency-Key")
+        let body: [String: Any] = ["to": message.to, "template": message.template.rawValue, "lang": message.lang, "params": message.params]
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        let (data, http) = try await send(request)
+        struct Reply: Decodable {
+            var ok: Bool?
+            var id: String?
+            var error: String?
+            var detail: String?
+            var scope: String?
+            var code: Int?
+        }
+        let reply = try? JSONDecoder().decode(Reply.self, from: data)
+        switch http.statusCode {
+        case 200:
+            guard reply?.ok == true, let id = reply?.id, !id.isEmpty else { throw WhatsAppError.badResponse }
+            return id
+        case 400: throw WhatsAppError.badInput(reply?.detail)
+        case 409: throw WhatsAppError.optedOut
+        case 422: throw WhatsAppError.keyReused
+        case 429: throw WhatsAppError.limit(scope: reply?.scope, retryAfter: Int(http.value(forHTTPHeaderField: "Retry-After") ?? ""))
+        case 502: throw WhatsAppError.upstream(code: reply?.code)
+        case 503:
+            if let c = config {
+                var off = c
+                off.whatsapp = false
+                config = off
+            }
+            throw WhatsAppError.notConfigured
+        case 504: throw WhatsAppError.timeout
+        default: throw WhatsAppError.http(http.statusCode)
+        }
+    }
+
     /// Non-empty, trimmed, first spelling kept.
     nonisolated static func uniqueTerms(_ terms: [String]) -> [String] {
         var seen = Set<String>()
@@ -473,12 +600,14 @@ final class Server {
             guard let http = response as? HTTPURLResponse else { throw Failure.badResponse }
             let ms = Int(Date.now.timeIntervalSince(started) * 1000)
             log.info("\(path, privacy: .public) \(id, privacy: .public) \(http.statusCode) \(data.count)B \(ms)ms")
+            blog("server.request", http.statusCode < 400 ? .info : .warn, ["path": path, "id": id, "status": http.statusCode, "bytes": data.count, "ms": ms])
             return (data, http)
         } catch let error as URLError where error.code == .cancelled {
             // Superseded by a newer request (early picks while speaking): not a failure.
             throw error
         } catch {
             log.error("\(path, privacy: .public) \(id, privacy: .public) failed: \(error.localizedDescription, privacy: .public)")
+            blog("server.fail", .warn, ["path": path, "id": id, "ms": Int(Date.now.timeIntervalSince(started) * 1000), "error": "\(error)"])
             throw error
         }
     }

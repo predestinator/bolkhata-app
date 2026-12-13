@@ -44,6 +44,12 @@ struct SettingsView: View {
                         Text(verbatim: L10n.t(.restaurant, lang)).tag(Business.restaurant)
                     } label: { Text(verbatim: L10n.t(.business, lang)) }
                     .pickerStyle(.menu)
+                    // What may put a card in the bottom half (v9e): a shop's default is held speech, a restaurant's any.
+                    Picker(selection: Binding(get: { model.profile.cardSource }, set: { model.profile.cardSource = $0; model.ledger.save() })) {
+                        Text(verbatim: L10n.t(.cardFromHeld, lang)).tag(CardFrom.held)
+                        Text(verbatim: L10n.t(.cardFromAny, lang)).tag(CardFrom.any)
+                    } label: { Text(verbatim: L10n.t(.cardFrom, lang)) }
+                    .pickerStyle(.menu)
                 }
 
                 Section {
@@ -67,6 +73,13 @@ struct SettingsView: View {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(verbatim: L10n.t(.autoSaveSetting, lang))
                             Text(verbatim: L10n.t(.autoSaveHint, lang)).font(.footnote).foregroundStyle(Theme.inkSoft)
+                        }
+                    }
+                    // v9l: off by default; after a save a "Receipt?" button shows for a few seconds.
+                    Toggle(isOn: $profile.autoReceipt) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(verbatim: SendWords.autoReceipt.t(lang))
+                            Text(verbatim: SendWords.autoReceiptHint.t(lang)).font(.footnote).foregroundStyle(Theme.inkSoft)
                         }
                     }
                     HStack {
@@ -120,10 +133,7 @@ struct SettingsView: View {
                 }
 
                 Section {
-                    Button(L10n.t(.setupAgain, lang)) {
-                        model.profile.onboarded = false
-                        model.path = []
-                    }
+                    Button(L10n.t(.setupAgain, lang)) { model.openSetupScreen() }
                     LabeledContent {
                         Text(verbatim: "\(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "") · engine \(model.engine.version)")
                     } label: { Text(verbatim: "BolKhata") }

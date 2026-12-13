@@ -60,9 +60,9 @@ enum CardReply: Equatable, Sendable {
 enum CardWords {
     static let save: [String] = [
         // Hindi, Hinglish
-        "haan", "haa", "han", "haanji", "theek hai", "thik hai", "theek", "thik", "ok", "okay", "sahi", "sahi hai", "save", "save karo",
+        "haan", "haa", "han", "ha", "haanji", "theek hai", "thik hai", "theek", "thik", "ok", "okay", "sahi", "sahi hai", "save", "save karo",
         "save kar do", "ho gaya", "ho gya", "likh do", "likho", "likh lo", "likh dijiye", "kar do", "bilkul", "pakka", "chalega", "done",
-        "हाँ", "हां", "हाँजी", "हांजी", "ठीक है", "ठीक", "सही", "सही है", "सेव", "सेव करो", "सेव कर दो", "हो गया", "लिख दो", "लिखो",
+        "हाँ", "हां", "हा", "हाँजी", "हांजी", "ठीक है", "ठीक", "सही", "सही है", "सेव", "सेव करो", "सेव कर दो", "हो गया", "लिख दो", "लिखो",
         "लिख लो", "लिख दीजिए", "कर दो", "बिल्कुल", "पक्का", "चलेगा", "ओके",
         // English
         "yes", "yeah", "yep", "yup", "right", "correct", "save it", "write it", "that's right", "thats right", "fine", "sure", "go ahead",
@@ -121,6 +121,9 @@ enum CardWords {
     ]
 
     private static let book = PhraseBook([(tag: 0, phrases: fillers), (tag: 1, phrases: save), (tag: 2, phrases: cancel)])
+
+    /// Every word of the save, clear and filler phrases: a reply, never content or a name (v9).
+    static let replyWords: Set<String> = Set((save + cancel + fillers).flatMap(SpokenText.words))
 
     /// "haan", "theek hai ji", "ho gaya" -> save; "nahi", "galat hai", "cancel karo" -> clear; anything with other words
     /// in it, or both kinds, or only fillers -> nil (read as a sentence instead).

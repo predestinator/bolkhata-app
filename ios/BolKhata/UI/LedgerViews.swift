@@ -25,23 +25,34 @@ struct CustomersView: View {
                 .padding(.horizontal, 18)
                 .padding(.top, 8)
 
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 104), spacing: 12)], spacing: 20) {
+                // v9l: two to a row, so each balance can be big (34 pt) with Remind and Receipt under whoever owes.
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 12, alignment: .top)], spacing: 22) {
                     ForEach(list) { c in
                         let bal = balances[c.id] ?? 0
-                        NavigationLink(value: Route.customer(c.id)) {
-                            VStack(spacing: 6) {
-                                DueRing(share: max(0, bal) / maxDue, size: 76) { FaceView(customer: c, lang: lang, size: 76) }
-                                Text(verbatim: c.firstName(lang)).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.ink).lineLimit(1)
-                                Group {
-                                    if bal == 0 { Image(systemName: "checkmark").foregroundStyle(Theme.payment) }
-                                    else { Text(verbatim: Money.inr(abs(bal))).foregroundStyle(bal > 0 ? Theme.credit : Theme.payment) }
+                        VStack(spacing: 8) {
+                            NavigationLink(value: Route.customer(c.id)) {
+                                VStack(spacing: 6) {
+                                    DueRing(share: max(0, bal) / maxDue, size: 76) { FaceView(customer: c, lang: lang, size: 76) }
+                                    Text(verbatim: c.firstName(lang)).font(.title3.weight(.semibold)).foregroundStyle(Theme.ink).lineLimit(1)
+                                    Group {
+                                        if bal == 0 { Image(systemName: "checkmark").font(.system(size: 30, weight: .heavy)).foregroundStyle(Theme.payment) }
+                                        else {
+                                            Text(verbatim: Money.inr(abs(bal)))
+                                                .font(.system(size: 34, weight: .heavy, design: .rounded))
+                                                .foregroundStyle(bal > 0 ? Theme.credit : Theme.payment)
+                                                .lineLimit(1)
+                                                .minimumScaleFactor(0.6)
+                                        }
+                                    }
+                                    .monospacedDigit()
                                 }
-                                .font(.headline.weight(.bold))
-                                .monospacedDigit()
+                            }
+                            .buttonStyle(PunchStyle())
+                            .accessibilityLabel(Text(verbatim: model.engine.balanceReply(c.engine, bal, lang)))
+                            if bal > 0 {
+                                SendButtons(customerId: c.id, name: c.displayName(lang), balance: bal, hasEntry: !c.entries.isEmpty, style: .square)
                             }
                         }
-                        .buttonStyle(PunchStyle())
-                        .accessibilityLabel(Text(verbatim: model.engine.balanceReply(c.engine, bal, lang)))
                     }
                     Button { model.startRegister() } label: {
                         VStack(spacing: 6) {
@@ -123,11 +134,13 @@ struct CustomerView: View {
                         }
                         .buttonStyle(PunchStyle())
                         .accessibilityLabel(Text(verbatim: model.engine.balanceReply(c.engine, bal, lang)))
+                        // v9l: "Receipt?" just after a save on this page, then Remind (WhatsApp) and Receipt for the newest entry.
+                        ReceiptOfferButton(customerId: c.id)
+                        SendButtons(customerId: c.id, name: c.displayName(lang), balance: bal, hasEntry: !entries.isEmpty, style: .wide)
                         // actions
                         HStack(spacing: 10) {
                             action(L10n.t(.creditShort, lang), symbol: "arrow.right", color: Theme.credit) { model.startEntry(customerId: c.id, type: .credit) }
                             action(L10n.t(.paymentShort, lang), symbol: "arrow.left", color: Theme.payment) { model.startEntry(customerId: c.id, type: .payment) }
-                            action(L10n.t(.remind, lang), symbol: "bell.fill", color: Theme.accent) { model.openReminder(c) }
                             action(L10n.t(.call, lang), symbol: "phone.fill", color: Theme.inkSoft, disabled: c.phone.isEmpty) {
                                 if let url = URL(string: "tel:\(c.phone)") { openURL(url) }
                             }
@@ -226,10 +239,13 @@ struct EntryStub: View {
                 Spacer(minLength: 8)
                 VStack(alignment: .trailing, spacing: 2) {
                     Text(verbatim: (kind == .credit ? "" : "−") + Money.inr(entry.amount))
-                        .font(.title3.weight(.heavy)).monospacedDigit()
-                    Text(verbatim: L10n.t(kind == .credit ? .creditShort : .paymentShort, lang)).font(.caption.weight(.bold))
+                        .font(.system(size: 34, weight: .heavy, design: .rounded)).monospacedDigit()
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.6)
+                    Text(verbatim: L10n.t(kind == .credit ? .creditShort : .paymentShort, lang)).font(.subheadline.weight(.bold))
                 }
                 .foregroundStyle(Theme.color(for: kind))
+                .layoutPriority(1)
             }
             .padding(.vertical, 12)
             .padding(.horizontal, 14)
@@ -332,11 +348,16 @@ struct CalendarView: View {
 
     private func total(_ icon: Image, _ amount: String, _ color: Color, _ label: String) -> some View {
         HStack(spacing: 8) {
-            icon.font(.headline.weight(.heavy))
-            Text(verbatim: amount).font(.title3.weight(.heavy)).monospacedDigit()
+            icon.font(.title2.weight(.heavy))
+            Text(verbatim: amount)
+                .font(.system(size: 34, weight: .heavy, design: .rounded))
+                .monospacedDigit()
+                .lineLimit(1)
+                .minimumScaleFactor(0.5)
         }
         .foregroundStyle(color)
-        .frame(maxWidth: .infinity, minHeight: 48)
+        .padding(.horizontal, 10)
+        .frame(maxWidth: .infinity, minHeight: 64)
         .background(RoundedRectangle(cornerRadius: 14).fill(Theme.paper))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(verbatim: "\(label) \(amount)"))
@@ -382,7 +403,7 @@ struct ReminderSheet: View {
         ScrollView {
             VStack(spacing: 16) {
                 if let c { FaceView(customer: c, lang: lang, size: 80).padding(.top, 24) }
-                Text(verbatim: L10n.t(.reminderTitle, lang)).font(.title2.weight(.bold)).foregroundStyle(Theme.ink)
+                Text(verbatim: share.title ?? L10n.t(.reminderTitle, lang)).font(.title2.weight(.bold)).foregroundStyle(Theme.ink)
                 Text(verbatim: share.text)
                     .font(.body)
                     .foregroundStyle(Theme.ink)

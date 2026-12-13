@@ -187,19 +187,19 @@ struct LanguageDecisionTests {
         #expect(tooSoon == .confirming(.bn))
     }
 
-    /// The app's own policy: one AI reading at 0.85 after a second, or two agreeing at 0.7.
+    /// The app's own policy: one AI reading at 0.85 after a second (v9: two agreeing at 0.7 no longer switch).
     private var early: LanguageConfirmer.Decide {
         { [engine] ev, current, fallback, final in
             engine.langDecision(ev, current: current, fallback: fallback, final: final, minProb: LiveSession.sureProb, minMs: LiveSession.sureAfterMs)
         }
     }
 
-    @Test func twoAgreeingReadingsOrOneSureOneSwitchEarly() {
+    @Test func oneSureReadingSwitchesTwoAtPointSevenDoNot() {
         var c = LanguageConfirmer()
         let first = c.add(LangEvidence(lang: .ta, prob: 0.72, ms: 1200, source: .ai), current: .hi, fallback: .hi, listening: true, decide: early)
         #expect(first == .confirming(.ta))
         let second = c.add(LangEvidence(lang: .ta, prob: 0.74, ms: 1500, source: .ai), current: .hi, fallback: .hi, listening: true, decide: early)
-        #expect(second == .switchTo(.ta, midSentence: true))
+        #expect(second == .confirming(.ta))
         // Two readings that disagree confirm nothing.
         var split = LanguageConfirmer()
         _ = split.add(LangEvidence(lang: .ta, prob: 0.8, ms: 1200, source: .ai), current: .hi, fallback: .hi, listening: true, decide: early)
@@ -246,22 +246,28 @@ struct LanguageDecisionTests {
         let host = FakeHost()
         live.host = host
         live.begin()
+        // v9: never on two words; a sentence with three words that carry meaning switches.
         live.interim("ரமேஷுக்கு இரண்டு")
+        #expect(host.switched.isEmpty)
+        live.interim("ரமேஷுக்கு இரண்டு கிலோ அரிசி")
         #expect(host.switched == [FakeHost.Switch(lang: .ta, midSentence: true)])
         #expect(live.note == LangNote(lang: .ta, confirmed: true))
     }
 
-    @Test func anUnsureProbeIsShownAndTheEndGivesTheDefault() {
+    @Test func anUnsureProbeShowsNothingAndTheEndGivesTheDefault() {
         let live = LiveSession(engine: engine, server: Server())
         let host = FakeHost()
         live.host = host
         live.begin()
         live.langHeard(.bn, prob: 0.6, ms: 2500)
-        #expect(live.note == LangNote(lang: .bn, confirmed: false))
+        // v9c: a language only suspected shows no hint (it flickered "मराठी…" on Hindi audio); only a switch shows one.
+        let note = live.note
+        #expect(note == nil)
         #expect(host.switched.isEmpty)
-        // Still not confirmed when the sentence ends, with another language heard: the default language (English here).
+        // Still not confirmed when the sentence ends: v9 never switches on a short sentence, and English needs two full
+        // English sentences and a sure AI reading.
         live.finish(text: "Ramesh ko 200", wordLang: .hi, aiLang: nil, aiProb: nil)
-        #expect(host.switched == [FakeHost.Switch(lang: .en, midSentence: false)])
+        #expect(host.switched.isEmpty)
     }
 
     @Test func aChipTapPinsAHintAndListeningGoesOn() throws {

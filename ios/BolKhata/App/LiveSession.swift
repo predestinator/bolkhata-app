@@ -19,6 +19,12 @@ protocol LiveHost: AnyObject {
     func confirmLanguage(_ lang: Lang, midSentence: Bool) -> Bool
     /// The owner pinned or unpinned a chip: read the words again with the hints.
     func hintsChanged()
+    /// The customers' names as words (lower case): a name alone never switches the language (v9).
+    var nameWords: Set<String> { get }
+}
+
+extension LiveHost {
+    var nameWords: Set<String> { [] }
 }
 
 /// Which language is being listened for, shown quietly on the stage in its own name: being confirmed, or switched to.
@@ -29,12 +35,9 @@ struct LangNote: Hashable, Sendable {
 
 /// Collects the evidence about the spoken language and decides, with the engine's langDecision, when to switch the app
 /// (src/live.js). Script evidence is near-certain for languages with a script of their own; one AI reading counts when it
-/// is sure enough (the app asks for 0.85 after a second of speech), and two AI readings that agree at 0.7 or more count
-/// too, so the app follows the owner within the first seconds; words need two agreeing sentences. Not confirmed by the
-/// end of the sentence while another language was in the air: the owner's default language.
+/// is sure enough (the app asks for 0.85 after a second of speech), so the app follows the owner within the first
+/// seconds; words need two agreeing sentences. Not confirmed by the end of the sentence while another language was in the air: the owner's default language.
 struct LanguageConfirmer: Equatable, Sendable {
-    /// Two AI readings (the language probe, partial AI listening) that agree at this or more confirm their language.
-    static let agreeProb = 0.7
     enum Outcome: Equatable, Sendable {
         case none
         /// Not settled; this language (not the app's) is being listened for.
@@ -91,23 +94,10 @@ struct LanguageConfirmer: Equatable, Sendable {
         return out
     }
 
-    /// The last two AI readings agree, both sure enough, and no script reading after them says otherwise.
-    private var agreeing: Lang? {
-        let ai = evidence.indices.filter { evidence[$0].source == .ai }
-        guard ai.count >= 2 else { return nil }
-        let a = evidence[ai[ai.count - 2]], b = evidence[ai[ai.count - 1]]
-        guard a.lang == b.lang, a.prob >= Self.agreeProb, b.prob >= Self.agreeProb else { return nil }
-        let contradicted = evidence[(ai[ai.count - 1] + 1)...].contains { $0.source == .script && $0.lang != b.lang }
-        return contradicted ? nil : b.lang
-    }
-
     @MainActor
     private mutating func settle(final: Bool, current: Lang, fallback: Lang, listening: Bool, decide: Decide) -> Outcome {
-        if let l = agreeing, l != current {
-            evidence = []
-            foreign = false
-            return .switchTo(l, midSentence: !final && listening)
-        }
+        // v9: no shortcut on two AI readings at 0.7 (it flipped a Hindi speaker to Marathi and English); one reading of
+        // 0.85 or more, a script of its own, or words decide, and the gate has the last word.
         guard let d = decide(evidence, current, fallback, final) else { return .none }
         if d.switches && d.lang != current && (d.confirmed || (final && foreign)) {
             evidence = []
@@ -145,6 +135,8 @@ final class LiveSession {
     @ObservationIgnored private var aiFor = ""
     @ObservationIgnored private var started: Date?
     @ObservationIgnored private(set) var confirmer = LanguageConfirmer()
+    /// v9: whether a language the confirmer heard is enough to switch the whole app.
+    @ObservationIgnored private(set) var gate = LanguageGate()
     @ObservationIgnored private var lastSuggest: ContinuousClock.Instant?
     @ObservationIgnored private var suggestTask: Task<Void, Never>?
     @ObservationIgnored private var aiTask: Task<Void, Never>?
@@ -310,7 +302,7 @@ final class LiveSession {
 
     // MARK: - Language confirmation
 
-    /// One AI reading counts at this or more, after this much speech (two agreeing readings need only 0.7).
+    /// One AI reading counts at this or more, after this much speech.
     static let sureProb = 0.85
     static let sureAfterMs = 1000.0
 
@@ -330,32 +322,55 @@ final class LiveSession {
 
     private func add(_ e: LangEvidence) {
         guard let host else { return }
-        apply(confirmer.add(e, current: host.lang, fallback: host.fallbackLang, listening: host.isListeningNow, decide: decide()))
+        let best = bestAI(with: e)
+        let out = confirmer.add(e, current: host.lang, fallback: host.fallbackLang, listening: host.isListeningNow, decide: decide())
+        apply(out, text: text, best: best, observed: false)
+    }
+
+    /// The surest AI reading of each language in this sentence so far.
+    private func bestAI(with e: LangEvidence?) -> [Lang: Double] {
+        var best: [Lang: Double] = [:]
+        for x in confirmer.evidence + (e.map { [$0] } ?? []) where x.source == .ai { best[x.lang] = max(best[x.lang] ?? 0, x.prob) }
+        return best
+    }
+
+    /// A finished sentence that cannot settle the language now: it still counts for the gate.
+    func observe(text words: String) {
+        gate.observe(words, names: host?.nameWords ?? [])
     }
 
     /// The sentence is over (spoken, not typed): settles the language. Returns the language switched to, or nil.
     @discardableResult
     func finish(text words: String, wordLang: Lang?, aiLang: Lang?, aiProb: Double?) -> Lang? {
         guard let host else { return nil }
+        gate.observe(words, names: host.nameWords)
+        var best = bestAI(with: nil)
+        if let aiLang, let aiProb { best[aiLang] = max(best[aiLang] ?? 0, aiProb) }
         let ms = started == nil ? 2000 : elapsedMs
         let out = confirmer.finish(text: words, wordLang: wordLang, aiLang: aiLang, aiProb: aiProb, ms: ms, current: host.lang,
                                    fallback: host.fallbackLang, decide: decide())
         started = nil
-        if case .switchTo(let l, _) = out { return apply(out) ? l : nil }
+        if case .switchTo(let l, _) = out, apply(out, text: words, best: best, observed: true) { return l }
         if note?.confirmed == false { show(nil) }
         return nil
     }
 
     @discardableResult
-    private func apply(_ out: LanguageConfirmer.Outcome) -> Bool {
+    private func apply(_ out: LanguageConfirmer.Outcome, text words: String, best: [Lang: Double], observed: Bool) -> Bool {
         switch out {
         case .none:
             return false
-        case .confirming(let l):
-            show(LangNote(lang: l, confirmed: false))
+        case .confirming:
+            // v9c: no "मराठी…" while a language is only suspected; the hint shows when the language actually changes.
             return false
         case .switchTo(let l, let mid):
-            guard host?.confirmLanguage(l, midSentence: mid) == true else { return false }
+            guard let host else { return false }
+            // v9: never on a short reply; Hindi and Marathi, and English, need more than one sentence's guess.
+            guard gate.allows(l, from: host.lang, text: words, aiProb: best[l], names: host.nameWords, observed: observed) else {
+                log.info("language switch to \(l.rawValue, privacy: .public) held: not enough evidence")
+                return false
+            }
+            guard host.confirmLanguage(l, midSentence: mid) else { return false }
             switchedThisSentence = true
             log.info("language confirmed: \(l.rawValue, privacy: .public)\(mid ? " mid-sentence" : "", privacy: .public)")
             show(LangNote(lang: l, confirmed: true))

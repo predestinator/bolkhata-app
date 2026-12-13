@@ -19,7 +19,8 @@ struct DayEndView: View {
     @State private var fed = false
     @ScaledMetric(relativeTo: .largeTitle) private var sideAmount: CGFloat = 36
     @ScaledMetric(relativeTo: .largeTitle) private var dueAmount: CGFloat = 54
-    @ScaledMetric(relativeTo: .body) private var faceColumn: CGFloat = 84
+    /// v9l: every amount on the receipt is at least 34 pt.
+    @ScaledMetric(relativeTo: .largeTitle) private var lineAmount: CGFloat = 34
 
     /// Everything the receipt shows, worked out once per change to the book rather than on every redraw.
     private struct Printout {
@@ -227,7 +228,11 @@ struct DayEndView: View {
                 Text(verbatim: label).font(.headline.weight(.bold))
                 Spacer(minLength: 8)
                 if up || down {
-                    Text(verbatim: amount).font(.title2.weight(.heavy)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.6)
+                    Text(verbatim: amount)
+                        .font(.system(size: lineAmount, weight: .heavy, design: .rounded))
+                        .monospacedDigit()
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.6)
                 }
             }
             .foregroundStyle(up ? Theme.credit : down ? Theme.payment : Theme.inkSoft)
@@ -239,49 +244,22 @@ struct DayEndView: View {
         .accessibilityLabel(Text(verbatim: say))
     }
 
-    /// The faces of everyone who paid today, with what they paid.
+    /// The faces of everyone who paid today, with what they paid, and Receipt (and Remind while they still owe).
     private func payers(_ s: DayEnd, _ w: DayEndWords) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 16) {
             Text(verbatim: w.payers).font(.headline).foregroundStyle(Theme.inkSoft).accessibilityAddTraits(.isHeader)
             if s.payers.isEmpty {
                 Text(verbatim: L10n.t(.deNoPay, lang)).font(.body.weight(.medium)).foregroundStyle(Theme.inkSoft)
             } else {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: faceColumn), spacing: 8, alignment: .top)], alignment: .leading, spacing: 14) {
-                    ForEach(s.payers) { payer($0) }
-                    if s.payerCount > s.payers.count {
-                        Text(verbatim: L10n.more(s.payerCount - s.payers.count, lang))
-                            .font(.headline.weight(.bold))
-                            .foregroundStyle(Theme.inkSoft)
-                            .frame(maxWidth: .infinity, minHeight: 64)
-                    }
+                ForEach(s.payers) { person($0, kind: .payment, share: nil) }
+                if s.payerCount > s.payers.count {
+                    Text(verbatim: L10n.more(s.payerCount - s.payers.count, lang))
+                        .font(.headline.weight(.bold))
+                        .foregroundStyle(Theme.inkSoft)
                 }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private func payer(_ p: DayEnd.Person) -> some View {
-        let name = p.displayName(lang)
-        let say = "\(name) \(Money.inr(p.amount))"
-        return Button { open(p, say) } label: {
-            VStack(spacing: 4) {
-                face(p, size: 64)
-                Text(verbatim: name.split(separator: " ").first.map(String.init) ?? name)
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(Theme.ink)
-                    .lineLimit(1)
-                Text(verbatim: Money.inr(p.amount))
-                    .font(.headline.weight(.heavy))
-                    .monospacedDigit()
-                    .foregroundStyle(Theme.payment)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.6)
-            }
-            .frame(maxWidth: .infinity)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(PunchStyle())
-        .accessibilityLabel(Text(verbatim: say))
     }
 
     /// The (up to three) customers who took the most credit today, each with a bar against the biggest.
@@ -292,38 +270,49 @@ struct DayEndView: View {
             if s.takers.isEmpty {
                 Text(verbatim: L10n.t(.deNoCredit, lang)).font(.body.weight(.medium)).foregroundStyle(Theme.inkSoft)
             } else {
-                ForEach(s.takers) { taker($0, share: $0.amount / most) }
+                ForEach(s.takers) { person($0, kind: .credit, share: $0.amount / most) }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private func taker(_ p: DayEnd.Person, share: Double) -> some View {
+    /// One customer on the receipt: face, name, what they paid or took today (with a bar against the biggest for credit),
+    /// and under it Remind (while they owe) and Receipt (their newest entry).
+    private func person(_ p: DayEnd.Person, kind: EntryKind, share: Double?) -> some View {
         let name = p.displayName(lang)
         let say = "\(name) \(Money.inr(p.amount))"
-        return Button { open(p, say) } label: {
-            HStack(spacing: 12) {
-                face(p, size: 50)
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(verbatim: name).font(.headline.weight(.bold)).foregroundStyle(Theme.ink).lineLimit(1)
-                    GeometryReader { g in
-                        Capsule().fill(Theme.credit).frame(width: max(8, g.size.width * min(1, share)), height: 8)
+        let c = model.ledger.customer(id: p.id)
+        return VStack(alignment: .leading, spacing: 10) {
+            Button { open(p, say) } label: {
+                HStack(spacing: 12) {
+                    face(p, size: 56)
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(verbatim: name).font(.title3.weight(.bold)).foregroundStyle(Theme.ink).lineLimit(1)
+                        if let share {
+                            GeometryReader { g in
+                                Capsule().fill(Theme.credit).frame(width: max(8, g.size.width * min(1, share)), height: 8)
+                            }
+                            .frame(height: 8)
+                            .accessibilityHidden(true)
+                        }
                     }
-                    .frame(height: 8)
-                    .accessibilityHidden(true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    Text(verbatim: Money.inr(p.amount))
+                        .font(.system(size: lineAmount, weight: .heavy, design: .rounded))
+                        .monospacedDigit()
+                        .foregroundStyle(Theme.color(for: kind))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.6)
+                        .layoutPriority(1)
                 }
-                Text(verbatim: Money.inr(p.amount))
-                    .font(.title3.weight(.heavy))
-                    .monospacedDigit()
-                    .foregroundStyle(Theme.credit)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.6)
-                    .layoutPriority(1)
+                .contentShape(Rectangle())
             }
-            .contentShape(Rectangle())
+            .buttonStyle(PunchStyle())
+            .accessibilityLabel(Text(verbatim: say))
+            if let c {
+                SendButtons(customerId: c.id, name: name, balance: c.balance, hasEntry: !c.entries.isEmpty, style: .wide)
+            }
         }
-        .buttonStyle(PunchStyle())
-        .accessibilityLabel(Text(verbatim: say))
     }
 
     /// Everything owed at the close, the largest number on the receipt.

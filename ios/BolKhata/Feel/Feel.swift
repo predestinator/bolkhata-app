@@ -2,8 +2,8 @@ import AVFAudio
 import CoreHaptics
 import Foundation
 
-/// The ticket machine's feel: a conductor's "katta-katta" double punch, a soft tick, a bright chime on save,
-/// a low thud on cancel. Haptics come from Core Haptics; sounds are synthesized at launch, no audio files.
+/// The ticket machine's feel: a conductor's "katta-katta" double punch, a soft wooden "tak" as each piece of a deal
+/// locks, a stamp and a bright upward "zap" on save, a low thud on cancel. Haptics come from Core Haptics; sounds are synthesized at launch, no audio files.
 @MainActor
 final class Feel {
     enum Cue { case punch, tick, ok, no }
@@ -16,6 +16,11 @@ final class Feel {
     func play(_ cue: Cue) {
         if hapticsOn { haptics.play(cue) }
         if soundOn { sounds.play(cue) }
+    }
+
+    /// The sound alone (v9k: the talk button makes its own clicks in Core Haptics).
+    func sound(_ cue: Cue, enabled: Bool) {
+        if enabled { sounds.play(cue) }
     }
 
     func prepare() {
@@ -83,11 +88,11 @@ private final class Haptics {
         switch cue {
         case .punch: // katta-katta: two hard, sharp strikes
             [transient(0, intensity: 1.0, sharpness: 1.0), transient(0.095, intensity: 0.85, sharpness: 0.9)]
-        case .tick:
-            [transient(0, intensity: 0.45, sharpness: 0.6)]
-        case .ok: // punch, then a soft swell under the chime
-            [transient(0, intensity: 1.0, sharpness: 1.0), transient(0.095, intensity: 0.85, sharpness: 0.9),
-             continuous(0.18, duration: 0.22, intensity: 0.35, sharpness: 0.2)]
+        case .tick: // tak: light and crisp
+            [transient(0, intensity: 0.5, sharpness: 0.75)]
+        case .ok: // the stamp lands (heavy, dull), then the zap (sharp) and a short success swell
+            [transient(0, intensity: 1.0, sharpness: 0.3), transient(0.07, intensity: 0.9, sharpness: 1.0),
+             continuous(0.12, duration: 0.18, intensity: 0.4, sharpness: 0.5)]
         case .no: // a low, dull thud
             [transient(0, intensity: 0.8, sharpness: 0.1), continuous(0.01, duration: 0.09, intensity: 0.4, sharpness: 0.05)]
         }
@@ -179,17 +184,37 @@ enum Synth {
             strike(into: &out, at: 0, pitch: 1.0, level: 1)
             strike(into: &out, at: 0.095, pitch: 0.92, level: 0.85)
         case .tick:
-            out = [Float](repeating: 0, count: Int(0.03 * rate))
+            // tak: a small wood block, a hollow body note with a brighter knock and a click of noise on top.
+            out = [Float](repeating: 0, count: Int(0.05 * rate))
+            var seed: UInt32 = 0x2545F491
             for i in out.indices {
                 let t = Double(i) / rate
-                out[i] = Float(0.35 * sin(2 * .pi * 2600 * t) * exp(-t / 0.004))
+                seed = seed &* 1_664_525 &+ 1_013_904_223
+                let noise = Double(Int32(bitPattern: seed)) / Double(Int32.max)
+                let body = 0.55 * sin(2 * .pi * 1180 * t) * exp(-t / 0.007)
+                let knock = 0.25 * sin(2 * .pi * 2650 * t) * exp(-t / 0.003)
+                out[i] = Float((body + knock + 0.3 * noise * exp(-t / 0.0012)) * 0.6)
             }
         case .ok:
-            out = [Float](repeating: 0, count: Int(0.9 * rate))
-            strike(into: &out, at: 0, pitch: 1.0, level: 0.8)
-            strike(into: &out, at: 0.095, pitch: 0.92, level: 0.7)
-            tone(into: &out, at: 0.2, frequency: 1318.5, duration: 0.5, level: 0.35)
-            tone(into: &out, at: 0.34, frequency: 1975.5, duration: 0.55, level: 0.3)
+            // The stamp: a dull thump with a click; then the zap, a quick upward sweep, and a short bright tail.
+            out = [Float](repeating: 0, count: Int(0.6 * rate))
+            var seed: UInt32 = 0x68E31DA4
+            var phase = 0.0
+            for i in out.indices {
+                let t = Double(i) / rate
+                seed = seed &* 1_664_525 &+ 1_013_904_223
+                let noise = Double(Int32(bitPattern: seed)) / Double(Int32.max)
+                var v = 0.9 * sin(2 * .pi * 105 * t) * exp(-t / 0.035) + 0.4 * noise * exp(-t / 0.004)
+                let z = t - 0.06
+                if z >= 0 && z < 0.2 {
+                    let f = 520 * pow(5.2, min(1, z / 0.11))
+                    phase += 2 * .pi * f / rate
+                    let env = min(1, z / 0.004) * exp(-z / 0.07)
+                    v += 0.5 * sin(phase) * env + 0.15 * sin(2 * phase) * env
+                }
+                out[i] = Float(v)
+            }
+            tone(into: &out, at: 0.17, frequency: 2637, duration: 0.35, level: 0.22)
         case .no:
             out = [Float](repeating: 0, count: Int(0.35 * rate))
             for i in out.indices {

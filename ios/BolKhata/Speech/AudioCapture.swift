@@ -71,12 +71,15 @@ final class AudioCapture: @unchecked Sendable {
             try engine.start()
         } catch {
             input.removeTap(onBus: 0)
+            blog("error.audio.engineStart", .error, ["error": "\(error)", "route": Self.routeSummary()])
             throw error
         }
         lock.withLock {
             running = true
             hardware = format
         }
+        blog("audio.engineStart", .info, ["rate": format.sampleRate, "channels": Int(format.channelCount), "metering": metering,
+                                          "route": Self.routeSummary()])
     }
 
     /// The recognizer that gets the microphone from now on, after any audio held since `park`. nil: none (recording or
@@ -102,6 +105,10 @@ final class AudioCapture: @unchecked Sendable {
     /// The recorder for AI listening from now on (a new one per sentence).
     func setRecorder(_ recorder: UtteranceRecorder?) { router.set(recorder: recorder) }
 
+    /// The live stream's tap (v9c): every buffer while not muted, kept across recognizer changes and engine restarts
+    /// until set to nil.
+    func setStream(_ tap: StreamTap?) { router.set(stream: tap) }
+
     /// While the app speaks, the microphone's audio is dropped, so the app never hears itself (only its loudness is
     /// measured, marked as muted).
     func setMuted(_ on: Bool) { router.setMuted(on) }
@@ -121,6 +128,35 @@ final class AudioCapture: @unchecked Sendable {
         guard wasRunning else { return }
         engine.inputNode.removeTap(onBus: 0)
         engine.stop()
+        blog("audio.engineStop")
+    }
+
+    // MARK: - Logging
+
+    /// Inputs and outputs of the audio route now, e.g. "MicrophoneBuiltIn>Speaker".
+    static func routeSummary() -> String {
+        let r = AVAudioSession.sharedInstance().currentRoute
+        return r.inputs.map(\.portType.rawValue).joined(separator: ",") + ">" + r.outputs.map(\.portType.rawValue).joined(separator: ",")
+    }
+
+    /// Interruptions, route changes and media-server resets of the shared audio session, as log events. Once, at launch.
+    static func observeSessionForLog() {
+        let center = NotificationCenter.default
+        center.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: nil) { note in
+            let type = (note.userInfo?[AVAudioSessionInterruptionTypeKey] as? NSNumber)?.uintValue ?? 0
+            let options = (note.userInfo?[AVAudioSessionInterruptionOptionKey] as? NSNumber)?.uintValue ?? 0
+            let reason = (note.userInfo?[AVAudioSessionInterruptionReasonKey] as? NSNumber)?.uintValue ?? 0
+            blog("audio.interruption", .warn, ["began": type == AVAudioSession.InterruptionType.began.rawValue,
+                                               "shouldResume": options & AVAudioSession.InterruptionOptions.shouldResume.rawValue != 0,
+                                               "reason": Int(reason)])
+        }
+        center.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: nil) { note in
+            let reason = (note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? NSNumber)?.uintValue ?? 0
+            blog("audio.route", .info, ["reason": Int(reason), "route": AudioCapture.routeSummary()])
+        }
+        center.addObserver(forName: AVAudioSession.mediaServicesWereResetNotification, object: nil, queue: nil) { _ in
+            blog("audio.mediaReset", .error)
+        }
     }
 
     // Static and nonisolated so the closure is not tied to any actor; it runs on the audio thread.
@@ -151,6 +187,7 @@ private final class TapRouter: @unchecked Sendable {
     private var heldMs = 0.0
     private var replay: [AVAudioPCMBuffer] = []
     private var recorder: UtteranceRecorder?
+    private var stream: StreamTap?
     private var muted = false
     private var metering = false
     private var frames: [EnergyFrame] = []
@@ -177,6 +214,8 @@ private final class TapRouter: @unchecked Sendable {
     }
 
     func set(recorder r: UtteranceRecorder?) { lock.withLock { recorder = r } }
+
+    func set(stream s: StreamTap?) { lock.withLock { stream = s } }
 
     func set(consumer c: Consumer?) {
         lock.withLock {
@@ -241,6 +280,7 @@ private final class TapRouter: @unchecked Sendable {
             if frames.count > Self.maxFrames { frames.removeFirst(frames.count - Self.maxFrames) }
         }
         let rec = recorder
+        let live = stream
         let cons = consumer
         let holding = parking
         var flush: [AVAudioPCMBuffer] = []
@@ -256,6 +296,7 @@ private final class TapRouter: @unchecked Sendable {
         }
         lock.unlock()
         rec?.append(buffer)
+        live?.append(buffer)
         guard !holding, let cons else { return }
         for b in flush { Self.deliver(b, to: cons) }
         Self.deliver(buffer, to: cons)
@@ -433,6 +474,42 @@ final class UtteranceRecorder: @unchecked Sendable {
         var out = Data(header)
         out.append(pcm)
         return out
+    }
+}
+
+/// The live stream's audio (v9c): each microphone buffer converted to 16 kHz mono 16-bit PCM and cut into 100 ms frames
+/// (PCMFramer), handed to `onFrame` on the audio thread. A lock guards the converter and the framer.
+final class StreamTap: @unchecked Sendable {
+    private let lock = NSLock()
+    private let target: AVAudioFormat
+    private var conversion: Conversion?
+    private var sourceFormat: AVAudioFormat?
+    private var framer = PCMFramer()
+    private let onFrame: @Sendable (Data) -> Void
+
+    init?(onFrame: @escaping @Sendable (Data) -> Void) {
+        guard let target = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: Double(PCMFramer.sampleRate), channels: 1,
+                                         interleaved: true) else { return nil }
+        self.target = target
+        self.onFrame = onFrame
+    }
+
+    /// Audio thread.
+    func append(_ buffer: AVAudioPCMBuffer) {
+        guard buffer.frameLength > 0 else { return }
+        lock.lock()
+        if conversion == nil || sourceFormat != buffer.format {
+            conversion = AVAudioConverter(from: buffer.format, to: target).map { Conversion(converter: $0, format: target) }
+            sourceFormat = buffer.format
+            framer.reset()
+        }
+        var frames: [Data] = []
+        if let out = conversion?.convert(buffer), let samples = out.int16ChannelData?[0] {
+            let n = Int(out.frameLength)
+            if n > 0 { frames = framer.push(Data(bytes: samples, count: n * 2)) }
+        }
+        lock.unlock()
+        for f in frames { onFrame(f) }
     }
 }
 
