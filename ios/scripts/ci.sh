@@ -40,7 +40,7 @@ UDID="$(xcrun simctl list devices available -j | node -e '
     const ver = (k) => (k.split("iOS-")[1] || "0").split("-").map(Number);
     const cmp = (a, b) => { const x = ver(a), y = ver(b); for (let i = 0; i < 3; i++) { if ((x[i] || 0) !== (y[i] || 0)) return (y[i] || 0) - (x[i] || 0); } return 0; };
     for (const rt of Object.keys(all).filter((k) => k.includes("SimRuntime.iOS")).sort(cmp)) {
-      const d = all[rt].find((x) => x.isAvailable && /^iPhone/.test(x.name));
+      const d = all[rt].find((x) => x.isAvailable && (/iPhone/.test(x.deviceTypeIdentifier || "") || /^iPhone/.test(x.name)));
       if (d) { console.error(`${d.name} on ${rt}`); console.log(d.udid); return; }
     }
     process.exit(1);
