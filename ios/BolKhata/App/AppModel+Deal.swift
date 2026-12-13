@@ -212,6 +212,16 @@ extension AppModel {
         if DealFeedback.cue(snap.allEvents) == .tick { play(.tick) }
         streamSnapshotChanged(snap)
         guard final else { return }
+        // v9f: a question is asked of the server at once (/api/ask), also while a card waits; it never queues behind the
+        // saves and speech before it. The waiting card stays in the bottom half, the answer fills the top.
+        if let q = DealAnswer.question(in: snap) {
+            promptTask?.cancel()
+            let who = snap.answer?.whoId.map { [$0] } ?? []
+            Task { [weak self] in
+                guard let self else { return }
+                await self.answer(q, lang: self.lang, mentioned: who)
+            }
+        }
         afterwards { [weak self] in await self?.effects(snap) }
     }
 
@@ -227,11 +237,8 @@ extension AppModel {
     private func effects(_ snap: DealSnapshot) async {
         if let e = DealFeedback.toSave(snap, already: savedKeys) { await saveDeal(e) }
         if let c = snap.command, c.intent == "undo" { await undo(lang) }
-        if snap.state == "answer", let q = snap.question ?? snap.answer?.question {
-            promptTask?.cancel()
-            await answer(q, lang: lang, mentioned: snap.answer?.whoId.map { [$0] } ?? [])
-            return
-        }
+        // A question is answered from `show`; the card's own question waits until the owner speaks again.
+        if DealAnswer.question(in: snap) != nil { return }
         schedulePrompt(snap)
     }
 
@@ -285,5 +292,16 @@ extension AppModel {
             printedOrderId = id
             printed()
         }
+    }
+}
+
+/// v9f: whether a final snapshot asks a question of the book ("aaj kitni bikri hui?"). The session answers with state
+/// 'answer' and `answer` set, also while a deal is open (its card stays ready). Pure, so it is tested.
+enum DealAnswer {
+    /// The question to send to /api/ask, or nil when the snapshot is no question.
+    static func question(in snap: DealSnapshot) -> String? {
+        guard snap.state == "answer" || snap.answer != nil else { return nil }
+        let q = (snap.question ?? snap.answer?.question ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return q.isEmpty ? nil : q
     }
 }

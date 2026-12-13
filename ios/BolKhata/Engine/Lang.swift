@@ -112,4 +112,16 @@ enum Lang: String, Codable, CaseIterable, Identifiable, Sendable {
         }
         return counts.max { $0.value < $1.value }?.key
     }
+
+    /// Mostly Devanagari letters (Hindi or Marathi): more Devanagari letters than Latin ones (v9f). Digits, spaces and
+    /// punctuation do not count.
+    static func isDevanagari(_ text: String) -> Bool {
+        var devanagari = 0, latin = 0
+        for scalar in text.unicodeScalars {
+            let v = scalar.value
+            if v >= 0x0900, v < 0x0980, scalar.properties.isAlphabetic { devanagari += 1 }
+            else if scalar.isASCII, scalar.properties.isAlphabetic { latin += 1 }
+        }
+        return devanagari > 0 && devanagari > latin
+    }
 }

@@ -387,17 +387,17 @@ struct SetupFlowTests {
         #expect(f.phase == .asking(.owner, again: false))
     }
 
-    @Test func silenceAsksAgainOnceThenMovesOn() {
+    @Test func silenceAsksAgainOnceThenOffersTyping() {
         var f = SetupFlow(languageSettled: true)
         let once = f.hear(SetupFlow.Answer(text: ""))
         let again = f.phase
-        _ = f.hear(SetupFlow.Answer(text: "  "))
-        let skipped = f.phase
-        f.advance()
+        let twice = f.hear(SetupFlow.Answer(text: "  "))
+        let still = f.phase
         #expect(once.isEmpty)
         #expect(again == .asking(.shop, again: true))
-        #expect(skipped == .skipped(.shop))
-        #expect(f.phase == .asking(.owner, again: false))
+        // v9f: silence twice brings up the typed field; the question is still being asked.
+        #expect(twice == [.type(.shop)])
+        #expect(still == .asking(.shop, again: true))
     }
 
     @Test func laterSkipsAndNahiGoesBack() {
@@ -490,7 +490,8 @@ struct LangPickTests {
 
     @Test func aNameAloneIsUnclear() {
         #expect(LangPick.from(text: "Ganesh Kirana", aiLang: nil, aiProb: nil, wordLang: nil) == .unsure)
-        #expect(LangPick.from(text: "गणेश किराना", aiLang: .mr, aiProb: 0.5, wordLang: .hi) == .unsure)
+        // v9f: Devanagari is Hindi unless Marathi is heard (a listener only 0.5 sure of Marathi is not).
+        #expect(LangPick.from(text: "गणेश किराना", aiLang: .mr, aiProb: 0.5, wordLang: .hi) == .sure(.hi))
         #expect(LangPick.from(text: "Ganesh General Store", aiLang: .hi, aiProb: 0.5, wordLang: .en) == .unsure)
     }
 }

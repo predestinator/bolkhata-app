@@ -749,28 +749,37 @@ final class AppModel {
     }
 
     /// v9c: set-up's answer from the live stream's final words, taken at once (the phone's pause and /api/listen are not
-    /// waited for). "Baad mein" is read by SetupFlow from these words as from any.
+    /// waited for). "Baad mein" is read by SetupFlow from these words as from any. v9f: the next final after each
+    /// question is that question's answer, also when the pause already ended listening and /api/listen is still working.
     func takeOnboardingAnswer(_ text: String, lang heard: Lang?, prob: Double?) async {
-        guard owner == .onboarding, listening == .listening else { return }
+        guard owner == .onboarding, listening != .idle, onceContinuation != nil else { return }
         let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !words.isEmpty else { return }
+        let wasListening = listening == .listening
         silenceTask?.cancel()
         watchTask?.cancel()
         stopEarlyWork()
         listening = .thinking
         closeStream()
-        _ = await speech.stop()
-        guard listening == .thinking else { return }
+        // Still recording: stop it. Otherwise finishListening already did, and gives way once this answer is in.
+        if wasListening { _ = await speech.stop() }
+        guard listening == .thinking, onceContinuation != nil else { return }
         listening = .idle
         liveText = words
         resumeOnce(Spoken(text: words, lang: LanguageSwitch.confident(lang: heard?.rawValue, prob: prob), heardLang: heard, prob: prob))
     }
 
-    /// Onboarding: listen to one answer and return it (empty text when nothing was heard).
+    /// Set-up waits this long for a first word before the answer counts as silence (v9f).
+    nonisolated static let setupSilence: Duration = .seconds(10)
+
+    /// Onboarding: listen afresh for one answer and return it (empty text after `setupSilence` with nothing heard).
     func listenOnce() async -> Spoken {
         resumeOnce(Spoken(text: "", lang: nil))
+        // A listen left over from an earlier turn ends first: every question starts clean (v9f).
+        if listening != .idle { await cancelListening() }
         await startListening(owner: .onboarding)
         guard listening == .listening else { return Spoken(text: "", lang: nil) }
+        if liveText.isEmpty { armSilence(waitingForFirstWord: true, after: Self.setupSilence) }
         return await withCheckedContinuation { (c: CheckedContinuation<Spoken, Never>) in onceContinuation = c }
     }
 
