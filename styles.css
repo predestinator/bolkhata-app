@@ -958,3 +958,99 @@ body[data-view=order] .stage[data-mode=say] { display: none }
 .ob-kb { display: flex; align-items: center; justify-content: center; gap: var(--s3); width: 100%; max-width: 1080px; margin: 0 auto; min-height: 64px; font-size: 20px; font-weight: 800 }
 .ob-kb svg { width: 30px; height: 30px }
 .onboard[data-phase=hello] .ob-kb { display: none }
+
+/* ---------- home: the board (src/board.js), as on the iOS app ---------- */
+.k9-credit { --kc: var(--out) } .k9-payment { --kc: var(--in) } .k9-order { --kc: var(--blue) } .k9-none { --kc: var(--mute) }
+body[data-view=home] { padding-bottom: calc(var(--dock) + env(safe-area-inset-bottom)) }
+body[data-view=home] .view { padding: 0 }
+.b9 { display: grid; grid-template-rows: 55fr 45fr auto; height: calc(100dvh - var(--top) - var(--dock) - env(safe-area-inset-bottom)); min-height: 520px; max-width: 760px; margin: 0 auto }
+.b9-top { position: relative; display: grid; grid-template-rows: 40px 1fr; min-height: 0; overflow: hidden }
+.b9-line { width: 100%; height: 40px; display: block }
+.b9-line path { fill: none; stroke: var(--accent); stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; opacity: var(--lv, .25); vector-effect: non-scaling-stroke; transition: opacity .2s }
+.b9-line.held path { stroke: var(--accent-deep); stroke-width: 4 }
+.b9-face { display: flex; flex-direction: column; justify-content: center; gap: var(--s4); padding: 0 var(--s4) var(--s3); min-height: 0; overflow-y: auto; animation: b9in .16s ease-out }
+.b9-bottom { min-height: 0; padding: var(--s2) var(--s4); display: flex; align-items: stretch }
+.b9-name { font-size: var(--t-l); font-weight: 800; line-height: 1.2; overflow-wrap: anywhere }
+.b9-disc { width: 64px; height: 64px; border-radius: 50%; flex: none; display: grid; place-items: center; background: var(--accent-soft); color: var(--accent-text); font-size: 32px; font-weight: 800; line-height: 1 }
+.b9-disc.big { width: 80px; height: 80px; font-size: 40px }
+.b9-disc.ghost { background: var(--sunk) }
+
+/* the deal building as pictures */
+.b9-ask { margin: 0; font-size: var(--t-xl); font-weight: 800; line-height: 1.2; text-align: center }
+.b9-slots { display: grid; grid-template-columns: minmax(0, 1.3fr) auto minmax(0, 1.4fr); align-items: center; gap: var(--s3) }
+.b9-slot { display: flex; align-items: center; gap: var(--s3); min-height: 80px; padding: var(--s2); border-radius: var(--r-m); min-width: 0 }
+.b9-kind { flex-direction: column; justify-content: center; gap: 0; color: var(--kc); font-weight: 800; font-size: var(--t-m) }
+.b9-kind .ic { width: 44px; height: 44px; stroke-width: 2.6 }
+.b9-amt { justify-content: flex-end; color: var(--kc) }
+.b9-amt b { font-size: clamp(40px, 11vw, 60px); font-weight: 900; line-height: 1; font-variant-numeric: tabular-nums; white-space: nowrap }
+.ghost-bar { display: block; width: 44px; height: 48px; border-radius: var(--r-s); background: var(--sunk) }
+.ghost-bar.wide { width: 140px; height: 60px }
+.b9-slot.unsure { background: linear-gradient(100deg, transparent 30%, color-mix(in oklab, var(--paper) 80%, transparent) 50%, transparent 70%) var(--sunk); background-size: 250% 100%; animation: b9shim 1.3s linear infinite }
+@keyframes b9shim { from { background-position: 125% 0 } to { background-position: -125% 0 } }
+@keyframes b9in { from { opacity: 0 } }
+
+/* the options under it: big, one tap each */
+.b9-opts { display: grid; gap: var(--s2) }
+.b9-row { display: flex; flex-wrap: wrap; gap: var(--s2) }
+.b9-opt { min-height: 64px; display: inline-flex; align-items: center; gap: var(--s2); padding: var(--s2) var(--s4); border-radius: var(--r-m); background: var(--paper); border: 2px solid var(--line); color: var(--ink); font: inherit; font-size: var(--t-l); font-weight: 800 }
+.b9-opt .b9-disc { width: 44px; height: 44px; font-size: 22px }
+.b9-opt-who { padding-left: var(--s2) }
+.b9-opt-kind { color: var(--kc) }
+.b9-opt-kind .ic { width: 30px; height: 30px; stroke-width: 2.6 }
+.b9-opt-amt { font-variant-numeric: tabular-nums }
+.b9-opt[aria-pressed=true] { border-color: var(--ink); background: var(--sunk) }
+.b9-opt:active { transform: translateY(2px) }
+
+/* an answer, "say that again", "saved" */
+.b9-answer { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--s3); text-align: center }
+.b9-say { font-size: var(--t-xl); font-weight: 800; line-height: 1.25 }
+.b9-big { font-size: clamp(56px, 16vw, 88px); font-weight: 900; line-height: 1; color: var(--kc); font-variant-numeric: tabular-nums }
+.b9-two { flex-direction: row; gap: var(--s6) }
+.b9-two > span { display: flex; align-items: center; gap: var(--s2); color: var(--kc); font-size: var(--t-xl); font-weight: 900 }
+.b9-two .ic { width: 36px; height: 36px }
+.b9-ear, .b9-tick { width: 84px; height: 84px; color: var(--accent) }
+.b9-tick { color: var(--in) }
+
+/* idle: today */
+.b9-idle { display: grid; gap: var(--s4); justify-items: center; text-align: center }
+.b9-today { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--s3) var(--s6) }
+.b9-today > span { display: grid; grid-template-columns: auto auto; align-items: center; column-gap: var(--s2); color: var(--mute); font-size: var(--t-m) }
+.b9-today .ic { grid-row: span 2; width: 32px; height: 32px; color: var(--kc) }
+.b9-today b { font-size: var(--t-xl); color: var(--kc); font-variant-numeric: tabular-nums; text-align: start }
+.b9-problem { margin: 0; font-size: var(--t-l); font-weight: 700 }
+
+/* the final card */
+.b9-card { position: relative; flex: 1; display: flex; animation: b9drop .22s cubic-bezier(.2, .9, .3, 1.2) }
+@keyframes b9drop { from { transform: translateY(-14px); opacity: 0 } }
+.b9-final { flex: 1; display: grid; align-content: center; justify-items: center; gap: var(--s2); padding: var(--s4); border-radius: var(--r-l); background: var(--paper); border: 3px solid var(--kc); color: var(--ink); font: inherit; filter: var(--lift); text-align: center }
+.b9-final:active { transform: scale(.985) }
+.b9-final-who { display: flex; align-items: center; gap: var(--s3) }
+.b9-final-amt { display: flex; align-items: center; gap: var(--s2); color: var(--kc) }
+.b9-final-amt .ic { width: 56px; height: 56px; stroke-width: 2.8 }
+.b9-final-amt b { font-size: clamp(64px, 20vw, 104px); font-weight: 900; line-height: 1; font-variant-numeric: tabular-nums }
+.b9-final-tap { display: inline-flex; align-items: center; gap: var(--s2); color: var(--mute); font-size: var(--t-m); font-weight: 700 }
+.b9-new { color: var(--mute); font-size: var(--t-m) }
+.b9-x { position: absolute; top: var(--s2); right: var(--s2); width: 56px; height: 56px; border-radius: 50%; display: grid; place-items: center; background: var(--sunk); color: var(--ink) }
+.b9-x .ic { width: 30px; height: 30px }
+
+/* the talk button: a raised cap on a darker base; pressing moves the cap down */
+.b9-talk { display: grid; justify-items: center; gap: 2px; padding: var(--s2) 0 var(--s1) }
+.talk { position: relative; width: 108px; height: 108px; padding: 0; border: 0; border-radius: 50%; background: none; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; cursor: pointer }
+.talk-base { position: absolute; inset: 10px 0 0; border-radius: 50%; background: var(--accent-deep); box-shadow: 0 10px 18px rgb(42 30 23 / .28) }
+.talk-cap { position: absolute; inset: 0 0 10px; border-radius: 50%; display: grid; place-items: center; color: var(--accent-ink);
+  background: radial-gradient(circle at 34% 28%, color-mix(in oklab, var(--accent) 55%, #fff) 0, var(--accent) 58%);
+  box-shadow: inset 0 3px 0 rgb(255 255 255 / .35), inset 0 -5px 0 rgb(0 0 0 / .14);
+  transition: transform .14s cubic-bezier(.25, 1.7, .45, 1) }
+.talk-cap .ic { width: 44px; height: 44px; stroke-width: 2.4 }
+.talk.down .talk-cap, .talk.held .talk-cap { transform: translateY(7px); transition-duration: .06s }
+.talk.held .talk-base { box-shadow: 0 0 0 7px color-mix(in oklab, var(--accent) 30%, transparent), 0 6px 10px rgb(42 30 23 / .22) }
+.talk:focus-visible { outline-offset: 6px }
+.b9-hint { margin: 0; min-height: 30px; font-size: var(--t-l); font-weight: 700; color: var(--mute); opacity: 0; transition: opacity .15s }
+.b9-hint.on { opacity: 1 }
+.voicebtn.live { color: var(--accent-text) }
+.voicebtn[aria-pressed=false] { color: var(--mute) }
+@media (prefers-reduced-motion: reduce) {
+  .b9-slot.unsure { animation: none; background: var(--sunk); opacity: .75 }
+  .b9-face, .b9-card { animation: none }
+  .talk-cap, .b9-hint, .b9-line path { transition: none }
+}
