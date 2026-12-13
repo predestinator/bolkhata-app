@@ -23,6 +23,7 @@ that fits in about 45 minutes, ships it with tests, and moves it to Done with th
 
 | Date | Item |
 |---|---|
+| 13 Dec 2026 | Calm and accurate (v8): options from the first word, the card only when the sentence is final and it waits for haan (no auto-save by default), adaptive pauses, Gemini parse when unsure (live: right customer and amount from misspelt speech), barge-in, voice-first onboarding. Web live (bolkhata-LN38TmBGKeHm; 401 unit tests, 29 e2e groups); iOS installed on the iPhone (146 Swift tests) |
 | 13 Dec 2026 | Competition build: split-screen home (understanding and options on top, the action card below), hands-free voice with endpointing and silent restarts, auto-save with a 3-second ring and undo, answers to any question (rules, then Gemini). Web live (bolkhata-DnXSr48ckbbD; 382 unit tests, 28 e2e groups); iOS installed on the iPhone (110 Swift tests) |
 | 12 Dec 2026 | iOS v6 on the owner's iPhone 15 (build 08de99e, bundle com.sahilbhalerao.bolkhata, free team, over Wi-Fi): suggestions while speaking, menu and orders, early language switch with live AI listening, no transcript on screen, big keyboard key |
 | 12 Dec 2026 | WhatsApp Cloud API (3 utility templates, signed webhook, opt-outs, consent per customer, wa.me fallback); reminders link to a tappable https UPI pay page with QR; day-end receipt button on home (321 unit tests, 27-group e2e) |
