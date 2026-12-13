@@ -8,6 +8,11 @@ while read -r lref lsha rref rsha; do
   [ "$lsha" = "$zero" ] && continue
   tmp="$(mktemp -d)/check"
   git worktree add --detach -q "$tmp" "$lsha" || { echo "pre-push: could not check out $lsha"; exit 1; }
+  # the checkout has no node_modules: copy the production dependencies into it (small; removed with the checkout)
+  root="$(git rev-parse --show-toplevel)"
+  for dep in $(cd "$root" && node -p "Object.keys(require('./package.json').dependencies || {}).join(' ')"); do
+    mkdir -p "$tmp/node_modules" && cp -R "$root/node_modules/$dep" "$tmp/node_modules/" 2>/dev/null
+  done
   ( cd "$tmp" && node --test --test-concurrency=1 test/*.test.js > "$log" 2>&1 && node scripts/bundle-engine.mjs --check >> "$log" 2>&1 )
   rc=$?
   git worktree remove --force "$tmp" > /dev/null 2>&1

@@ -287,11 +287,11 @@ test('provider chain and config: Sarvam first, then Gemini, else 503; ai = can l
   try {
     const j = await (await both.form('/api/listen', { lang: 'auto' })).json();
     assert.equal(j.text, 'sarvam heard'); assert.equal(both.up.sarvamCalls, 1); assert.equal(both.up.calls.length, 0, 'Gemini untouched');
-    assert.deepEqual(await (await fetch(both.base + '/api/config')).json(), { server: true, wispr: false, ai: true, gemini: true, tts: true, whatsapp: false });
+    assert.deepEqual(await (await fetch(both.base + '/api/config')).json(), { server: true, wispr: false, ai: true, gemini: true, tts: true, whatsapp: false, stream: true });
   } finally { both.close(); }
   const gem = await rig();
   try {
-    assert.deepEqual(await (await fetch(gem.base + '/api/config')).json(), { server: true, wispr: false, ai: true, gemini: true, tts: false, whatsapp: false });
+    assert.deepEqual(await (await fetch(gem.base + '/api/config')).json(), { server: true, wispr: false, ai: true, gemini: true, tts: false, whatsapp: false, stream: false });
     const tts = await gem.json('/api/tts', { text: 'hello', lang: 'en' });
     assert.equal(tts.status, 503, 'the AI voice needs Sarvam'); assert.deepEqual(await tts.json(), { error: 'no-ai' });
     gem.clean();
@@ -301,7 +301,7 @@ test('provider chain and config: Sarvam first, then Gemini, else 503; ai = can l
     const fd = new FormData(); fd.append('audio', new Blob([WEBM]), 'a.webm');
     const x = await fetch(nb + '/api/listen', { method: 'POST', body: fd });
     assert.equal(x.status, 503); assert.deepEqual(await x.json(), { error: 'no-ai' });
-    assert.deepEqual(await (await fetch(nb + '/api/config')).json(), { server: true, wispr: false, ai: false, gemini: false, tts: false, whatsapp: false });
+    assert.deepEqual(await (await fetch(nb + '/api/config')).json(), { server: true, wispr: false, ai: false, gemini: false, tts: false, whatsapp: false, stream: false });
   } finally { none.close(); }
 });
 
