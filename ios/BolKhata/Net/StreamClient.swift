@@ -403,16 +403,28 @@ final class StreamClient {
         outbox = cont
         cont.yield(.text(start))
         phase = .connecting
+        blog("stream.open", .info, ["gen": gen, "url": url.absoluteString])
         t.resume()
         sendTask = Task { [weak self] in
+            var frames = 0
+            var mark = Date.now
             for await frame in stream {
                 do {
                     try await StreamClient.sendFrame(t, frame)
                 } catch {
+                    blog("stream.sendFail", .warn, ["gen": gen, "framesSinceMark": frames, "error": "\(error)"])
                     self?.ended(gen)
                     return
                 }
-                if case .audio = frame, let self, self.generation == gen { self.queuedAudio = max(0, self.queuedAudio - 1) }
+                if case .audio = frame {
+                    frames += 1
+                    if Date.now.timeIntervalSince(mark) >= 5 {
+                        blog("stream.frames", .debug, ["gen": gen, "sent": frames])
+                        frames = 0
+                        mark = .now
+                    }
+                    if let self, self.generation == gen { self.queuedAudio = max(0, self.queuedAudio - 1) }
+                }
             }
         }
         receiveTask = Task { [weak self] in
@@ -422,6 +434,7 @@ final class StreamClient {
                     guard let self else { return }
                     self.received(frame, gen)
                 } catch {
+                    blog("stream.receiveEnd", .info, ["gen": gen, "error": "\(error)"])
                     self?.ended(gen)
                     return
                 }
@@ -430,7 +443,13 @@ final class StreamClient {
     }
 
     private func received(_ frame: StreamFrame, _ gen: Int) {
-        guard gen == generation, case .text(let text) = frame, let event = StreamEvent.decode(text) else { return }
+        guard gen == generation, case .text(let text) = frame else { return }
+        guard let event = StreamEvent.decode(text) else {
+            // A message this build does not know (held, a newer type): kept raw.
+            blog("stream.other", .info, ["text": text])
+            return
+        }
+        Self.trace(event)
         switch event {
         case .ready:
             backoff.reset()
@@ -451,6 +470,8 @@ final class StreamClient {
         let http = (t.response as? HTTPURLResponse).map(\.statusCode).flatMap { $0 == 101 ? nil : $0 }
         let next = StreamClose.next(code: code, http: http, fatal: fatal, asked: !wanted)
         log.info("stream ended: close \(code ?? 0, privacy: .public) http \(http ?? 0, privacy: .public) -> \(String(describing: next), privacy: .public)")
+        blog("stream.close", next == .stop ? .info : .warn, ["code": code ?? 0, "http": http ?? 0, "fatal": fatal ?? "",
+            "reason": t.closeReason.map { String(decoding: $0, as: UTF8.self) } ?? "", "next": "\(next)"])
         teardown()
         switch next {
         case .stop:
@@ -467,6 +488,7 @@ final class StreamClient {
                 return
             }
             phase = .waiting
+            blog("stream.reconnect", .info, ["wait": wait, "attempt": backoff.attempt])
             retryTask?.cancel()
             retryTask = Task { [weak self] in
                 try? await Task.sleep(for: .seconds(wait))
@@ -489,6 +511,21 @@ final class StreamClient {
         task?.cancel(with: .normalClosure, reason: nil)
         task = nil
         queuedAudio = 0
+    }
+
+    /// Every message from the server, as a log event.
+    private static func trace(_ event: StreamEvent) {
+        switch event {
+        case .ready: blog("stream.ready")
+        case .speech(let start): blog("stream.speech", .debug, ["start": start])
+        case .partial(let seq, let text, let lang): blog("stream.partial", .debug, ["seq": seq, "text": text, "lang": lang ?? ""])
+        case .finalWords(let seq, let text, let lang, let conf):
+            blog("stream.final", .info, ["seq": seq, "text": text, "lang": lang ?? "", "conf": conf ?? -1])
+        case .reading(let seq, let final, let reading):
+            blog("stream.reading", .info, ["seq": seq, "final": final, "reading": String(decoding: reading, as: UTF8.self)])
+        case .error(let code, let fatal, let seq):
+            blog("stream.error", fatal ? .error : .warn, ["code": code, "fatal": fatal, "seq": seq ?? -1])
+        }
     }
 
     nonisolated private static func sendFrame(_ t: URLSessionWebSocketTask, _ frame: StreamFrame) async throws {

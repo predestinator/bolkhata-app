@@ -133,6 +133,25 @@ struct DealSnapshot: Decodable, Equatable, Sendable {
     }
 
     static func decode(_ data: Data) throws -> DealSnapshot { try JSONDecoder().decode(DealSnapshot.self, from: data) }
+
+    /// The snapshot as a log event: state, the three slots, what is missing, the guard, the prompt and the events.
+    func trace(_ op: String) -> [String: any Sendable] {
+        let w = slots?.who
+        var d: [String: any Sendable] = ["op": op, "state": state]
+        let who: String? = w?.name ?? w?.newName ?? w?.guess
+        d["who"] = who
+        d["whoId"] = w?.id
+        d["whoSure"] = w?.sure
+        d["kind"] = slots?.kind?.value
+        d["amount"] = slots?.amount?.value
+        d["missing"] = missing
+        d["guard"] = guardKind
+        d["prompt"] = prompt?.slot
+        d["ready"] = ready
+        d["events"] = events
+        d["saved"] = saved?.key
+        return d
+    }
 }
 
 // MARK: - The bridge (src/session.js sessionOpen … sessionClose)
@@ -167,6 +186,7 @@ final class DealSession {
 
     /// The reading the server returned (its JSON object), with the number it was asked under and whether it is final.
     func apply(reading: Data, seq: Int, final: Bool, text: String, words: Int, at: Date) throws -> DealSnapshot {
+        blog("deal.in", .info, ["seq": seq, "final": final, "text": text, "words": words, "reading": String(decoding: reading, as: UTF8.self)])
         var r = (try JSONSerialization.jsonObject(with: reading)) as? [String: Any] ?? [:]
         r["seq"] = seq
         r["final"] = final
@@ -174,7 +194,10 @@ final class DealSession {
         return try snap("sessionApply", [id, r, meta])
     }
 
-    func tap(_ slot: String, _ value: Any) throws -> DealSnapshot { try snap("sessionTap", [id, slot, value]) }
+    func tap(_ slot: String, _ value: Any) throws -> DealSnapshot {
+        blog("deal.tap", .info, ["slot": slot, "value": String(describing: value)])
+        return try snap("sessionTap", [id, slot, value])
+    }
     func confirm() throws -> DealSnapshot { try snap("sessionConfirm", [id]) }
     func cancel() throws -> DealSnapshot { try snap("sessionCancel", [id]) }
     func reset() throws -> DealSnapshot { try snap("sessionReset", [id]) }
@@ -190,7 +213,14 @@ final class DealSession {
     func close() { _ = try? bridge.raw("sessionClose", [id], book: false) }
 
     private func snap(_ name: String, _ args: [Any]) throws -> DealSnapshot {
-        try DealSnapshot.decode(try bridge.raw(name, args, book: false))
+        do {
+            let s = try DealSnapshot.decode(try bridge.raw(name, args, book: false))
+            blog("deal.out", name == "sessionSnapshot" ? .debug : .info, s.trace(name))
+            return s
+        } catch {
+            blog("error.deal", .error, ["op": name, "error": "\(error)"])
+            throw error
+        }
     }
 
     /// The /api/read context: the session's deal context plus the lists Gemini picks from (server caps 300 and 200).

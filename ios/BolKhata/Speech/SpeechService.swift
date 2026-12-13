@@ -111,6 +111,7 @@ final class SpeechService {
         if SFSpeechRecognizer.authorizationStatus() == .notDetermined {
             _ = await Self.requestSpeechAuthorization()
         }
+        blog("speech.permissions", mic ? .info : .warn, ["mic": mic, "speech": Int(SFSpeechRecognizer.authorizationStatus().rawValue)])
         return mic
     }
 
@@ -327,6 +328,7 @@ final class SpeechService {
     private func receive(_ text: String, isFinal: Bool, gen: Int) {
         guard gen == sessionGen else { return }
         if isFinal {
+            blog("speech.final", .info, ["text": text, "engine": lastEngine])
             finalized += text
             volatile = ""
         } else {

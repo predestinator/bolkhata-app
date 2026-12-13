@@ -150,7 +150,7 @@ final class Server {
 
     /// The server's address: the one place it is set. An Info.plist value `BKServerURL` (https only) overrides it,
     /// for a staging build.
-    static let base: URL = {
+    nonisolated static let base: URL = {
         let fallback = URL(string: "https://bolkhata-in.fly.dev")!
         guard let raw = Bundle.main.object(forInfoDictionaryKey: "BKServerURL") as? String,
               let url = URL(string: raw), url.scheme == "https", url.host() != nil
@@ -501,12 +501,14 @@ final class Server {
             guard let http = response as? HTTPURLResponse else { throw Failure.badResponse }
             let ms = Int(Date.now.timeIntervalSince(started) * 1000)
             log.info("\(path, privacy: .public) \(id, privacy: .public) \(http.statusCode) \(data.count)B \(ms)ms")
+            blog("server.request", http.statusCode < 400 ? .info : .warn, ["path": path, "id": id, "status": http.statusCode, "bytes": data.count, "ms": ms])
             return (data, http)
         } catch let error as URLError where error.code == .cancelled {
             // Superseded by a newer request (early picks while speaking): not a failure.
             throw error
         } catch {
             log.error("\(path, privacy: .public) \(id, privacy: .public) failed: \(error.localizedDescription, privacy: .public)")
+            blog("server.fail", .warn, ["path": path, "id": id, "ms": Int(Date.now.timeIntervalSince(started) * 1000), "error": "\(error)"])
             throw error
         }
     }
