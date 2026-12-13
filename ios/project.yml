@@ -31,10 +31,8 @@ targets:
         buildPhase: resources
       # The Live Activity's attributes, also compiled into BolKhataLive.
       - path: Shared
-    dependencies:
-      # The Dynamic Island while listening (Live Activity), embedded in the app.
-      - target: BolKhataLive
-        embed: true
+    # The Dynamic Island extension (BolKhataLive) is not embedded until Xcode on the build Mac has an Apple ID signed in
+    # (the free team must create its App ID): put back `dependencies: - target: BolKhataLive, embed: true` then.
     # Written by xcodegen and merged with the generated Info.plist: the two Live Activity keys have no INFOPLIST_KEY_ setting.
     info:
       path: Support/BolKhata-Info.plist
