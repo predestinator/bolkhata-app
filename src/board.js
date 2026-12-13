@@ -47,6 +47,8 @@ function readContext() {
 }
 
 export const active = () => !!B;
+/** For the headless check: one reading, as the stream would deliver it. */
+export const __test = (reading, meta = {}) => { if (B) update(session.apply(reading, meta)); };
 export const voiceOn = () => st.settings.voice9 !== false;
 
 export function mount(root, deps) {
@@ -92,10 +94,16 @@ export function refresh() { if (B) { sessionFor(B.deps); paint(session.snapshot(
 
 // ---------------------------------------------------------------- listening
 
+/** Whether the server can listen (GET /api/config: stream = SARVAM_API_KEY and GEMINI_API_KEY), asked once per page. */
+let canStream = null;
+const streamable = () => (canStream ||= fetch('/api/config').then((r) => (r.ok ? r.json() : {})).then((c) => !!c.stream).catch(() => false));
+
 async function listen() {
-  if (!B || B.audio || !voiceOn()) return;
+  if (!B || B.audio || B.starting || !voiceOn()) return;
   const b = B;
+  b.starting = true;
   try {
+    if (!(await streamable())) { b.problem = 'noVoice'; if (B === b) paint(b.snap); return; }
     const stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
     if (B !== b) { stream.getTracks().forEach((tr) => tr.stop()); return; }
     const ac = new AudioContext();
@@ -110,7 +118,7 @@ async function listen() {
   } catch (e) {
     b.problem = e?.name === 'NotAllowedError' ? 'noMic' : 'noVoice';
     if (B === b) paint(B.snap);
-  }
+  } finally { b.starting = false; }
   paintVoiceBtn();
 }
 

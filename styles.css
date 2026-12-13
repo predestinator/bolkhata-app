@@ -968,17 +968,19 @@ body[data-view=home] .view { padding: 0 }
 .b9-line { width: 100%; height: 40px; display: block }
 .b9-line path { fill: none; stroke: var(--accent); stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; opacity: var(--lv, .25); vector-effect: non-scaling-stroke; transition: opacity .2s }
 .b9-line.held path { stroke: var(--accent-deep); stroke-width: 4 }
-.b9-face { display: flex; flex-direction: column; justify-content: center; gap: var(--s4); padding: 0 var(--s4) var(--s3); min-height: 0; overflow-y: auto; animation: b9in .16s ease-out }
+.b9-face { display: flex; flex-direction: column; justify-content: safe center; gap: var(--s4); padding: 0 var(--s4) var(--s3); min-height: 0; overflow-y: auto; animation: b9in .16s ease-out }
 .b9-bottom { min-height: 0; padding: var(--s2) var(--s4); display: flex; align-items: stretch }
-.b9-name { font-size: var(--t-l); font-weight: 800; line-height: 1.2; overflow-wrap: anywhere }
+.b9-name { font-size: var(--t-l); font-weight: 800; line-height: 1.2; min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 .b9-disc { width: 64px; height: 64px; border-radius: 50%; flex: none; display: grid; place-items: center; background: var(--accent-soft); color: var(--accent-text); font-size: 32px; font-weight: 800; line-height: 1 }
 .b9-disc.big { width: 80px; height: 80px; font-size: 40px }
 .b9-disc.ghost { background: var(--sunk) }
 
 /* the deal building as pictures */
 .b9-ask { margin: 0; font-size: var(--t-xl); font-weight: 800; line-height: 1.2; text-align: center }
-.b9-slots { display: grid; grid-template-columns: minmax(0, 1.3fr) auto minmax(0, 1.4fr); align-items: center; gap: var(--s3) }
+.b9-slots { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1.5fr); align-items: center; gap: var(--s3) }
 .b9-slot { display: flex; align-items: center; gap: var(--s3); min-height: 80px; padding: var(--s2); border-radius: var(--r-m); min-width: 0 }
+.b9-who { flex-direction: column; justify-content: center; gap: var(--s1) }
+.b9-who .b9-name { font-size: var(--t-m) }
 .b9-kind { flex-direction: column; justify-content: center; gap: 0; color: var(--kc); font-weight: 800; font-size: var(--t-m) }
 .b9-kind .ic { width: 44px; height: 44px; stroke-width: 2.6 }
 .b9-amt { justify-content: flex-end; color: var(--kc) }
@@ -992,7 +994,7 @@ body[data-view=home] .view { padding: 0 }
 /* the options under it: big, one tap each */
 .b9-opts { display: grid; gap: var(--s2) }
 .b9-row { display: flex; flex-wrap: wrap; gap: var(--s2) }
-.b9-opt { min-height: 64px; display: inline-flex; align-items: center; gap: var(--s2); padding: var(--s2) var(--s4); border-radius: var(--r-m); background: var(--paper); border: 2px solid var(--line); color: var(--ink); font: inherit; font-size: var(--t-l); font-weight: 800 }
+.b9-opt { min-height: 60px; display: inline-flex; align-items: center; gap: var(--s2); padding: var(--s2) var(--s4); border-radius: var(--r-m); background: var(--paper); border: 2px solid var(--line); color: var(--ink); font: inherit; font-size: var(--t-l); font-weight: 800 }
 .b9-opt .b9-disc { width: 44px; height: 44px; font-size: 22px }
 .b9-opt-who { padding-left: var(--s2) }
 .b9-opt-kind { color: var(--kc) }
