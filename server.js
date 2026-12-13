@@ -629,6 +629,38 @@ export const READ_SCHEMA = {
   propertyOrdering: READ_KEYS,
 };
 
+/**
+ * The Decisions request that settles a reading's closed choices, asked alongside the generateContent reading (which
+ * keeps who, amount and items): `act` (what the words do to the deal on screen) and `kind` (credit or payment).
+ * Gemini's Decisions API answers fixed choices more steadily than free-form output: paid read as credit, and a bare
+ * "haan" read as nothing, were the reading's worst misses.
+ */
+export function readDecisionRequest({ text, held = false, context }) {
+  const open = context?.state?.open;
+  const asked = context?.state?.asked?.slot;
+  const scene = open ? `A deal is open on screen${asked ? ` and the app just asked about: ${asked}` : ''}.` : 'No deal is open on screen.';
+  const input = { type: 'text', text: `A shopkeeper in India is talking to a voice ledger app at the counter. ${scene}${held ? ' The shopkeeper held the talk button for these words.' : ''} `
+    + `What the shopkeeper said (any Indian language or English, often mixed, from speech recognition):\n«${text}»` };
+  const questions = {
+    act: { type: 'choice', instructions: 'What do these words do?',
+      criteria: {
+        deal: 'Start or fill a ledger entry: a customer, an amount, credit or payment, goods.',
+        confirm: 'Say yes to the entry on screen (haan, ha, ok, theek hai, sahi hai, likh do, save, bas).',
+        cancel: 'Say no to it or drop it (nahi, mat likho, cancel, rehne do, galat) without giving a replacement.',
+        correct: 'Replace one part of the entry on screen with something new (nahi, dhai sau; Imran nahi, Ramesh; udhaar nahi, jama).',
+        question: 'Ask something (a balance, who owes, today\'s totals, anything else).',
+        none: 'Not meant for the app, noise, or too unclear to tell.',
+      } },
+    kind: { type: 'choice', instructions: 'Is money going out on credit, or coming in as a payment?',
+      criteria: {
+        credit: 'The shop gives goods or money on credit, to be paid later (udhaar, baaki, likh do, khate mein, le gaya).',
+        payment: 'The customer pays the shop (jama, diye, de gaya, paid, mil gaye, wapas kiye).',
+        none: 'The words do not say.',
+      } },
+  };
+  return { model: DECISION_MODEL, input, questions };
+}
+
 /** generateContent body for one reading; thinking is one of READ_THINKING. */
 export function readRequest({ text, lang, final = true, held = false, context }, { thinking = READ_THINKING[0] } = {}) {
   const { customerList, menu, business, state } = context;
@@ -650,6 +682,27 @@ export function readRequest({ text, lang, final = true, held = false, context },
     generationConfig: { temperature: 0, maxOutputTokens: 600, responseMimeType: 'application/json', responseSchema: READ_SCHEMA,
       ...(thinking ? { thinkingConfig: thinking } : {}) },
   };
+}
+
+/**
+ * A reading with the Decisions answers applied: the kind is the Decisions choice when it names one (credit or payment);
+ * a bare yes or no the reading missed (none, or below 0.5) becomes confirm or cancel. Everything else is the reading's.
+ */
+export function settleWithDecisions(reading, answers) {
+  if (!answers || !reading) return reading;
+  const r = { ...reading };
+  // Only a confident choice (0.6 or more) changes anything.
+  const sure = (a, ids) => { const c = readChoice(a, ids); return c && c.prob >= 0.6 ? c.choice : null; };
+  const act = sure(answers.act, ['deal', 'confirm', 'cancel', 'correct', 'question', 'none']);
+  const kind = sure(answers.kind, ['credit', 'payment', 'none']);
+  if ((kind === 'credit' || kind === 'payment') && (r.intent === 'deal' || r.intent === 'correct' || r.intent === 'register') && r.kind !== 'order' && r.kind !== kind) {
+    r.kind = kind;
+    if (r.intent === 'correct' && r.correct?.slot === 'kind') r.correct = { ...r.correct, value: kind };
+  }
+  if ((act === 'confirm' || act === 'cancel') && (r.intent === 'none' || r.confidence < 0.5) && r.amount == null && !r.whoId && !r.newName) {
+    r.intent = act; r.confidence = Math.max(r.confidence, 0.8);
+  }
+  return r;
 }
 
 /** True when n is (part of) a phone number in the words: 7+ digits inside a run of 10 or more digits. */
@@ -1647,7 +1700,7 @@ export function createServer({ key = process.env.WISPR_API_KEY || '', wisprUrl =
   sarvamKey = String(process.env.SARVAM_API_KEY || '').trim(), sarvamBase = process.env.SARVAM_API_URL || SARVAM_HOST,
   ttsSpeaker = process.env.SARVAM_SPEAKER, ttsLimit = 120, listenLimit = 120, listenPartialLimit = 600, aiWindowMs = 600000,
   ttsCacheEntries = 300, ttsCacheBytes = 20e6, sarvamTimeoutMs = null, logger = log,
-  logReaders = String(process.env.LOG_READERS || '').split(','), githubFetch = fetch,
+  logReaders = String(process.env.LOG_READERS || '').split(','), githubFetch = fetch, readDecisions = process.env.READ_DECISIONS !== '0',
   geminiKey = String(process.env.GEMINI_API_KEY || '').trim(), geminiBase = process.env.GEMINI_API_URL || GEMINI_HOST,
   langLimit = 240, understandLimit = 600, decideTimeoutMs = 2500, geminiTimeoutMs = 15000, askLimit = 60, askTimeoutMs = 15000,
   parseLimit = 300, parseTimeoutMs = 6000, readLimit = 300, readTimeoutMs = 6000, readModels = READ_MODELS,
@@ -1779,6 +1832,9 @@ export function createServer({ key = process.env.WISPR_API_KEY || '', wisprUrl =
    */
   async function readUtterance(input, { signal = null, ms = timeouts.read } = {}) {
     const t0 = performance.now();
+    // The Decisions API settles the closed choices in parallel (readDecisionRequest); a late or failed answer is ignored.
+    const decided = readDecisions && input.final !== false && (input.text || '').trim()
+      ? decide(readDecisionRequest(input)).then((d) => d.answers, () => null) : Promise.resolve(null);
     const plan = readPick ? [readPick] : [];
     for (const model of readModels) for (const thinking of READ_THINKING) {
       if (!(readPick && readPick.model === model && readPick.thinking === thinking)) plan.push({ model, thinking });
@@ -1805,7 +1861,11 @@ export function createServer({ key = process.env.WISPR_API_KEY || '', wisprUrl =
     const raw = (j?.candidates?.[0]?.content?.parts || []).filter((x) => !x?.thought).map((x) => (typeof x?.text === 'string' ? x.text : '')).join('');
     let out; try { out = JSON.parse(raw); } catch { throw new UpstreamError(200, { error: { code: 'bad-output' } }); }
     if (!out || typeof out !== 'object' || Array.isArray(out)) throw new UpstreamError(200, { error: { code: 'bad-output' } });
-    return { ...readReading(out, input), ms: Math.round(performance.now() - t0), tries, model: used.model };
+    const got = { ...readReading(out, input), tries, model: used.model };
+    const answers = await Promise.race([decided, new Promise((r) => setTimeout(() => r(null), 300))]);
+    got.reading = settleWithDecisions(got.reading, answers);
+    if (answers) got.decided = true;
+    return { ...got, ms: Math.round(performance.now() - t0) };
   }
 
   /** Reads a multipart upload with an `audio` file of at most max bytes: { form, bytes, kind } or { status, error }. */

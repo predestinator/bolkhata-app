@@ -96,7 +96,7 @@ async function fakeGemini() {
 async function rig(opts = {}) {
   const sarvam = await fakeSarvam(), gemini = await fakeGemini();
   const lines = [];
-  const srv = createServer({ key: '', sarvamKey: SARVAM_KEY, geminiKey: GEMINI_KEY, sarvamWsBase: sarvam.base, geminiBase: gemini.base, sarvamBase: gemini.base,
+  const srv = createServer({ key: '', readDecisions: false, sarvamKey: SARVAM_KEY, geminiKey: GEMINI_KEY, sarvamWsBase: sarvam.base, geminiBase: gemini.base, sarvamBase: gemini.base,
     readDebounceMs: 60, readMaxWaitMs: 200, logger: (o) => lines.push(JSON.stringify(o)), ...opts });
   const port = await listen(srv);
   const base = `ws://localhost:${port}`;
