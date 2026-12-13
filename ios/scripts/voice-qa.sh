@@ -15,12 +15,15 @@ OUT="$IOS/build/voice-qa/$(date +%H%M%S)"
 mkdir -p "$OUT"
 [[ -d "$APP" ]] || { echo "error: no app at $APP (run bash ios/scripts/ci.sh first)" >&2; exit 1; }
 
-UDID="$(xcrun simctl list devices available -j | node -e '
+# SIM_UDID picks the simulator; otherwise one named like "BolKhata", then any iPhone (never another project's by accident).
+UDID="${SIM_UDID:-}"
+[[ -n "$UDID" ]] || UDID="$(xcrun simctl list devices available -j | node -e '
   let s = ""; process.stdin.on("data", (d) => (s += d)).on("end", () => {
     const all = JSON.parse(s).devices;
-    for (const rt of Object.keys(all).filter((k) => k.includes("SimRuntime.iOS")).sort().reverse()) {
-      const d = all[rt].find((x) => x.isAvailable && (/iPhone/.test(x.deviceTypeIdentifier || "") || /^iPhone/.test(x.name)));
-      if (d) { console.log(d.udid); return; }
+    const rts = Object.keys(all).filter((k) => k.includes("SimRuntime.iOS")).sort().reverse();
+    const isPhone = (x) => x.isAvailable && (/iPhone/.test(x.deviceTypeIdentifier || "") || /^iPhone/.test(x.name));
+    for (const pick of [(x) => isPhone(x) && /BolKhata/i.test(x.name), isPhone]) {
+      for (const rt of rts) { const d = all[rt].find(pick); if (d) { console.log(d.udid); return; } }
     }
     process.exit(1);
   });')"
