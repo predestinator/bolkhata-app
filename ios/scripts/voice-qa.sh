@@ -55,6 +55,7 @@ en() { if [[ "$INJECT" == 1 && "$HOLD" == 1 ]]; then inject Samantha "$1"; else 
 step() { local name="$1" lang="$2" text="$3" wait="${4:-3}"; if [[ "$lang" == hi ]]; then hi "$text"; else en "$text"; fi; sleep 0.8; shot "$name-mid" "$text"; sleep "$wait"; shot "$name" "$text"; }
 
 xcrun simctl terminate "$UDID" "$BUNDLE" 2>/dev/null || true
+sleep 1  # let the old process exit, so the launch arguments reach a fresh app
 xcrun simctl launch "$UDID" "$BUNDLE" -BKReset 1 -BKDemo kirana >/dev/null
 sleep 4; shot launch "demo book, home"
 
@@ -74,6 +75,7 @@ step question      hi "आज कितनी बिक्री हुई?" 6
 step silence-check hi "" 6
 
 xcrun simctl terminate "$UDID" "$BUNDLE" 2>/dev/null || true
+sleep 1  # let the old process exit, so the launch arguments reach a fresh app
 xcrun simctl launch "$UDID" "$BUNDLE" -BKReset 1 >/dev/null
 HOLD=0  # onboarding asks and listens hands-free
 sleep 4; shot onboarding "fresh start"
