@@ -117,6 +117,9 @@ final class ShopProfile {
     /// "Card from" (v9e): "held" (only words said while the talk button is held build a card) or "any". Empty: the
     /// business's default (CardFrom.defaultFor). Added in v9e with a default, like `phone`.
     var cardFrom: String = ""
+    /// "Send receipts automatically" (v9l, off): after a save the receipt goes on WhatsApp by itself. Off, a "Receipt?"
+    /// button shows for a few seconds. Added in v9l with a default, like `phone`.
+    var autoReceipt: Bool = false
     /// Settings from a web backup that this app doesn't use, kept so a backup round-trips unchanged.
     var extraSettings: Data?
 
@@ -168,6 +171,7 @@ final class ShopProfile {
         business = Business.kirana.rawValue
         autoSave = false
         cardFrom = ""
+        autoReceipt = false
         onboarded = false
         speak = true
         voiceMode = VoiceMode.auto.rawValue

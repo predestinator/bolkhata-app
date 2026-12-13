@@ -132,6 +132,8 @@ struct ReminderShare: Identifiable {
     let text: String
     let phone: String
     let whatsapp: URL?
+    /// The sheet's title when it is not a reminder (v9l: a receipt shares through the same sheet).
+    var title: String? = nil
 }
 
 enum ListenState { case idle, listening, thinking }
@@ -165,6 +167,16 @@ final class AppModel {
     var ticket: Ticket?
     var reply: Reply?
     var reminder: ReminderShare?
+    // WhatsApp from the book and answers in pictures (v9l, AppModel+Send.swift, UI/AnswerBoard.swift).
+    /// What each Remind / Receipt button shows now (sending, sent, not sent), by customer and kind.
+    var sendStates: [SendKey: SendStatus] = [:]
+    /// "Receipt?" after a save, for ReceiptOffer.seconds (or until its send has shown how it went).
+    var receiptOffer: ReceiptOffer?
+    /// The question the top half answers in pictures, for AnswerBoardData.seconds.
+    var boardAnswer: BoardAnswer?
+    @ObservationIgnored var receiptOfferTask: Task<Void, Never>?
+    @ObservationIgnored var boardTask: Task<Void, Never>?
+    @ObservationIgnored var sendClearTasks: [SendKey: Task<Void, Never>] = [:]
     /// Bumped when customers or entries change outside SwiftUI queries.
     var revision = 0
     /// Restaurant: the menu in its order, and every order (oldest first). Written through `setMenu` and `store`.
@@ -984,17 +996,19 @@ final class AppModel {
             if (cmd.name ?? "").isEmpty { await say(L10n.t(.name, l) + "?", l) }
             else { await ask(engine.registerQuestion(name: cmd.nameDev ?? cmd.name ?? "", no: ledger.nextNumber(), l), l) }
         case .balance:
-            if let c { go([.customer(c.id)]); await say(engine.balanceReply(c.engine, c.balance, l), l) }
-            else { await offerRegister(cmd, l) }
+            if let c {
+                go([.customer(c.id)])
+                showBoard(BoardAnswer(intent: "balance", whoId: c.id))
+                await say(engine.balanceReply(c.engine, c.balance, l), l)
+            } else { await offerRegister(cmd, l) }
         case .open:
             if let c { path = [.customer(c.id)]; await say(engine.openReply(c.engine, c.balance, l), l) }
             else { await offerRegister(cmd, l) }
         case .remind:
             if let c {
                 go([.customer(c.id)])
-                let bal = c.balance
-                if bal <= 0 { await say(engine.balanceReply(c.engine, bal, l), l) }
-                else { openReminder(c); await say(engine.remindReply(c.engine, bal, l), l) }
+                // v9l: sent through the server's WhatsApp when it can, else the wa.me sheet; a short line says which.
+                await sendReminder(c, spoken: true, lang: l)
             } else { await offerRegister(cmd, l) }
         case .undo:
             await undo(l)
@@ -1003,6 +1017,7 @@ final class AppModel {
             let r = Self.periodRange(period)
             let tot = ledger.totals(from: r.from, to: r.to)
             go(period == "today" ? [] : [.calendar])
+            showBoard(BoardAnswer(intent: "period", period: period))
             await say(engine.periodReply(period, credit: tot.credit, payment: tot.payment, count: tot.count, l), l)
         case .close:
             await closeDay(l)
@@ -1010,6 +1025,7 @@ final class AppModel {
             path = [.calendar]
         case .dues:
             go([.customers(byDue: true)])
+            showBoard(BoardAnswer(intent: "dues"))
             await say(engine.duesReply(ledger.dues().map { ($0.0.engine, $0.1) }, l), l)
         case .home:
             path = []
@@ -1154,6 +1170,7 @@ final class AppModel {
         ticket = Ticket(serial: ledger.entries().count, kind: d.type, amount: e.amount, note: d.note, cat: d.cat, at: e.at,
                         customerId: customer.id, dueAfter: due, shop: profile.shop, isNewCustomer: createdCustomer != nil)
         let saved = engine.savedReply(type: d.type, amount: e.amount, customer.engine, l) + " " + engine.nowDueReply(due, l)
+        offerReceipt(entryId: e.id, customer: customer)
         if onSplitHome {
             // The card prints in the bottom half with its undo; the reading back was before the countdown, so the
             // microphone is not shut for a second speech.
@@ -1236,14 +1253,20 @@ final class AppModel {
     /// Takes back the last save (from the order screen's khata, or anything else).
     func pushUndo(_ record: UndoRecord) { undoStack.append(record) }
 
+    /// The reminder sheet (wa.me, share, SMS, copy): the fallback when the server cannot send it.
     func openReminder(_ c: Customer) {
+        reminder = reminderShare(c)
+    }
+
+    /// The reminder in the customer's language with the pay page for the balance, signed with the owner's name and the
+    /// shop phone, so the customer knows who wrote.
+    func reminderShare(_ c: Customer) -> ReminderShare {
         let bal = c.balance
         let shop = shopLabel
         let link = profile.vpa.isEmpty ? "" : engine.upiLink(vpa: profile.vpa, payee: shop, amount: max(bal, 0))
-        // Signed with the owner's name and the shop phone, so the customer knows who wrote.
         let text = engine.reminderText(c.engine, bal, shop: shop, link: link, owner: profile.owner, phone: profile.phone)
         let wa = engine.whatsappLink(phone: c.phone, text: text)
-        reminder = ReminderShare(customerId: c.id, text: text, phone: c.phone, whatsapp: URL(string: wa))
+        return ReminderShare(customerId: c.id, text: text, phone: c.phone, whatsapp: URL(string: wa))
     }
 
     // MARK: - Day end
@@ -1368,6 +1391,7 @@ final class AppModel {
         ticket = nil
         reply = nil
         reminder = nil
+        clearSends()
         vague = []
         capture = nil
         closedOrder = nil
