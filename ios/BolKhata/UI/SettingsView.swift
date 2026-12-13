@@ -44,6 +44,12 @@ struct SettingsView: View {
                         Text(verbatim: L10n.t(.restaurant, lang)).tag(Business.restaurant)
                     } label: { Text(verbatim: L10n.t(.business, lang)) }
                     .pickerStyle(.menu)
+                    // What may put a card in the bottom half (v9e): a shop's default is held speech, a restaurant's any.
+                    Picker(selection: Binding(get: { model.profile.cardSource }, set: { model.profile.cardSource = $0; model.ledger.save() })) {
+                        Text(verbatim: L10n.t(.cardFromHeld, lang)).tag(CardFrom.held)
+                        Text(verbatim: L10n.t(.cardFromAny, lang)).tag(CardFrom.any)
+                    } label: { Text(verbatim: L10n.t(.cardFrom, lang)) }
+                    .pickerStyle(.menu)
                 }
 
                 Section {

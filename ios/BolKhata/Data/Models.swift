@@ -114,6 +114,9 @@ final class ShopProfile {
     /// "Save by itself after a pause" (v8, off): a complete card counts down six seconds and saves itself. Off, a card
     /// waits for "haan" or a tap. Added in v8 with a default, like `phone`.
     var autoSave: Bool = false
+    /// "Card from" (v9e): "held" (only words said while the talk button is held build a card) or "any". Empty: the
+    /// business's default (CardFrom.defaultFor). Added in v9e with a default, like `phone`.
+    var cardFrom: String = ""
     /// Settings from a web backup that this app doesn't use, kept so a backup round-trips unchanged.
     var extraSettings: Data?
 
@@ -143,6 +146,12 @@ final class ShopProfile {
     }
 
     /// `defaultLang` as a language: the device's (else Hindi) until the owner has chosen one.
+    /// "Card from", defaulting from the business until the owner chooses.
+    var cardSource: CardFrom {
+        get { CardFrom(rawValue: cardFrom) ?? .defaultFor(businessKind) }
+        set { cardFrom = newValue.rawValue }
+    }
+
     var fallbackLanguage: Lang {
         get { Lang(tag: defaultLang) ?? Lang.deviceDefault }
         set { defaultLang = newValue.rawValue }
@@ -158,6 +167,7 @@ final class ShopProfile {
         defaultLang = ""
         business = Business.kirana.rawValue
         autoSave = false
+        cardFrom = ""
         onboarded = false
         speak = true
         voiceMode = VoiceMode.auto.rawValue

@@ -35,6 +35,9 @@ struct HomeView: View {
                 }
             }
 
+            TalkButton()
+                .padding(.top, 8)
+
             HStack(spacing: 0) {
                 navButton(.customers(byDue: false), symbol: "person.2.fill", label: L10n.t(.customers, lang))
                 if restaurant {
@@ -603,14 +606,14 @@ private struct WhoLine: View {
             }
             VStack(alignment: .leading, spacing: 2) {
                 if let c {
-                    Text(verbatim: c.displayName(lang)).font(.title3.weight(.bold)).foregroundStyle(Theme.ink).lineLimit(1)
+                    Text(verbatim: c.displayName(lang)).font(.system(size: 28, weight: .bold)).foregroundStyle(Theme.ink).lineLimit(1).minimumScaleFactor(0.7)
                     Text(verbatim: subline ?? "\(L10n.t(.number, lang)) \(c.no) · \(L10n.t(.balance, lang)) \(Money.inr(c.balance))")
                         .font(.subheadline).foregroundStyle(Theme.inkSoft).lineLimit(1)
                 } else if let newName, !newName.isEmpty {
-                    Text(verbatim: newName).font(.title3.weight(.bold)).foregroundStyle(Theme.ink).lineLimit(1)
+                    Text(verbatim: newName).font(.system(size: 28, weight: .bold)).foregroundStyle(Theme.ink).lineLimit(1).minimumScaleFactor(0.7)
                     Text(verbatim: subline ?? L10n.t(.newCustomer, lang)).font(.subheadline).foregroundStyle(Theme.accent).lineLimit(1)
                 } else {
-                    Text(verbatim: L10n.t(.cardWho, lang)).font(.title3.weight(.bold)).foregroundStyle(Theme.accent).lineLimit(1)
+                    Text(verbatim: L10n.t(.cardWho, lang)).font(.system(size: 28, weight: .bold)).foregroundStyle(Theme.accent).lineLimit(1).minimumScaleFactor(0.7)
                 }
             }
             Spacer(minLength: 0)
@@ -643,21 +646,23 @@ private struct AmountLine: View {
     var body: some View {
         HStack(alignment: .center, spacing: 10) {
             if let amount, amount > 0 {
+                // v9e, big and proper: the amount is the card (64 pt; it shrinks only to fit the width).
                 Text(verbatim: Money.inr(amount))
-                    .font(.system(size: 40, weight: .heavy, design: .rounded))
+                    .font(.system(size: 64, weight: .heavy, design: .rounded))
                     .monospacedDigit()
                     .foregroundStyle(tint)
                     .contentTransition(.numericText())
                     .lineLimit(1)
-                    .minimumScaleFactor(0.6)
+                    .minimumScaleFactor(0.5)
                 NotesRow(amount: amount)
             } else {
                 Text(verbatim: "₹ ?")
-                    .font(.system(size: 40, weight: .heavy, design: .rounded))
+                    .font(.system(size: 64, weight: .heavy, design: .rounded))
                     .foregroundStyle(Theme.accent)
                     .lineLimit(1)
                 Text(verbatim: model.t(.cardHowMuch))
-                    .font(.headline)
+                    .font(.system(size: 24, weight: .semibold))
+                    .minimumScaleFactor(0.7)
                     .foregroundStyle(Theme.accent)
                     .lineLimit(1)
             }

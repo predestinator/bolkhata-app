@@ -110,10 +110,15 @@ extension AppModel {
     private func streamPhase(_ p: StreamClient.Phase) {
         if p == .live {
             // A turn the endpoint detector had begun is the stream's now: its final ends it.
-            if hearing && handsFree == .on { streamHearing = true }
+            if hearing && handsFree == .on {
+                streamHearing = true
+                watchTurn()
+            }
             return
         }
         guard p != .connecting else { return }
+        // A released hold whose last final will not come now: read what it has.
+        if holdWords.ending { finishHold() }
         // The stream is gone: a turn it was hearing ends here, the endpoint detector starts afresh, and finals it had
         // not read are read through /api/read.
         detector.reset()
@@ -136,8 +141,11 @@ extension AppModel {
             streamLog.info("stream ready")
         case .speech(let start):
             guard start else { return }
+            if holdWords.collecting { holdWords.turnOpen = true }
             if streamTurns.heard(at: now, appSpeaking: appSpeaking), !appSpeaking { turnBegan() }
         case .partial(let seq, let text, _):
+            if holdWords.collecting { holdWords.turnOpen = true }
+            if streamHearing { watchTurn() }
             if streamTurns.heard(seq: seq, at: now, appSpeaking: appSpeaking), !appSpeaking { turnBegan() }
             if streamFor == .onboarding, !appSpeaking { onboardingStreamWords() }
             guard streamFor == .counter, streamTurns.accepts(seq: seq, final: false) else { return }
@@ -152,8 +160,16 @@ extension AppModel {
                 return
             }
             streamTurns.applied(seq)
+            // A final inside a hold is a piece of the held sentence: drawn while held, applied only as the whole (v9e).
+            if holdWords.has(seq: seq) {
+                if holding { applyInterim(reading, text: streamTurns.text(seq) ?? "", at: streamTurns.began(seq) ?? now) }
+                return
+            }
             guard let p = streamPending.removeValue(forKey: seq) else { return }
             dealFinal(p.n, .reading(reading, text: p.text, words: SpokenText.words(p.text).count, at: p.at))
+        case .held(let seq, let text, _, _, let reading):
+            guard streamFor == .counter else { return }
+            heldReading(reading, text: text, seq: seq)
         case .error(let code, let fatal, let seq):
             streamLog.info("stream error \(code, privacy: .public) fatal \(fatal, privacy: .public)")
             // A final the server could not read: /api/read reads it instead.
@@ -166,9 +182,29 @@ extension AppModel {
         guard streamFor == .counter, handsFree == .on, !hearing else { return }
         streamHearing = true
         sentenceBegan()
+        watchTurn()
+    }
+
+    /// v9e: a turn the stream holds with nothing from it for 4 s is let go, so the top half never shimmers for ever.
+    func watchTurn() {
+        turnWatch?.cancel()
+        turnWatch = nil
+        guard streamHearing else { return }
+        turnWatch = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(4))
+            guard !Task.isCancelled, let self, self.streamHearing else { return }
+            streamLog.info("a turn had nothing for 4 s; let go")
+            self.streamHearing = false
+            self.hearing = false
+            self.sentenceStart = nil
+            self.finishSentenceView()
+            self.resumeCountdownIfQuiet()
+        }
     }
 
     private func streamFinal(seq: Int, text: String, lang: String?, conf: Double?, at now: Date) {
+        turnWatch?.cancel()
+        turnWatch = nil
         let began = streamTurns.began(seq) ?? now
         let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
         // The app's own voice (or its echo) in the turn: nobody said it (v9).
@@ -179,6 +215,18 @@ extension AppModel {
             return
         }
         guard streamFor == .counter else { return }
+        if holdWords.collecting {
+            // Held (or just released): one sentence with the hold's other finals, never a deal on its own (v9e).
+            streamHearing = false
+            if hearing {
+                hearing = false
+                sentenceStart = nil
+            }
+            speech.discardWords()
+            finishSentenceView()
+            _ = holdTook(seq: seq, text: counts ? words : "")
+            return
+        }
         let n = finals.take()
         streamOrdinals[seq] = n
         // While the stream is up it owns the turns: whoever began this one, its final ends it.
@@ -189,6 +237,16 @@ extension AppModel {
         }
         // The phone's recognizer and recording start clean for the next turn (they are the fallback's).
         speech.discardWords()
+        // A bare "haan" / "nahi" to the card on screen goes straight to it, even in a turn the app's question began (v9e).
+        let cardWaiting = confirmation != nil || pendingOrder != nil || deal?.isReady == true
+        let lastLine = promptSpoken.flatMap { $0.split(separator: "|", maxSplits: 1).last.map(String.init) }
+        if cardWaiting, let said = BareReply.answer(words, echo: echo, lastLine: lastLine, at: now) {
+            streamTurns.drop(seq)
+            finishSentenceView()
+            dealFinal(n, .reply(save: said == .save))
+            resumeCountdownIfQuiet()
+            return
+        }
         guard counts else {
             if !words.isEmpty { streamLog.info("a turn overlapped the app's voice; dropped") }
             finishSentenceView()

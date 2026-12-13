@@ -8,6 +8,19 @@ import Foundation
 /// When the app's voice sounded. Listening is deaf while it speaks and for `tail` after it stops (the room's echo); a
 /// sentence whose audio overlapped that window is dropped. A stretch cut short by the owner talking over the app has no
 /// tail: the owner's next words are wanted at once.
+/// v9e: a bare "haan" / "nahi" (a danda or a question mark is no word) heard once the app's voice and its tail have ended
+/// is the owner's answer, never its echo, even when the stream's turn began on the app's own question. Not when the app's
+/// last line was itself a yes or no ("हाँ?"): its echo could be one.
+enum BareReply {
+    static let maxWords = 3
+
+    static func answer(_ text: String, echo: EchoGuard, lastLine: String?, at now: Date) -> CardReply? {
+        guard SpokenText.words(text).count <= maxWords, let said = CardWords.reply(text), !echo.deaf(at: now) else { return nil }
+        if let lastLine, CardWords.reply(lastLine) != nil { return nil }
+        return said
+    }
+}
+
 struct EchoGuard: Equatable, Sendable {
     static let tail: TimeInterval = 0.4
     static let keep = 8

@@ -134,16 +134,25 @@ extension AppModel {
 
     private func applyFinal(_ step: DealStep) {
         switch step {
-        case .reading(let data, let text, let words, let at):
+        case .reading(let data, let text, let words, let at, let wasHeld):
             guard let s = openDeal() else { return }
+            let held = wasHeld || heldByWindow(at)
+            // Words nobody held: context in the top half, or applied, as "Card from" says (v9e).
+            if !held, TalkPolicy.ambient(cardFrom: cardFrom, intent: TalkPolicy.intent(of: data), cardAge: cardAge) == .preview {
+                applyInterim(data, text: text, at: at)
+                return
+            }
             let seq = s.nextSeq()
             do {
-                let snap = try s.apply(reading: data, seq: seq, final: true, text: text, words: words, at: at)
+                let snap = try s.apply(reading: data, seq: seq, final: true, text: text, words: words, at: at, held: held)
                 show(snap, final: true)
             } catch {
                 dealLog.error("a reading did not apply: \(error.localizedDescription, privacy: .public)")
             }
         case .reply(let save):
+            // A bare yes / no nobody held: only to a card that has been on screen a second, and in a shop (v9e).
+            guard holding || TalkPolicy.ambient(cardFrom: cardFrom, intent: save ? "confirm" : "cancel", cardAge: cardAge) == .final
+            else { return }
             // The card the session drew: answered in the session now, in order. A card of the older flows: after the
             // effects before it.
             if confirmation == nil, pendingOrder == nil, deal?.isReady == true, let s = openDeal() {
@@ -209,6 +218,7 @@ extension AppModel {
     /// effects before them, without holding up the next reading or the next sentence (v9c).
     func show(_ snap: DealSnapshot, final: Bool) {
         deal = snap
+        if final { cardReadyAt = snap.isReady ? (cardReadyAt ?? .now) : nil }
         if DealFeedback.cue(snap.allEvents) == .tick { play(.tick) }
         streamSnapshotChanged(snap)
         guard final else { return }
@@ -277,6 +287,14 @@ extension AppModel {
         d.firm = true
         confirmation = .entry(d)
         await confirmPending(lang)
+        // v9e: the tick and the print are the feedback; the top half is idle again 2 s after a save.
+        if let shown = reply?.id {
+            Task { [weak self] in
+                try? await Task.sleep(for: .seconds(2))
+                guard let self, self.reply?.id == shown else { return }
+                self.reply = nil
+            }
+        }
     }
 
     private func saveDealOrder(_ e: DealSnapshot.Entry) async {

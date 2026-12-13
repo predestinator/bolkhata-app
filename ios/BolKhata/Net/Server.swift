@@ -47,11 +47,14 @@ final class Server {
         var tts: Bool?
         /// GET /api/stream works (Sarvam realtime and Gemini both configured); false from a server older than v9c.
         var stream: Bool = false
+        /// The stream takes `hold` start / end and replies `held` with the reading of the whole held segment (v9e).
+        var hold: Bool = false
 
-        init(server: Bool, wispr: Bool, ai: Bool, gemini: Bool = false, tts: Bool? = nil, stream: Bool = false) {
+        init(server: Bool, wispr: Bool, ai: Bool, gemini: Bool = false, tts: Bool? = nil, stream: Bool = false, hold: Bool = false) {
             self.server = server; self.wispr = wispr; self.ai = ai; self.gemini = gemini; self.tts = tts; self.stream = stream
+            self.hold = hold
         }
-        enum CodingKeys: String, CodingKey { case server, wispr, ai, gemini, tts, stream }
+        enum CodingKeys: String, CodingKey { case server, wispr, ai, gemini, tts, stream, hold }
         init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             server = (try? c.decodeIfPresent(Bool.self, forKey: .server)) ?? true
@@ -60,6 +63,7 @@ final class Server {
             gemini = (try? c.decodeIfPresent(Bool.self, forKey: .gemini)) ?? false
             tts = try? c.decodeIfPresent(Bool.self, forKey: .tts)
             stream = (try? c.decodeIfPresent(Bool.self, forKey: .stream)) ?? false
+            hold = (try? c.decodeIfPresent(Bool.self, forKey: .hold)) ?? false
         }
     }
 
@@ -193,6 +197,9 @@ final class Server {
 
     /// The live stream (GET /api/stream) is offered (v9c).
     var streamReady: Bool { config?.stream == true }
+
+    /// The stream re-hears a held segment itself (`hold` / `held`, v9e); otherwise the app joins the hold's finals.
+    var holdReady: Bool { streamReady && config?.hold == true }
 
     /// The server has the AI voice (`tts ?? ai` in the contract): true or false once known, nil before the first answer.
     var voiceAvailable: Bool? { config.map { $0.tts ?? $0.ai } }
