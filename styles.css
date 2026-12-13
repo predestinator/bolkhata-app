@@ -6,8 +6,8 @@
   --ground: #f5f0e8; --paper: #fffcf7; --sunk: #ece3d5; --line: #ddd0bd;
   --ink: #2a1e17; --mute: #6e5d50;
   --accent: #d97757; --accent-deep: #c15f3c; --accent-ink: #2a1e17; --accent-text: #9a4529; --accent-soft: #f6e1d6;
-  --out: #ad1f47; --out-soft: #f8dfe5; --out-ink: #fff;
-  --in: #1a7047; --in-soft: #ddeee3; --in-ink: #fff;
+  --out: #b23a2e; --out-soft: #f6dfdb; --out-ink: #fff;
+  --in: #3f7d4e; --in-soft: #e0ece2; --in-ink: #fff;
   --yes: #1a7047; --yes-ink: #fff;
   --blue: #2f5e9e; --wa: #128c4a;
   --slab: var(--accent); --slab-deep: var(--accent-deep); --slab-ink: var(--accent-ink); --slab-disc: #fbeee6;
@@ -23,11 +23,11 @@
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --ground: #1a1411; --paper: #282019; --sunk: #31281f; --line: #3f342a;
+    --ground: #1f1813; --paper: #2a211b; --sunk: #342920; --line: #44372c;
     --ink: #f3eadf; --mute: #b5a595;
     --accent: #d97757; --accent-deep: #b25838; --accent-ink: #1a120d; --accent-text: #e89474; --accent-soft: #3a251b;
-    --out: #ff8fa8; --out-soft: #3c1b25; --out-ink: #2a0a14;
-    --in: #6fd49a; --in-soft: #16301f; --in-ink: #0b2416;
+    --out: #f0897b; --out-soft: #3d1d18; --out-ink: #2a0d09;
+    --in: #85c795; --in-soft: #1a2e1f; --in-ink: #0d2214;
     --yes: #237f51; --yes-ink: #fff;
     --blue: #8ab8ff; --wa: #3ccf7f;
     --slab: #cf6e4e; --slab-deep: #a5502f; --slab-ink: #1a120d; --slab-disc: #f4e5da;
@@ -960,18 +960,19 @@ body[data-view=order] .stage[data-mode=say] { display: none }
 .onboard[data-phase=hello] .ob-kb { display: none }
 
 /* ---------- home: the board (src/board.js), as on the iOS app ---------- */
-.k9-credit { --kc: var(--out) } .k9-payment { --kc: var(--in) } .k9-order { --kc: var(--blue) } .k9-none { --kc: var(--mute) }
+.k9-credit { --kc: var(--out); --kc-ink: var(--out-ink) } .k9-payment { --kc: var(--in); --kc-ink: var(--in-ink) } .k9-order { --kc: var(--blue) } .k9-none { --kc: var(--mute) }
 body[data-view=home] { padding-bottom: calc(var(--dock) + env(safe-area-inset-bottom)) }
 body[data-view=home] .view { padding: 0 }
-.b9 { display: grid; grid-template-rows: 55fr 45fr auto; height: calc(100dvh - var(--top) - var(--dock) - env(safe-area-inset-bottom)); min-height: 520px; max-width: 760px; margin: 0 auto }
+.b9 { display: grid; grid-template-rows: 55fr 45fr auto; height: calc(100dvh - var(--top) - var(--dock) - env(safe-area-inset-bottom)); min-height: 520px; width: 100%; max-width: 480px; margin: 0 auto }
 .b9-top { position: relative; display: grid; grid-template-rows: 40px 1fr; min-height: 0; overflow: hidden }
-.b9-line { width: 100%; height: 40px; display: block }
-.b9-line path { fill: none; stroke: var(--accent); stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; opacity: var(--lv, .25); vector-effect: non-scaling-stroke; transition: opacity .2s }
-.b9-line.held path { stroke: var(--accent-deep); stroke-width: 4 }
+.b9-line { width: 100%; height: 40px; display: block; color: var(--accent-deep); fill: none }
+@media (prefers-color-scheme: dark) { .b9-line { color: #e0825f } }
+.b9-line path { fill: none; stroke: currentColor; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; opacity: max(var(--lv, .25), .75); vector-effect: non-scaling-stroke; transition: opacity .2s }
+.b9-line.held path { stroke-width: 4 }
 .b9-face { display: flex; flex-direction: column; justify-content: safe center; gap: var(--s4); padding: 0 var(--s4) var(--s3); min-height: 0; overflow-y: auto; animation: b9in .16s ease-out }
 .b9-bottom { min-height: 0; padding: var(--s2) var(--s4); display: flex; align-items: stretch }
 .b9-name { font-size: var(--t-l); font-weight: 800; line-height: 1.2; min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
-.b9-disc { width: 64px; height: 64px; border-radius: 50%; flex: none; display: grid; place-items: center; background: var(--accent-soft); color: var(--accent-text); font-size: 32px; font-weight: 800; line-height: 1 }
+.b9-disc { width: 64px; height: 64px; border-radius: 50%; flex: none; display: grid; place-items: center; background: oklch(52% .13 var(--fh, 40)); color: #fff; font-size: 32px; font-weight: 800; line-height: 1 }
 .b9-disc.big { width: 80px; height: 80px; font-size: 40px }
 .b9-disc.ghost { background: var(--sunk) }
 
@@ -997,9 +998,11 @@ body[data-view=home] .view { padding: 0 }
 .b9-opt { min-height: 60px; display: inline-flex; align-items: center; gap: var(--s2); padding: var(--s2) var(--s4); border-radius: var(--r-m); background: var(--paper); border: 2px solid var(--line); color: var(--ink); font: inherit; font-size: var(--t-l); font-weight: 800 }
 .b9-opt .b9-disc { width: 44px; height: 44px; font-size: 22px }
 .b9-opt-who { padding-left: var(--s2) }
-.b9-opt-kind { color: var(--kc) }
+.b9-kinds { display: grid; grid-template-columns: 1fr 1fr }
+.b9-opt-kind { justify-content: center; min-height: 76px; border: 3px solid var(--kc); color: var(--kc) }
+.b9-opt.b9-opt-kind[aria-pressed=true] { background: var(--kc); border-color: var(--kc); color: var(--kc-ink) }
 .b9-opt-kind .ic { width: 30px; height: 30px; stroke-width: 2.6 }
-.b9-opt-amt { font-variant-numeric: tabular-nums }
+.b9-opt-amt { font-variant-numeric: tabular-nums; font-size: var(--t-xl); font-weight: 900 }
 .b9-opt[aria-pressed=true] { border-color: var(--ink); background: var(--sunk) }
 .b9-opt:active { transform: translateY(2px) }
 
@@ -1022,9 +1025,12 @@ body[data-view=home] .view { padding: 0 }
 .b9-problem { margin: 0; font-size: var(--t-l); font-weight: 700 }
 
 /* the final card */
-.b9-card { position: relative; flex: 1; display: flex; animation: b9drop .22s cubic-bezier(.2, .9, .3, 1.2) }
+.b9-card { position: relative; flex: 1; display: flex; filter: var(--lift); animation: b9drop .22s cubic-bezier(.2, .9, .3, 1.2) }
 @keyframes b9drop { from { transform: translateY(-14px); opacity: 0 } }
-.b9-final { flex: 1; display: grid; align-content: center; justify-items: center; gap: var(--s2); padding: var(--s4); border-radius: var(--r-l); background: var(--paper); border: 3px solid var(--kc); color: var(--ink); font: inherit; filter: var(--lift); text-align: center }
+.b9-final { flex: 1; display: grid; align-content: center; justify-items: center; gap: var(--s2); padding: var(--s5) calc(56px + var(--s4)) var(--s5) var(--s6); background: linear-gradient(var(--kc), var(--kc)) left var(--s4) center / 6px calc(100% - 2 * var(--s6)) no-repeat, var(--paper); color: var(--ink); font: inherit; text-align: center;
+  --tooth: 18px; --zz: #0000, #000 1deg 89deg, #0000 90deg;
+  -webkit-mask: conic-gradient(from 135deg at top, var(--zz)) top / var(--tooth) 51% repeat-x, conic-gradient(from -45deg at bottom, var(--zz)) bottom / var(--tooth) 51% repeat-x;
+  mask: conic-gradient(from 135deg at top, var(--zz)) top / var(--tooth) 51% repeat-x, conic-gradient(from -45deg at bottom, var(--zz)) bottom / var(--tooth) 51% repeat-x }
 .b9-final:active { transform: scale(.985) }
 .b9-final-who { display: flex; align-items: center; gap: var(--s3) }
 .b9-final-amt { display: flex; align-items: center; gap: var(--s2); color: var(--kc) }
@@ -1032,18 +1038,18 @@ body[data-view=home] .view { padding: 0 }
 .b9-final-amt b { font-size: clamp(64px, 20vw, 104px); font-weight: 900; line-height: 1; font-variant-numeric: tabular-nums }
 .b9-final-tap { display: inline-flex; align-items: center; gap: var(--s2); color: var(--mute); font-size: var(--t-m); font-weight: 700 }
 .b9-new { color: var(--mute); font-size: var(--t-m) }
-.b9-x { position: absolute; top: var(--s2); right: var(--s2); width: 56px; height: 56px; border-radius: 50%; display: grid; place-items: center; background: var(--sunk); color: var(--ink) }
+.b9-x { position: absolute; top: var(--s4); right: var(--s3); border: 2px solid var(--line); width: 56px; height: 56px; border-radius: 50%; display: grid; place-items: center; background: var(--sunk); color: var(--ink) }
 .b9-x .ic { width: 30px; height: 30px }
 
 /* the talk button: a raised cap on a darker base; pressing moves the cap down */
 .b9-talk { display: grid; justify-items: center; gap: 2px; padding: var(--s2) 0 var(--s1) }
-.talk { position: relative; width: 108px; height: 108px; padding: 0; border: 0; border-radius: 50%; background: none; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; cursor: pointer }
-.talk-base { position: absolute; inset: 10px 0 0; border-radius: 50%; background: var(--accent-deep); box-shadow: 0 10px 18px rgb(42 30 23 / .28) }
-.talk-cap { position: absolute; inset: 0 0 10px; border-radius: 50%; display: grid; place-items: center; color: var(--accent-ink);
-  background: radial-gradient(circle at 34% 28%, color-mix(in oklab, var(--accent) 55%, #fff) 0, var(--accent) 58%);
-  box-shadow: inset 0 3px 0 rgb(255 255 255 / .35), inset 0 -5px 0 rgb(0 0 0 / .14);
+.talk { position: relative; width: 120px; height: 120px; padding: 0; border: 0; border-radius: 50%; background: none; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; cursor: pointer }
+.talk-base { position: absolute; inset: 10px 0 0; border-radius: 50%; background: #7a3520; box-shadow: 0 16px 28px rgb(42 30 23 / .26), 0 3px 6px rgb(42 30 23 / .18) }
+.talk-cap { position: absolute; inset: 0 0 10px; border-radius: 50%; display: grid; place-items: center; color: #fff8f0;
+  background: linear-gradient(180deg, color-mix(in oklab, var(--accent-deep) 72%, #fff) 0, var(--accent-deep) 55%);
+  box-shadow: inset 0 2px 0 rgb(255 255 255 / .28), inset 0 -3px 0 rgb(0 0 0 / .12);
   transition: transform .14s cubic-bezier(.25, 1.7, .45, 1) }
-.talk-cap .ic { width: 44px; height: 44px; stroke-width: 2.4 }
+.talk-cap .ic { width: 48px; height: 48px; stroke-width: 2.4 }
 .talk.down .talk-cap, .talk.held .talk-cap { transform: translateY(7px); transition-duration: .06s }
 .talk.held .talk-base { box-shadow: 0 0 0 7px color-mix(in oklab, var(--accent) 30%, transparent), 0 6px 10px rgb(42 30 23 / .22) }
 .talk:focus-visible { outline-offset: 6px }
