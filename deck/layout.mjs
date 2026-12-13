@@ -148,6 +148,51 @@ const layouts = {
     text(PAD, 566, INNER, 50, [s.shortcut], { size: 27, lh: 1.3 }),
     text(PAD, 650, INNER, 100, s.foot, { size: 25, color: K.mute, lh: 1.35 }),
   ],
+  market: (s) => [
+    heading(s),
+    text(PAD, 180, 860, 560, s.paras, { size: 28, lh: 1.32, gap: 22 }),
+    text(1020, 190, 492, 100, s.big, { size: 84, weight: 700, color: K.accent, lh: 1, tracking: -0.02 }),
+    text(1020, 296, 492, 80, s.bigLabel, { size: 26, lh: 1.3 }),
+    text(1020, 430, 492, 80, s.small, { size: 60, weight: 700, lh: 1, tracking: -0.02 }),
+    text(1020, 506, 492, 80, s.smallLabel, { size: 24, color: K.mute, lh: 1.3 }),
+    text(PAD, 770, INNER, 80, s.evidence, { size: 25, color: K.mute, lh: 1.35 }),
+  ],
+  compare: (s) => [
+    heading(s),
+    rect(PAD, 184, 680, 360, { fill: K.paper, line: K.line, lineWidth: 1.5, r: 16, decorative: true }),
+    text(PAD + 36, 214, 608, 46, s.leftHead, { size: 34, weight: 700, color: K.mute }),
+    text(PAD + 36, 280, 608, 250, s.left, { size: 28, lh: 1.32, gap: 20, color: K.mute }),
+    rect(832, 184, 680, 360, { fill: K.paper, line: K.accent, lineWidth: 2.5, r: 16, decorative: true }),
+    text(868, 214, 608, 46, s.rightHead, { size: 34, weight: 700, color: K.accent }),
+    text(868, 280, 608, 250, s.right, { size: 30, weight: 700, lh: 1.28, gap: 20 }),
+    text(PAD, 610, INNER, 120, [s.why], { size: 34, lh: 1.3 }),
+  ],
+  moat: (s) => [
+    heading(s),
+    text(PAD, 186, 820, 600, s.paras, { size: 30, lh: 1.32, gap: 28 }),
+    text(1000, 186, 512, 44, s.sideHead, { size: 30, weight: 700, color: K.accent }),
+    text(1000, 244, 512, 520, s.side, { size: 26, lh: 1.35, gap: 18 }),
+  ],
+  built: (s) => [
+    heading(s),
+    text(PAD, 150, INNER, 44, s.sub, { size: 30, color: K.mute }),
+    text(PAD, 224, 900, 520, s.paras, { size: 25, lh: 1.32, gap: 16 }),
+    text(1060, 224, 452, 40, s.sideHead, { size: 26, weight: 700, color: K.mute }),
+    text(1060, 272, 452, 460, s.side, { size: 23, lh: 1.32, gap: 14 }),
+    text(PAD, 780, INNER, 60, s.flow, { size: 32, weight: 700, color: K.accent, lh: 1.2 }),
+  ],
+  risks: (s) => {
+    const top = 196, rh = 98, out = [heading(s),
+      text(PAD, 150, 330, 34, 'Risk', { size: 23, color: K.mute }),
+      text(PAD + 360, 150, INNER - 360, 34, 'Fallback', { size: 23, color: K.mute })];
+    s.rows.forEach(([a, b], i) => {
+      const y = top + i * rh;
+      out.push(line(PAD, y, W - PAD, y, { color: K.line, width: 1.5 }));
+      out.push(text(PAD, y, 330, rh, a, { size: 25, weight: 700, valign: 'middle', lh: 1.2, color: i === s.rows.length - 1 ? K.accent : K.ink }));
+      out.push(text(PAD + 360, y, INNER - 360, rh, b, { size: 24, valign: 'middle', lh: 1.3 }));
+    });
+    return out;
+  },
   close: (s) => [
     heading(s, { color: K.cream }),
     ...s.links.flatMap((l, i) => [

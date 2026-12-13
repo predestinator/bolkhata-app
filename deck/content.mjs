@@ -26,7 +26,8 @@ export const SHOTS = {
   saved: { file: 'img/hi-saved.png', alt: 'A green tick and सेव हो गया (saved), a green रसीद? (receipt?) button, and the saved card: रमेश पाटील, ₹250 on credit, now due ₹465, with an undo button.' },
 };
 
-export const SLIDES = [
+// Every slide written for the deck; SLIDES below picks and orders them around the four areas the jury scores.
+const ALL = [
   {
     type: 'title',
     title: 'BolKhata',
@@ -99,7 +100,7 @@ export const SLIDES = [
     stats: [
       { n: '≈1 s', label: 'end of speech to the card (measured: Sarvam final plus Gemini reading)' },
       { n: '11/11', label: 'brain check: the spoken test script through live Gemini and the rules' },
-      { n: '484', label: 'rules and server tests' },
+      { n: '485', label: 'rules and server tests' },
       { n: '335', label: 'iOS tests' },
     ],
     foot: 'Every run on a device sends structured logs to the server, so each miss can be traced.',
@@ -182,4 +183,90 @@ export const SLIDES = [
     builder: 'Built by Sahil Bhalerao',
     download: { href: 'BolKhata.pptx', abs: LINKS.pptx, text: 'Download PowerPoint' },
   },
+  {
+    type: 'market',
+    title: 'Problem and market opportunity',
+    paras: [
+      [{"text":"Who: ","weight":700},{"text":"the owner of a small kirana shop in a Tier 2 or 3 town, running the counter with one or two helpers and giving credit (udhaar) to regulars every day."}],
+      [{"text":"Pain: ","weight":700},{"text":"the paper bahi-khata is written while serving; dues get forgotten or disputed; asking for money is awkward; the apps that exist need typing, in forms, often in English."}],
+      [{"text":"How often: ","weight":700},{"text":"dozens of credit entries a day."}],
+      [{"text":"Cost: ","weight":700},{"text":"money stuck in udhaar, and trust."}],
+    ],
+    big: '1.2–1.3 crore',
+    bigLabel: 'kirana stores in India (a widely cited industry estimate)',
+    small: '6.3 crore',
+    smallLabel: 'MSMEs (Ministry of MSME, NSS 73rd round, 2015-16)',
+    evidence: 'Evidence so far: tests today in Hindi and English with a shopkeeper’s real phrases. Interviews in real shops are still to do.',
+  },
+  {
+    type: 'compare',
+    title: 'Competitive edge and adoption',
+    leftHead: 'Today',
+    left: [
+      [{"text":"The paper khata: ","weight":700},{"text":"written while serving, then forgotten or disputed."}],
+      [{"text":"Typing apps ","weight":700},{"text":"(Khatabook, OkCredit, Vyapar): forms and typing, often in English."}],
+    ],
+    rightHead: 'BolKhata',
+    right: [
+      [{ text: 'Speak in your own language and the entry is written, faster than writing on paper.' }],
+      [{ text: 'Nothing to learn. “Haan” saves it.' }],
+    ],
+    why: [{"text":"Why voice: ","weight":700},{"text":"hands are busy, many owners read little, and Hinglish and code-mixing are normal."}],
+  },
+  {
+    type: 'moat',
+    title: 'Hard to copy, and how it spreads',
+    paras: [
+      [{"text":"The voice loop: ","weight":700},{"text":"live streaming, hold to talk with context, corrections by voice, a rules engine that decides, and asking again when unsure."}],
+      [{"text":"Trust: ","weight":700},{"text":"nothing saves without the owner."}],
+      [{"text":"Distribution: ","weight":700},{"text":"every WhatsApp reminder carries a UPI pay link to the shop’s customer, so each reminder shows the product to someone new."}],
+    ],
+    sideHead: 'Adoption, an estimate',
+    side: [
+      'Pilot: 50 shops in one market, through distributors.',
+      'Then: referrals led by WhatsApp reminders.',
+      'Next counters: restaurants and dhabas (already in the app), pharmacies, wholesalers, mandis.',
+    ],
+  },
+  {
+    type: 'built',
+    title: 'Technical depth and relevance',
+    sub: 'What we built on top of the APIs. Not a chatbot.',
+    paras: [
+      [{"text":"One deal engine: ","weight":700},{"text":"src/session.js, the same rules on iPhone (through JavaScriptCore) and on the web."}],
+      [{"text":"Live listening: ","weight":700},{"text":"streaming with hold-to-talk, a 0.6 s pre-roll, and whole-clip re-transcription in the language heard."}],
+      [{"text":"Context and corrections: ","weight":700},{"text":"“usko 1000 udhaar” knows who; “Ramesh nahi, Ganesh” fixes it."}],
+      [{"text":"Reading and deciding: ","weight":700},{"text":"Gemini Flash-Lite reads each sentence while the Gemini Decisions API settles closed choices (yes or no, credit or paid) in parallel."}],
+      [{"text":"Proof: ","weight":700},{"text":"device logs from every run; 485 rules and server tests and 335 iOS tests; about 1 s from speech to card."}],
+    ],
+    sideHead: 'APIs and platform',
+    side: [
+      'Sarvam saaras:v4 STT, realtime and REST; bulbul:v3 voice',
+      'Google Gemini 3.5 Flash-Lite; Gemini Decisions API',
+      'WhatsApp Cloud API; UPI deep links',
+      'SwiftUI, JavaScriptCore, Core Haptics',
+      'Node on fly.io, one dependency',
+    ],
+    flow: 'End to end by voice: speak → the card builds → “haan” → saved → reminder.',
+  },
+  {
+    type: 'risks',
+    title: 'Risks and challenges',
+    rows: [
+      ['API cost, about ₹0.10 an entry (estimate)', 'Sarvam about ₹0.49 a minute plus one Flash-Lite call per sentence. Fallback: on-device Apple speech for short replies; hold-to-talk sends only meant speech.'],
+      ['Accuracy at a noisy counter', 'Nothing saves without “haan” or a tap; it asks again when unsure; corrections by voice; the board shows options to tap.'],
+      ['Consent and privacy (the mic is on)', 'No audio stored (held clips stay in memory only); the ledger lives on the phone; hold-to-talk marks what is meant; WhatsApp STOP opt-out.'],
+      ['The voice or AI service fails', 'On-device recognizer, typing, voice notes queued offline and read later, and a model fallback chain.'],
+      ['Vendor dependency', 'Sarvam and Gemini sit behind one server and can be swapped.'],
+      ['What we don’t know yet', 'Retention in real shops, willingness to pay, accuracy across all 11 languages at scale.'],
+    ],
+  },
 ];
+
+const pick = (key) => {
+  const s = ALL.find((x) => x.title === key || x.type === key);
+  if (!s) throw new Error(`deck: no slide ${key}`);
+  return s;
+};
+export const SLIDES = ['title', 'market', 'insight', 'compare', 'moat', 'built', 'loop', 'Hearing', 'Understanding', 'Feeling',
+  'risks', 'principles', 'install', 'closing', 'close'].map(pick);
