@@ -9,7 +9,7 @@ Sahil's rule (12 Dec 2026): Grok Bot runs operations (access, logins, accounts, 
 | Accounts and signups (Sarvam, Wispr, Google AI Studio, Apple Developer, POS vendors) | Creates and holds them with Sahil's logins | Says which service and why, in an `ops` issue |
 | API keys and tokens | Puts them into GitHub Actions secrets (below); rotates them | Reads only the secret names; wires the code |
 | Billing and plans | Decides with Sahil; never adds a payment method without his OK | Estimates cost in the issue |
-| fly.io app `bolkhata-in` (account dev@sahilbhalerao.com; the repository variable `FLY_APP` names it) | Watches health, billing, region, scaling in the dashboard | Code, Dockerfile, fly.toml, CI deploy |
+| fly.io app `bolkhata-in` (account the owner's personal account; the repository variable `FLY_APP` names it) | Watches health, billing, region, scaling in the dashboard | Code, Dockerfile, fly.toml, CI deploy |
 | iPhone installs | Runs or asks the Mac session to run `ios/install.sh`; renews the free profile every 7 days (next: before 19 Dec 2026) or sets up a paid Apple Developer team and TestFlight | install.sh, the app, signing settings in project.yml |
 | GitHub repo `predestinator/bolkhata-app` | Issues, labels, access for collaborators | Code on `main`; reviews and merges `grok/*` pull requests |
 | Monitoring and incidents | Uptime check on `https://bolkhata-in.fly.dev/healthz`, alerts to Sahil, first response | Fixes code faults the incident points to |
@@ -32,14 +32,14 @@ The GitHub workflows stay in the repo as manual fallbacks only (Actions > Run wo
 
 ## Handing over a secret
 
-1. `fly secrets set NAME=value -a bolkhata-in` with the BolKhata fly login (dev@sahilbhalerao.com). Never in chat, an issue, a commit or a file in the repo. Setting a secret restarts the app.
+1. `fly secrets set NAME=value -a bolkhata-in` with the BolKhata fly login (the owner's personal account). Never in chat, an issue, a commit or a file in the repo. Setting a secret restarts the app.
 2. Check `curl -s https://bolkhata-in.fly.dev/api/config`.
 3. Tell Claude the secret name if it turns something new on.
 
 | Secret | Turns on | Status (12 Dec 2026) |
 |---|---|---|
 | `GEMINI_API_KEY` | Gemini Decisions (pick people, menu items and the spoken language fast), Gemini transcription when Sarvam is absent | Set (shared key) |
-| `SARVAM_API_KEY` | AI voice in 11 languages, AI listening | Set (Sarvam free plan on dev@sahilbhalerao.com) |
+| `SARVAM_API_KEY` | AI voice in 11 languages, AI listening | Set (Sarvam free plan on the owner's personal account) |
 | `WISPR_API_KEY` | Wispr Flow speech-to-text | Not set |
 | `WHATSAPP_TOKEN` | WhatsApp sends from the server (permanent system-user token with `whatsapp_business_messaging`); needs `WHATSAPP_PHONE_NUMBER_ID` too | Not set |
 | `WHATSAPP_PHONE_NUMBER_ID` | Which WhatsApp number sends (WhatsApp > API setup > Phone number ID; digits) | Not set |

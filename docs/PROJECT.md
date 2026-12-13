@@ -26,12 +26,12 @@ A voice ledger and order book for small Indian shops and restaurants, for owners
 
 | Service | Used for | Account | Plan and cost |
 |---|---|---|---|
-| Sarvam AI | AI voice (bulbul:v3) in 11 languages; AI listening (saaras:v4) with language detection | dev@sahilbhalerao.com | Free plan, ₹100 credit; then TTS about ₹3 per 1,000 characters, STT about ₹0.49 per minute |
+| Sarvam AI | AI voice (bulbul:v3) in 11 languages; AI listening (saaras:v4) with language detection | the owner's personal account | Free plan, ₹100 credit; then TTS about ₹3 per 1,000 characters, STT about ₹0.49 per minute |
 | Google Gemini API | Decisions API (gemini-decision-1: language from audio, early picks of customer and items); gemini-flash-latest for transcription fallback and answers to questions | Shared Gemini key (Google AI Studio) | Pay per token; Decisions $0.10 per million input tokens |
 | Meta WhatsApp Cloud API | Order confirmation, bill receipt, payment reminder templates (hi, mr, en) | Personal Meta app (Grok Bot set up) | About ₹0.115 per utility message; templates need Meta approval |
 | Wispr Flow | Not used (API is invite-only); code path exists if a key arrives | none | none |
-| fly.io | Hosting, app `bolkhata-in`, Singapore, one shared-cpu-1x 256 MB machine | dev@sahilbhalerao.com | Pay as you go; one small machine is a few dollars a month (check the fly dashboard) |
-| Apple Developer Program | TestFlight and year-long installs | sahil.bhalerao@icloud.com | $99 a year; enrolled, not active yet |
+| fly.io | Hosting, app `bolkhata-in`, Singapore, one shared-cpu-1x 256 MB machine | the owner's personal account | Pay as you go; one small machine is a few dollars a month (check the fly dashboard) |
+| Apple Developer Program | TestFlight and year-long installs | the owner's Apple ID | $99 a year; enrolled, not active yet |
 | GitHub | Private repo `predestinator/bolkhata-app` | predestinator | Free plan; Actions not used (stopped on billing 12 Dec; releases run locally) |
 
 ## Logins and where each credential lives
