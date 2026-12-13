@@ -23,6 +23,7 @@ Sahil, 12 Dec 2026: "use something else but not github actions". Since then:
 | What | How | Who |
 |---|---|---|
 | Web app and server | `npm run ship` on Claude's PC: unit tests, engine bundle check, e2e in Chrome, `fly deploy --remote-only` (Fly builds the image), then a live check of /healthz, /api/config and the offline cache name | Claude |
+| Web deploy from the Mac | `fly deploy --remote-only --app bolkhata-in` from a separate worktree of main (flyctl on the Mac is signed in to the BolKhata fly account since 13 Dec) | Mac session, when Claude's PC has no fly login |
 | Every push | A git pre-push hook (`.githooks/pre-push`) runs the unit tests and the bundle check | automatic |
 | iOS app | `bash ios/scripts/ci.sh` (build, unit tests, `--screenshots` for every screen in every language) then `ios/install.sh` on the Mac | Mac session, on request |
 | TestFlight | `APPLE_TEAM_ID=... bash ios/testflight.sh` on the Mac once the paid Apple team is active | Mac session |
