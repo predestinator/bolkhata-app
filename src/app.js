@@ -1,9 +1,11 @@
 // BolKhata app: routing, screens, the one text pipeline, commits, sheets, onboarding, demo.
-// Every input ends in handleText(): the mic (on-device, Wispr, AI or browser speech), the scripted demo, the search bar,
-// and the test hook. While a sentence is being spoken the live stage writes the ticket (deal.js senses the kind) and the
-// rail above it offers people, things to do, amounts and dishes (live.js); a tapped chip is a hint for the final reading.
-// Home is one big button; a deal waiting for "haan" splits the screen into cancel and save halves. A restaurant takes
-// spoken orders onto an order ticket (orders.js) that is paid in cash or UPI, put on a customer's khata, or held for a table.
+// Home is two halves (docs/CONTRACTS-v7.md, split.js): on top, what is being understood while the owner speaks and the
+// options to pick from, or the answer to a question; below, the one action card. The app listens all the time on home
+// (voice.js startContinuous): a sentence is read once, at its endpoint (onUtterance), never from the words still coming
+// in. A complete, firm entry saves itself after a 3-second ring; "haan" or a tap saves at once, "nahi" or the x cancels,
+// "undo / galat" right after takes it back. Something missing gets one short question; a question gets an answer.
+// Every input ends in handleText(): the voice, the scripted demo, the keyboard and the test hook. A restaurant takes
+// spoken orders onto an order ticket (orders.js) that stays open until "bas", is paid in cash or UPI, or goes on a khata.
 import { interpret } from './commands.js';
 import { parseUtterance, tokenize } from './parser.js';
 import * as K from './ledger.js';
@@ -21,36 +23,43 @@ import * as SND from './sound.js';
 import { mountMorph, GREETINGS } from './morph.js';
 import { needsOnboarding, question, answer } from './onboard.js';
 import { aiStatus, aiPrepare, aiRewrite } from './ai.js';
+import { ask as askAI } from './ask.js';
 import { loadPhotos, setPhoto, removePhoto, shrink, exportPhotos, importPhotos } from './photos.js';
 import { parseOrder, suggestFromMenu, DEMO_MENU } from './menu.js';
 import { demoState } from './demo.js';
 import * as LIVE from './live.js';
+import * as SPLIT from './split.js';
 import * as O from './orders.js';
 import { sceneHTML, kindHTML } from './stage.js';
-import { viewHome, viewCustomers, viewCustomer, viewCalendar, viewEntry, viewRegister, viewCheck, viewRegCheck, viewDayEnd, printedHTML, pickerHTML,
-  viewMenu, viewOrder, menuPickHTML, dishSheetHTML, tableSheetHTML, confirmHTML, settingsHTML, waSendHTML } from './views.js';
+import { viewHome, viewCustomers, viewCustomer, viewCalendar, viewEntry, viewRegister, viewDayEnd, printedHTML, pickerHTML, todayHTML, ordersListHTML,
+  cardHTML, regCardHTML, orderCardHTML, answerHTML, viewMenu, viewOrder, menuPickHTML, dishSheetHTML, tableSheetHTML, confirmHTML, settingsHTML, waSendHTML } from './views.js';
 import * as WA from './whatsapp.js';
 import { $, $$, esc, L, tt, cust, bal, nameOf, faceTile, catBadge, icon, tapArt, isRestaurant, menuItem, itemName } from './ui.js';
 /** The greeting rotation, starting in the app's language. */
 const greetings = () => { const i = GREETINGS.findIndex((g) => g.lang === L()); return i > 0 ? [...GREETINGS.slice(i), ...GREETINGS.slice(0, i)] : GREETINGS; };
 
-let pending = null;          // { kind: 'entry' | 'register' } while a card waits for "haan"
-let draft = null;            // the card on screen; draft.editing shows the full card instead of the two halves
+let pending = null;          // { kind: 'entry' | 'register' | 'order' } while a card waits for its ring, "haan" or a tap
+let draft = null;            // the entry or new customer on the card; the full form (route entry / register) edits the same object
+let orderCard = null;        // restaurant: { orderId, add: [{ itemId, qty }], table, done } the open order on the card, dishes just heard
+let heard = '';              // the words that made the card, for the options on top
+let lastSave = 0;            // when a card was last saved: "galat" / "nahi" right after takes it back
 const undoStack = [];
 let lastVia = 'tap';
 let demo = null;
 let ob = null;               // onboarding in progress: { profile, step }
 let lastInput = 'pointer';   // 'key' after keyboard use, so focus moves only for keyboard users
 let printDayEnd = false;     // the next day-end render feeds the receipt out of the machine
-let early = null;            // { text, final }: the live ticket was tapped; its words are read if no final text comes
-let vague = [];              // dish cards for the last vague ask on the order on screen ("kuch meetha")
-let capture = null;          // the order hands-free sentences add to, until "bas" / "that's all"
+let vague = [];              // dish suggestions for the last vague ask ("kuch meetha"): [{ want, suggestions }]
+let capture = null;          // the open order hands-free sentences add to, until "bas" / "that's all"
 let closedOrder = null;      // the order "bas" closed: the next spoken order starts a new ticket
+let answerSeq = 0;           // the newest question; a slower answer to an older one is dropped
 const SEED_IDS = new Set(K.SEED_CUSTOMERS.map((c) => c.id));
+const UNDO_WINDOW_MS = 30000; // "galat" / "nahi" with no card means "take back what was just saved" for this long
 
 // ---------- feedback ----------
 function toast(msg, ms = 2600) { const el = $('#toast'); el.textContent = msg; el.hidden = false; clearTimeout(toast.h); toast.h = setTimeout(() => (el.hidden = true), ms); }
 const onForm = () => ['entry', 'register'].includes(route().name);
+const onHome = () => route().name === 'home' && !ob;
 /** The ticket machine's sound and feel: 'punch' | 'tick' | 'ok' | 'no'. */
 function fx(kind) {
   if (st.settings.sound === false || demo) return;
@@ -59,21 +68,19 @@ function fx(kind) {
 
 function soundOn(on) { SND.setEnabled(on); SND.setHaptics?.(on); }
 
-// ---------- the live stage ----------
+// ---------- the live stage (screens other than home: the ticket being written and the reply, over the screen) ----------
 const stage = { sense: null, row: '', hideT: 0, text: '' };
 function stageShow(on) { const s = $('#stage'); s.hidden = !on; if (on) document.body.dataset.stage = s.dataset.mode; else delete document.body.dataset.stage; }
-/** Paints the stage. mode 'live' writes the ticket while you speak; 'say' shows what was heard and the written reply. */
-function paintStage(d, heard, mode) {
+/** Paints the stage. mode 'live' writes the ticket while you speak; 'say' shows the written reply. */
+function paintStage(d, said, mode) {
+  if (onHome()) return;
   const s = $('#stage');
   s.dataset.mode = mode; s.dataset.kind = d?.kind || ''; s.dataset.firm = d?.firm ? '1' : '';
   if (document.body.dataset.stage) document.body.dataset.stage = mode;
   $('#stKind').innerHTML = kindHTML(d);
   const row = sceneHTML(d);
   if (row !== stage.row) { $('#stScene').innerHTML = row; stage.row = row; }
-  if (heard != null) { const h = $('#heard'); h.textContent = heard; if (mode === 'live') h.scrollTop = h.scrollHeight; } // the newest words stay in view
-  const paper = $('#stage .paper');
-  if (mode === 'live') { paper.setAttribute('role', 'button'); paper.tabIndex = 0; paper.setAttribute('aria-label', tt('useNow')); }
-  else { paper.removeAttribute('role'); paper.removeAttribute('tabindex'); paper.removeAttribute('aria-label'); }
+  if (said != null) $('#heard').textContent = said; // for screen readers only: the owner sees what was understood
   stageShow(true);
   clearTimeout(stage.hideT);
 }
@@ -94,43 +101,61 @@ function liveSense(text) {
   }
   return text ? senseDeal(text, st.customers, senseOpts()) : null;
 }
+const itemsNote = (items) => (items || []).map((i) => [i.qty, i.unit && i.unit !== 'pc' ? i.unit : null, i.name].filter((x) => x != null).join(' ')).join(', ');
+/** The card the words so far would make, drawn as a draft in the bottom half while the owner is still speaking. */
+function previewCard(d) {
+  if (pending || !d?.kind) return;
+  if (d.kind === 'credit' || d.kind === 'payment') {
+    const items = d.items || [];
+    SPLIT.card(cardHTML({ type: d.kind, customerId: d.customer && cust(d.customer.id) ? d.customer.id : null, newName: d.customer ? null : d.guessName,
+      amount: d.amount || '', items, note: itemsNote(items), cat: categorize({ type: d.kind, items, note: itemsNote(items) }) }, 'preview'), { mode: 'preview', kind: d.kind });
+  } else if (d.kind === 'order') {
+    const o = targetOrder();
+    SPLIT.card(orderCardHTML(o, d.lines, 'preview'), { mode: 'preview', kind: 'order' });
+  } else if (SPLIT.cardMode() === 'preview') SPLIT.clearCard();
+}
 function paintLive(text) {
   const prev = stage.sense;
   const next = liveSense(text);
   const d = next ? (next.kind === 'order' || prev?.kind === 'order' ? next : settle(prev, next)) : null;
   stage.sense = d;
   if (d?.firm && (!prev?.firm || prev.kind !== d.kind) && st.settings.sound !== false) SND.haptic('tick');
-  $('#reply').textContent = '';
-  paintStage(d, text || tt('listening'), 'live');
+  if (onHome()) {
+    SPLIT.understand(kindHTML(d), sceneHTML(d), { kind: d?.kind, firm: d?.firm });
+    SPLIT.top('live');
+    previewCard(d);
+  } else { $('#reply').textContent = ''; paintStage(d, text || tt('listening'), 'live'); }
 }
+/**
+ * voice.js onSentence: speech began a sentence ('start'), or a sentence is over ('end'; dropped: noise with no words).
+ * A ring on a waiting card stops while the owner speaks, so "nahi" or "haan" is heard before it saves.
+ */
+function onSentence(phase, info = {}) {
+  if (ob) return;
+  if (phase === 'start') { if (!LIVE.isActive()) { LIVE.begin(); stage.sense = null; stage.row = ''; } SPLIT.hold(); }
+  else if (phase === 'end' && info.dropped) endSentence();
+}
+/** Words still coming in: a preview only. Nothing is read or saved from them; a ring on the card waits meanwhile. */
 function onInterim(text) {
-  if (ob) { const h = $('#obHeard'); h.textContent = text; h.scrollTop = h.scrollHeight; return; }
-  stage.text = text || '';
+  if (ob) { const h = $('#obHeard'); h.textContent = text; return; }
+  if (!String(text || '').trim()) return;
+  if (!LIVE.isActive()) { LIVE.begin(); stage.sense = null; stage.row = ''; SPLIT.hold(); }
+  stage.text = text;
   LIVE.interim(stage.text);
   paintLive(stage.text);
 }
-function bubble(heard, reply) {
-  if (heard != null) $('#heard').textContent = heard;
+/** Off home: the written reply over the screen, hidden again after a while. */
+function bubble(said, reply) {
+  if (onHome()) return;
+  if (said != null) $('#heard').textContent = said;
   if (reply != null) $('#reply').textContent = reply;
   const s = $('#stage');
   if (!V.isListening()) s.dataset.mode = 'say';
-  stageShow(!!($('#heard').textContent || $('#reply').textContent));
+  stageShow(!!$('#reply').textContent);
   clearTimeout(stage.hideT);
-  stage.hideT = setTimeout(() => { if (!V.isListening() && !demo) stageShow(false); }, onForm() ? 3000 : 6000);
-}
-/** The live ticket was tapped: take what is written on it now, without waiting for the end of the sentence. */
-function acceptEarly() {
-  if (!V.isListening()) return;
-  fx('tick');
-  const text = stage.text.trim();
-  early = text && !/^[.…\s]*$/.test(text) ? { text, final: false } : null;
-  V.stopListening();
+  stage.hideT = setTimeout(() => { if (!demo) stageShow(false); }, onForm() ? 3000 : 6000);
 }
 const speak = (text, lang = L(), o) => V.speak(text, lang, o);
-async function ask(text, lang) { // a question that wants a spoken answer
-  await speak(text, lang);
-  if (lastVia === 'voice' && st.settings.autoListen && pending && !V.isListening()) V.listen();
-}
 function persist() { if (!save()) toast(tt('saveFailed'), 5000); }
 
 // ---------- greeting ----------
@@ -153,9 +178,10 @@ window.addEventListener('hashchange', () => {
 function render() {
   const r = route();
   if (render.last !== location.hash) { window.scrollTo(0, 0); render.last = location.hash; }
-  if (!onForm()) { pending = null; draft = null; }
-  if (r.name !== 'order') vague = [];
-  const v = $('#view'), was = document.body.dataset.view;
+  // A card waits on home (or is being changed on its full form); leaving for another screen puts it away unsaved.
+  if (r.name !== 'home' && !onForm()) dropCard();
+  if (r.name !== 'order' && r.name !== 'home') vague = [];
+  const v = $('#view');
   let view = r.name;
   if (r.name === 'customers') v.innerHTML = viewCustomers(r.a || 'no');
   else if (r.name === 'customer') v.innerHTML = viewCustomer(r.a);
@@ -163,49 +189,93 @@ function render() {
   else if (r.name === 'dayend') { v.innerHTML = viewDayEnd({ lang: LANGS[r.a] ? r.a : L(), shop: shopLabel(), printing: printDayEnd }); printDayEnd = false; }
   else if (r.name === 'menu') v.innerHTML = viewMenu();
   else if (r.name === 'order') v.innerHTML = viewOrder(O.orderById(st, r.a), vague);
-  else if (r.name === 'entry') {
-    draft ||= blankDraft();
-    if (pending?.kind === 'entry' && !draft.editing) { v.innerHTML = viewCheck(draft); view = 'check'; } else v.innerHTML = viewEntry(draft, pending?.kind === 'entry');
-  } else if (r.name === 'register') {
-    draft ||= blankReg();
-    if (pending?.kind === 'register' && !draft.editing && (draft.name || draft.nameDev)) { v.innerHTML = viewRegCheck(draft); view = 'check'; } else v.innerHTML = viewRegister(draft, pending?.kind === 'register');
-  } else { v.innerHTML = viewHome(); view = 'home'; }
+  else if (r.name === 'entry') { draft ||= blankDraft(); SPLIT.stopCountdown(); v.innerHTML = viewEntry(draft, pending?.kind === 'entry'); }
+  else if (r.name === 'register') { draft ||= blankReg(); SPLIT.stopCountdown(); v.innerHTML = viewRegister(draft, pending?.kind === 'register'); }
+  else { v.innerHTML = viewHome(); view = 'home'; }
   document.body.dataset.view = view;
   document.body.dataset.biz = isRestaurant() ? 'restaurant' : 'kirana';
+  if (view === 'home') { stageShow(false); repaintCard(); SPLIT.mount(); LIVE.renderRail(true); }
   $$('.dock .nav').forEach((b) => (b.dataset.go === r.name ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current')));
   mountGreeting(view === 'home' && !ob ? $('#greet') : null);
-  paintMic(V.isListening());
+  paintMic();
   wire(r);
-  // The check covers the bars: keep them out of the tab order, and move focus to the ticket for keyboard users.
-  for (const el of [$('.top'), $('#dock')]) el.inert = view === 'check';
-  if (view === 'check' && was !== 'check' && lastInput === 'key') $('#ticket')?.focus({ preventScroll: true });
+  syncListening();
 }
 const blankDraft = (o = {}) => ({ type: 'credit', amount: '', note: '', cat: 'other', catManual: false, custText: '', customerId: null, newName: null, items: [], raw: '', ...o });
 const blankReg = () => ({ name: '', nameDev: null, phone: '', lang: L() });
 
+/** Taps that only move between screens, for a whole view or a fragment of it repainted in place. */
+function wireLinks(root, r = route()) {
+  $$('[data-cust]', root).forEach((b) => b.dataset.cust && (b.onclick = () => go('customer', { id: b.dataset.cust })));
+  $$('[data-goto]', root).forEach((b) => (b.onclick = () => (location.hash = '#/' + b.dataset.goto)));
+  $$('[data-go-cal]', root).forEach((b) => (b.onclick = () => go('calendar', { m: 'week', r: K.dayKey(new Date()), s: K.dayKey(new Date()) })));
+  $$('[data-order]', root).forEach((b) => (b.onclick = () => go('order', { id: b.dataset.order })));
+  $$('a[href="#orders"]', root).forEach((a) => (a.onclick = (e) => { e.preventDefault(); $('#orders')?.scrollIntoView({ behavior: OD.reducedMotion() ? 'auto' : 'smooth' }); }));
+  $$('[data-day]', root).forEach((b) => (b.onclick = () => go('calendar', { m: r.a || 'month', r: r.b || K.dayKey(new Date()), s: b.dataset.day })));
+}
 function wire(r) {
   const v = $('#view');
-  $$('[data-cust]', v).forEach((b) => b.dataset.cust && (b.onclick = () => go('customer', { id: b.dataset.cust })));
-  $$('[data-goto]', v).forEach((b) => (b.onclick = () => (location.hash = '#/' + b.dataset.goto)));
-  $$('[data-go-cal]', v).forEach((b) => (b.onclick = () => go('calendar', { m: 'week', r: K.dayKey(new Date()), s: K.dayKey(new Date()) })));
+  wireLinks(v, r);
   $$('[data-say]', v).forEach((b) => (b.onclick = () => V.stream(b.dataset.say)));
-  $$('[data-day]', v).forEach((b) => (b.onclick = () => go('calendar', { m: r.a || 'month', r: r.b || K.dayKey(new Date()), s: b.dataset.day })));
-  $$('[data-new-entry]', v).forEach((b) => (b.onclick = () => { draft = blankDraft({ type: b.dataset.newEntry, cat: b.dataset.newEntry === 'payment' ? 'payment' : 'other', customerId: b.dataset.c }); go('entry'); }));
+  $$('[data-new-entry]', v).forEach((b) => (b.onclick = () => { draft = blankDraft({ type: b.dataset.newEntry, cat: b.dataset.newEntry === 'payment' ? 'payment' : 'other', customerId: b.dataset.c, back: ['customer', { id: b.dataset.c }] }); pending = { kind: 'entry' }; go('entry'); }));
   $$('[data-remind]', v).forEach((b) => (b.onclick = () => openReminder(cust(b.dataset.remind))));
   $$('[data-photo]', v).forEach((b) => (b.onclick = () => pickPhoto((blob) => setPhoto(b.dataset.photo, blob).then(render))));
-  $$('[data-order]', v).forEach((b) => (b.onclick = () => go('order', { id: b.dataset.order })));
-  $$('a[href="#orders"]', v).forEach((a) => (a.onclick = (e) => { e.preventDefault(); $('#orders')?.scrollIntoView({ behavior: OD.reducedMotion() ? 'auto' : 'smooth' }); }));
-  const punch = $('#punch', v); if (punch) punch.onclick = tapMic;
-  if ($('#check', v)) {
-    $('#yesHalf').onclick = () => confirmPending(L());
-    $('#noHalf').onclick = () => cancelPending(L(), true);
-    $('#ticket').onclick = () => { draft.editing = true; fx('tick'); render(); };
-  } else if (r.name === 'entry') wireEntry();
+  if (r.name === 'home' && !ob) wireHome();
+  else if (r.name === 'entry') wireEntry();
   else if (r.name === 'dayend') wireDayEnd(r);
   else if (r.name === 'register') wireRegister();
   else if (r.name === 'menu') wireMenu();
   else if (r.name === 'order') wireOrder(O.orderById(st, r.a));
   wireWa(v);
+}
+
+// ---------- home: the two halves ----------
+function wireHome() {
+  // The top half pauses or resumes listening; its chips and links keep their own taps.
+  $('#spTop').onclick = (e) => {
+    const chip = e.target.closest('.hint');
+    if (chip) { e.stopPropagation(); return chipTap(chip.dataset.hint); }
+    if (e.target.closest('button, a') && !e.target.closest('#spMic')) return;
+    toggleListening();
+  };
+  $('#spCard').onclick = (e) => { if (e.target.closest('#spTicket')) cardTap(); };
+}
+/** Today's line on top and today's orders, repainted in place after a save so the halves do not move. */
+function refreshToday() {
+  const line = $('#spTop .today');
+  if (line) { const tmp = document.createElement('div'); tmp.innerHTML = todayHTML(); const fresh = tmp.firstElementChild; line.replaceWith(fresh); wireLinks(fresh); }
+  const list = $('#orderList');
+  if (list) { list.innerHTML = ordersListHTML(); wireLinks(list); }
+}
+/** A chip on top: while speaking it pins a hint for the sentence; once a card waits it changes the card. */
+function chipTap(key) {
+  if (LIVE.isActive() || !LIVE.cardValues()) { LIVE.toggle(key); return; }
+  const i = key.indexOf(':'), kind = key.slice(0, i), val = key.slice(i + 1);
+  fx('tick');
+  if (pending?.kind === 'entry' && draft) {
+    if (kind === 'person' && cust(val)) { draft.customerId = val; draft.newName = null; }
+    else if (kind === 'kind' && (val === 'credit' || val === 'payment')) { draft.type = val; if (!draft.catManual) draft.cat = categorize({ type: val, items: draft.items, note: draft.note }); }
+    else if (kind === 'amount' && Number(val) > 0) draft.amount = String(Number(val));
+    else return;
+    return showEntryCard(L(), { speakIt: false });
+  }
+  if (isRestaurant() && kind === 'item' && menuItem(val)) {
+    orderCard ||= { orderId: targetOrder()?.id || null, add: [], table: null };
+    orderCard.add.push({ itemId: val, qty: 1 });
+    vague = vague.filter((x) => !x.suggestions.includes(val));
+    pending = { kind: 'order' };
+    return showOrderCard(L(), 'count');
+  }
+}
+/** The card itself: saves at once when it can; a card missing something opens the full form to fill it by tapping. */
+function cardTap() {
+  // While the owner is still speaking, the draft card ends the sentence now; it is then read as usual.
+  if (SPLIT.cardMode() === 'preview') { fx('tick'); V.endSentence?.(); return; }
+  if (!pending && orderCard?.orderId) { fx('tick'); return go('order', { id: orderCard.orderId }); }
+  if (!pending) return;
+  if (pending.kind === 'entry' && SPLIT.cardMode() === 'fill') { fx('tick'); SPLIT.stopCountdown(); draft.editing = true; return go('entry'); }
+  if (pending.kind === 'register' && !(draft?.name || draft?.nameDev)) { fx('tick'); return go('register'); }
+  confirmPending(L());
 }
 
 // ---------- the full deal card ----------
@@ -298,35 +368,121 @@ function targetOrder() {
   const cap = capture && O.orderById(st, capture);
   return cap?.status === 'open' ? cap : null;
 }
-const dishWords = (lines) => lines.map((l) => `${l.qty} ${itemName(menuItem(l.itemId))}`).join(', ');
+const dishWords = (lines, lang = L()) => lines.map((l) => `${l.qty} ${itemName(menuItem(l.itemId), lang)}`).join(', ');
 /**
  * A spoken sentence in restaurant mode that is about an order: dishes, a vague ask ("kuch meetha"), a table, or "bas".
- * po: parseOrder's reading with the pinned dishes added. Returns true when it was handled as an order, false to read
- * it as a khata command instead.
+ * po: parseOrder's reading with the pinned dishes added. The dishes go on the order card in the bottom half and onto
+ * the open order when its ring runs out (or "haan" / a tap); a vague ask offers dishes on top; "bas" closes the order.
+ * On the order's own screen they go straight onto it. Returns false to read the sentence as a khata command instead.
  */
-function takeOrder(text, po, heardAs) {
-  const lines = po.lines.filter((l) => menuItem(l.itemId));
-  let o = targetOrder();
-  if (!lines.length && !po.vague?.length && !(o && (po.done || po.table != null))) return false;
-  if (!o) { o = O.newOrder(st, { table: po.table }); closedOrder = null; }
+function takeOrder(text, po, heardAs, lang) {
+  const lines = po.lines.filter((l) => menuItem(l.itemId)).map((l) => ({ itemId: l.itemId, qty: l.qty || 1 }));
+  const o = targetOrder();
+  const taking = o || orderCard?.add?.length > 0; // an open order, or dishes on the card not yet put on one
+  if (!lines.length && !po.vague?.length && !(taking && (po.done || po.table != null))) return false;
+  vague = po.vague?.length ? po.vague.map((x) => ({ want: po.vague.length === 1 ? heardAs ?? text : x.want, suggestions: x.suggestions?.length ? x.suggestions : suggestFromMenu(x.want, st.menu || [], { lang: L(), limit: 4 }) }))
+    .filter((x) => x.suggestions.length) : [];
+  if (route().name === 'order' && o) return orderHere(o, lines, po, lang);
+  orderCard ||= { orderId: o?.id || null, add: [], table: null };
+  if (o) orderCard.orderId = o.id;
+  orderCard.add.push(...lines);
+  if (po.table != null) orderCard.table = po.table;
+  if (po.done) orderCard.done = true;
+  heard = heardAs ?? text;
+  if (orderCard.add.length) {
+    pending = { kind: 'order' };
+    if (po.done) { commitOrder(lang); return true; }
+    showOrderCard(lang, 'count');
+    return true;
+  }
+  if (po.done && o) { closeOrder(o, lang); return true; }
+  if (po.table != null && o) { O.setTable(o, po.table); orderCard.table = null; persist(); fx('tick'); }
+  showOrderCard(lang, 'order');
+  return true;
+}
+/** On an order's own screen, spoken dishes, a table, a vague ask or "bas" change that order at once. */
+function orderHere(o, lines, po, lang) {
   if (po.table != null) O.setTable(o, po.table);
   O.addLines(o, lines, st.menu);
-  if (po.vague?.length) {
-    // The card says what was asked, in the owner's words when there was one ask ("kuch meetha"), else the taste it read.
-    vague = po.vague.map((x) => ({ want: po.vague.length === 1 ? heardAs ?? text : x.want, suggestions: x.suggestions?.length ? x.suggestions : suggestFromMenu(x.want, st.menu || [], { lang: L(), limit: 4 }) }))
-      .filter((x) => x.suggestions.length);
-  }
   if (po.done) { capture = null; closedOrder = o.id; } else capture = o.id;
-  persist(); fx('tick');
-  paintStage({ kind: 'order', firm: true, lines: o.lines, total: o.total }, heardAs ?? text, 'say');
-  go('order', { id: o.id });
-  const lang = L(), said = [];
-  if (lines.length) said.push(dishWords(lines));
-  if (vague.length && po.vague?.length) said.push(vague[0].suggestions.slice(0, 3).map((id) => itemName(menuItem(id))).join(', ') + '?');
-  else if (po.table != null) said.push(`${tt('table')} ${o.table}`);
-  if (o.total > 0 && (lines.length || po.done)) said.push(`${tt('total')} ${K.inr(o.total)}`);
+  persist(); fx('tick'); render();
+  const said = [];
+  if (lines.length) said.push(dishWords(lines, lang));
+  if (vague.length) said.push(vague[0].suggestions.slice(0, 3).map((id) => itemName(menuItem(id), lang)).join(', ') + '?');
+  else if (po.table != null) said.push(`${t('table', lang)} ${o.table}`);
+  if (o.total > 0 && (lines.length || po.done)) said.push(`${t('total', lang)} ${K.inr(o.total)}`);
   if (said.length) speak(said.join('. '), lang, { quiet: true });
   return true;
+}
+/** The order ticket in the bottom half. mode 'count': dishes just heard, ring running; 'order': the open order, settled actions in the row. */
+function showOrderCard(lang, mode, { keepRing = false } = {}) {
+  const o = orderCard?.orderId ? O.orderById(st, orderCard.orderId) : null;
+  if (!orderCard || (!o && !orderCard.add.length)) { SPLIT.clearCard(); LIVE.clearCard(); }
+  else SPLIT.card(orderCardHTML(o, orderCard.add, mode), { mode: mode === 'count' ? 'count' : 'order', kind: 'order' });
+  const lines = [...(o?.lines || []), ...(orderCard?.add || [])].map((l) => ({ ...l, price: Number(menuItem(l.itemId)?.price) || 0 }));
+  const extra = vague.flatMap((v) => v.suggestions).filter((id) => menuItem(id)).map((id) => ({ id, qty: 1, score: 1 }));
+  SPLIT.understand(kindHTML({ kind: 'order' }), lines.length ? sceneHTML({ kind: 'order', lines, total: O.linesTotal(lines) }) : sceneHTML({ kind: 'order', lines: [] }), { kind: 'order', firm: lines.length > 0 });
+  if (vague.length) SPLIT.ask(t('addItem', lang), lang); // the dishes that fit the ask are the options under it (never the words heard)
+  LIVE.settle(heard, { kind: 'order', items: (orderCard?.add || []).map((a) => ({ id: a.itemId, qty: a.qty })) }, { extraItems: extra });
+  SPLIT.top('live');
+  if (mode === 'count') { if (!(keepRing && SPLIT.resume())) SPLIT.countdown(SPLIT.COUNTDOWN_MS, () => commitOrder(lang)); }
+  else SPLIT.stopCountdown();
+  if (route().name !== 'home') go('home');
+}
+/** The ring ran out (or "haan" / a tap): the dishes just heard go onto the open order, a new one if none is open. */
+function commitOrder(lang) {
+  const oc = orderCard; if (!oc) return;
+  let o = oc.orderId ? O.orderById(st, oc.orderId) : null;
+  const created = !o || o.status !== 'open';
+  if (created) { o = O.newOrder(st, { table: oc.table }); closedOrder = null; }
+  const prev = o.lines.map((l) => ({ ...l }));
+  if (oc.table != null) O.setTable(o, oc.table);
+  const added = oc.add.filter((l) => menuItem(l.itemId));
+  O.addLines(o, added, st.menu);
+  undoStack.push({ entryIds: [], customerId: null, order: { id: o.id, prev, created } });
+  Object.assign(oc, { add: [], orderId: o.id, table: null });
+  capture = o.id; pending = null; vague = []; lastSave = Date.now();
+  persist(); fx('ok'); refreshToday();
+  const said = `${dishWords(added, lang)}. ${t('total', lang)} ${K.inr(o.total)}`;
+  if (oc.done) return closeOrder(o, lang);
+  showOrderCard(lang, 'order');
+  SPLIT.say(`${said}. ${t('orderMore', lang)}`, { kind: 'done', lang, ms: 4000 });
+  return speak(said, lang, { quiet: true });
+}
+/** "bas": the order is complete (still open for payment, on today's list); its ticket prints and the half goes idle. */
+function closeOrder(o, lang) {
+  capture = null; closedOrder = o.id; orderCard = null; pending = null; vague = [];
+  printTicket({ order: o });
+  SPLIT.clearCard(); LIVE.clearCard(); SPLIT.offerUndo(); refreshToday();
+  const said = `${t('total', lang)} ${K.inr(o.total)}`;
+  SPLIT.say(`${dishWords(o.lines, lang)}. ${said}`, { kind: 'done', lang, ms: 4000 });
+  return speak(said, lang, { quiet: true });
+}
+/** The order card's row: paid in cash or UPI, on a customer's khata, or held for a table. */
+function orderRow(id) {
+  const o = orderCard?.orderId && O.orderById(st, orderCard.orderId);
+  if (!o || o.status !== 'open') return;
+  if (id === 'spCash' || id === 'spUpi') return settleOrder(o, id === 'spCash' ? 'cash' : 'upi');
+  if (id === 'spKhata') return khataOrder(o);
+  if (id === 'spTable') {
+    sheet(tableSheetHTML(o));
+    $$('#tableGrid [data-table]').forEach((b) => (b.onclick = () => { O.setTable(o, Number(b.dataset.table)); $('#sheet').close(); fx('tick'); persist(); showOrderCard(L(), 'order'); }));
+  }
+}
+function khataOrder(o) {
+  openPicker((id) => {
+    const e = O.khataOrder(st, o, id, { lang: L() });
+    if (!e) return;
+    const c = cust(id);
+    undoStack.push({ entryIds: [e.id], customerId: null, orderId: o.id });
+    persist(); fx('ok'); vague = []; capture = null; lastSave = Date.now();
+    if (orderCard?.orderId === o.id) { orderCard = null; pending = null; SPLIT.clearCard(); LIVE.clearCard(); }
+    printTicket({ entry: e, customer: c });
+    if (route().name !== 'home') go('home'); else refreshToday();
+    const reply = K.savedReply(e, c, L()) + ' ' + K.nowDueReply(bal(c.id), L());
+    SPLIT.say(reply, { kind: 'done', ms: 4000 });
+    speak(reply, L());
+  });
 }
 function wireOrder(o) {
   if (!o) return;
@@ -342,16 +498,7 @@ function wireOrder(o) {
   if (o.status !== 'open') return;
   $('#oCash').onclick = () => settleOrder(o, 'cash');
   $('#oUpi').onclick = () => settleOrder(o, 'upi');
-  $('#oKhata').onclick = () => openPicker((id) => {
-    const e = O.khataOrder(st, o, id, { lang: L() });
-    if (!e) return;
-    const c = cust(id);
-    undoStack.push({ entryIds: [e.id], customerId: null, orderId: o.id });
-    persist(); fx('ok'); vague = []; capture = null;
-    printTicket({ entry: e, customer: c });
-    go('home');
-    speak(K.savedReply(e, c, L()) + ' ' + K.nowDueReply(bal(c.id), L()), L());
-  });
+  $('#oKhata').onclick = () => khataOrder(o);
   $('#oTable').onclick = () => {
     sheet(tableSheetHTML(o));
     $$('#tableGrid [data-table]').forEach((b) => (b.onclick = () => { O.setTable(o, Number(b.dataset.table)); $('#sheet').close(); fx('tick'); redraw(); }));
@@ -360,14 +507,17 @@ function wireOrder(o) {
     sheet(menuPickHTML());
     $$('#sheet [data-pick-item]').forEach((b) => (b.onclick = () => { O.addLines(o, [{ itemId: b.dataset.pickItem, qty: 1 }], st.menu); fx('tick'); $('#sheet').close(); redraw(); }));
   };
-  $('#oDrop').onclick = () => { O.dropOrder(st, o); capture = null; vague = []; persist(); fx('no'); go('home'); };
+  $('#oDrop').onclick = () => { O.dropOrder(st, o); if (orderCard?.orderId === o.id) orderCard = null; capture = null; vague = []; persist(); fx('no'); go('home'); };
 }
 function settleOrder(o, how) {
   if (!O.payOrder(o, how)) return;
   persist(); fx('ok'); vague = []; capture = null; closedOrder = null;
-  toast(`${tt('payment')} · ${K.inr(o.total)}`);
-  go('home');
-  speak(`${tt('payment')} ${K.inr(o.total)}`, L(), { quiet: true });
+  if (orderCard?.orderId === o.id) { orderCard = null; pending = null; SPLIT.clearCard(); LIVE.clearCard(); }
+  printTicket({ order: o });
+  const said = `${tt('payment')} ${K.inr(o.total)}`;
+  if (route().name !== 'home') go('home'); else refreshToday();
+  SPLIT.say(said, { kind: 'done', ms: 4000 });
+  speak(said, L(), { quiet: true });
 }
 function wireMenu() {
   $('#mAdd').onclick = () => openDish(null);
@@ -423,28 +573,46 @@ function toggleSearch(open = !$('#searchwrap').classList.contains('open')) {
 }
 
 // ---------- the one pipeline ----------
+/** A sentence is over (voice.js found its endpoint, or the test hook): read it once. */
+function onUtterance(text, meta = {}) {
+  const words = String(text || '').trim();
+  if (ob) { if (words) obAnswer(words); return; }
+  if (!words) { endSentence(); return; }
+  const done = handleText(words, meta.source === 'stream' || meta.via === 'stream' ? 'stream' : meta.via || 'voice', null, null, meta);
+  // Not about the card (a question, chatter): its ring goes on from where it stopped.
+  if (SPLIT.countdownState().held) SPLIT.resume();
+  if (pending?.kind === 'entry' && !LIVE.isActive() && !LIVE.cardValues()) settleRail(); // the card's options come back
+  return done;
+}
+/** The words led nowhere (noise, chatter): the ring on a waiting card goes on, the top half shows the card again or rests. */
+function endSentence() {
+  if (LIVE.isActive()) LIVE.end();
+  if (SPLIT.cardMode() === 'preview') SPLIT.clearCard();
+  if (pending?.kind === 'entry' && draft) showEntryCard(L(), { speakIt: false, keepRing: true });
+  else if (pending?.kind === 'order') showOrderCard(L(), 'count', { keepRing: true });
+  else if (pending) { repaintCard(); SPLIT.resume(); }
+  else if (orderCard) showOrderCard(L(), 'order');
+  else if (SPLIT.topMode() === 'live') SPLIT.top('idle');
+}
+
 export async function handleText(text, via = 'type', searchHit = null, heardAs = null, meta = {}) {
   if (via !== 'ai') lastVia = via;
   if (ob) return obAnswer(text);
-  // The language first, so the ticket and the reply below are painted in it. Typed text says nothing about the voice.
+  // The language first, so the card and the reply below are painted in it. Typed text says nothing about the voice.
   if (via !== 'type' && via !== 'ai') LIVE.finalLang(text, { wordLang: senseDeal(text, st.customers, { uiLang: L() }).lang, aiLang: meta.lang, aiProb: meta.prob, ms: meta.ms });
   const opts = senseOpts({ ...LIVE.hints() });
-  LIVE.end(); // the hints are spent on this sentence; the rail empties
-  const d = senseDeal(text, st.customers, opts);
-  stage.sense = d;
-  paintStage(d, heardAs ?? text, 'say');
-  bubble(heardAs ?? text, '');
-  // A card that is missing a field accepts a bare answer ("120", "Ramesh", "7").
-  if (pending?.kind === 'entry') {
-    const bare = text.trim();
-    const p = parseUtterance(bare, st.customers);
-    if (!draft.amount && p.amount != null && !p.customer && p.intent !== 'confirm' && p.intent !== 'cancel') { draft.amount = String(p.amount); return reviewEntry(p.lang); }
-    if (!draft.customerId && !draft.newName && p.intent !== 'confirm' && p.intent !== 'cancel') {
-      const c = /^\d+$/.test(bare) ? K.byNumber(st.customers, bare) : p.customer && !p.customer.isNew ? cust(p.customer.id) : null;
-      if (c) { draft.customerId = c.id; return reviewEntry(p.lang); }
-    }
-  }
+  LIVE.end(); // the hints are spent on this sentence; settle() fills the rail again for a card
+  if (SPLIT.cardMode() === 'preview') SPLIT.clearCard();
+  stage.sense = senseDeal(text, st.customers, opts);
+  paintStage(stage.sense, heardAs ?? text, 'say');
   let cmd = interpret(text, st.customers, opts);
+  // A card that is missing something, or waiting, takes a bare answer ("120", "Ramesh", "7"); a new customer's card takes
+  // a name. A whole command ("Ramesh ka kitna baaki") is read as that command instead.
+  if (pending?.kind === 'entry' && draft && bareAnswer(cmd) && fillCard(text)) return showEntryCard(L(), { speakIt: true });
+  if (pending?.kind === 'register' && draft && !(draft.name || draft.nameDev) && ['open', 'unknown', 'notfound'].includes(cmd.intent) && tokenize(text).length <= 4) {
+    const v = text.trim(); if (hasIndic(v)) { draft.nameDev = v; draft.name = latinName(v); } else { draft.name = v.split(/\s+/).map(cap).join(' '); draft.nameDev = null; }
+    return showRegCard(L());
+  }
   if (cmd.intent === 'unknown' && meta.english) {
     // The AI listener also hears the sentence in English; the English grammar is the most complete, so a sentence
     // in a language the rules know less well still lands. Replies stay in the language that was spoken.
@@ -452,96 +620,214 @@ export async function handleText(text, via = 'type', searchHit = null, heardAs =
     if (en.intent !== 'unknown') cmd = { ...en, lang: isLang(meta.lang) ? meta.lang : cmd.lang };
   }
   const lang = cmd.lang;
+  const spoken = via !== 'type';
+  // Right after a save, "galat" / "nahi" (and a bare "wapas") with no card waiting takes it back.
+  if (!pending && Date.now() - lastSave < UNDO_WINDOW_MS && (cmd.intent === 'cancel' || bareTakeBack(cmd, text))) return doUndo(lang);
   // A restaurant: dishes, a vague ask ("kuch meetha"), a table, or "bas" for an order being taken go onto the order
   // ("bas" before yes/no, which could read it as "cancel"); khata commands read as usual.
-  if (isRestaurant() && !pending) {
-    const po = orderOf(text, opts.hints), here = targetOrder();
+  if (isRestaurant() && (!pending || pending.kind === 'order')) {
+    const po = orderOf(text, opts.hints), here = targetOrder() || (orderCard?.add?.length > 0);
     const orderish = cmd.intent === 'order' || po.lines.some((l) => menuItem(l.itemId)) || po.vague?.length > 0 || (here && (po.done || po.table != null));
-    if (orderish && takeOrder(text, po, heardAs)) return;
+    if (orderish && takeOrder(text, po, heardAs, lang)) return;
   }
-  if (cmd.intent === 'confirm') return pending ? confirmPending(lang) : speak(K.notUnderstood(lang), lang);
-  if (cmd.intent === 'cancel') return pending ? cancelPending(lang) : null;
+  if (cmd.intent === 'confirm') return pending ? confirmPending(lang) : spoken ? endSentence() : note(K.notUnderstood(lang), lang, true);
+  if (cmd.intent === 'cancel') return pending ? cancelPending(lang) : endSentence();
   const c = cmd.customer && (cust(cmd.customer.id) || cmd.customer);
   switch (cmd.intent) {
     case 'entry': {
-      draft = blankDraft({ type: cmd.type, amount: cmd.amount != null ? String(cmd.amount) : '', items: cmd.items || [], raw: heardAs ?? text, customerId: c?.id || null, newName: !c ? cmd.guessName : null });
-      draft.note = (cmd.items || []).map((i) => [i.qty, i.unit && i.unit !== 'pc' ? i.unit : null, i.name].filter((x) => x != null).join(' ')).join(', ');
+      // A card counting down for someone else: the owner has moved on, so it is saved first. Same customer: a correction.
+      if (pending?.kind === 'entry' && draft && SPLIT.entryState(draft, known(draft)).firm && c?.id && c.id !== draft.customerId) commitEntry(draft, lang, { quiet: true });
+      draft = blankDraft({ type: cmd.type, amount: cmd.amount != null ? String(cmd.amount) : '', items: cmd.items || [], raw: heardAs ?? text, customerId: c?.id && cust(c.id) ? c.id : null, newName: !c || !cust(c.id) ? cmd.guessName : null });
+      draft.note = itemsNote(cmd.items);
       draft.cat = categorize({ type: draft.type, items: draft.items, note: draft.note, raw: text });
-      pending = { kind: 'entry' };
-      return reviewEntry(lang);
+      heard = heardAs ?? text;
+      return showEntryCard(lang);
     }
     case 'register': {
       draft = { name: cmd.name || '', nameDev: cmd.nameDev, phone: cmd.phone || '', lang: cmd.lang, entry: cmd.entry || null };
-      pending = cmd.name ? { kind: 'register' } : null;
-      go('register');
-      if (!cmd.name) { setTimeout(() => $('#rName')?.focus(), 60); return speak(t('name', lang) + '?', lang); }
-      return ask(K.registerQuestion(cmd.nameDev || cmd.name, K.nextNumber(st.customers), lang), lang);
+      heard = heardAs ?? text;
+      return showRegCard(lang);
     }
     case 'balance':
-      if (c) { go('customer', { id: c.id }); return speak(K.balanceReply(c, bal(c.id), lang), lang); }
+      if (c && cust(c.id)) return tell(K.balanceReply(c, bal(c.id), lang), lang, { customer: c, amount: bal(c.id), go: { to: `customer/${c.id}`, label: t('kopen', lang), icon: 'notebook-pen' } });
       return offerRegister(cmd, lang);
     case 'open':
-      if (c) { go('customer', { id: c.id }); return speak(K.openReply(c, bal(c.id), lang), lang); }
+      if (c && cust(c.id)) { go('customer', { id: c.id }); return speak(K.openReply(c, bal(c.id), lang), lang); }
       return offerRegister(cmd, lang);
     case 'remind':
-      if (c) { go('customer', { id: c.id }); const b = bal(c.id); if (b <= 0) return speak(K.balanceReply(c, b, lang), lang); openReminder(c); return speak(K.remindReply(c, b, lang), lang); }
+      if (c && cust(c.id)) { go('customer', { id: c.id }); const b = bal(c.id); if (b <= 0) return speak(K.balanceReply(c, b, lang), lang); openReminder(c); return speak(K.remindReply(c, b, lang), lang); }
       return offerRegister(cmd, lang);
     case 'undo': return doUndo(lang);
     case 'period': {
       const r = K.periodRange(cmd.period), tot = K.totals(st.entries, r.from, r.to);
-      if (cmd.period === 'today') go('home'); else go('calendar', { m: cmd.period, r: K.dayKey(new Date()), s: K.dayKey(new Date()) });
-      return speak(K.periodReply(cmd.period, tot, lang), lang);
+      const to = cmd.period === 'today' ? null : { to: `calendar/${cmd.period === 'week' ? 'week' : 'month'}/${K.dayKey(new Date())}/${K.dayKey(new Date())}`, label: t('calendar', lang), icon: 'calendar-days' };
+      return tell(K.periodReply(cmd.period, tot, lang), lang, { go: to });
     }
     case 'close': { // the day end prints as a receipt; nothing in the ledger changes
       printDayEnd = true; go('dayend', { l: lang }); fx('punch');
       return speak(K.dayEndReply(K.dayEnd(st.customers, st.entries, new Date()), lang), lang);
     }
     case 'calendar': go('calendar', { m: 'month', r: K.dayKey(new Date()) }); return;
-    case 'dues': go('customers', { s: 'due' }); return speak(K.duesReply(K.dues(st.customers, st.entries), lang), lang);
+    case 'dues': return tell(K.duesReply(K.dues(st.customers, st.entries), lang), lang, { go: { to: 'customers/due', label: t('customers', lang), icon: 'users' } });
     case 'home': go('home'); return;
-    case 'help': return speak(K.helpReply(lang), lang);
-    case 'notfound': return speak(K.notFoundReply(cmd.no, lang), lang);
+    case 'help': return tell(K.helpReply(lang), lang);
+    case 'notfound': return tell(K.notFoundReply(cmd.no, lang), lang);
+    case 'question': return answerQuestion(cmd.text || text, L());
     default: {
       if (searchHit) { go('customer', { id: searchHit.id }); return; }
       // Hard sentence: let the on-device model rewrite it into plain command form, then read that.
       if (via !== 'ai' && st.settings.ai && tokenize(text).length >= 2) {
-        paintStage({ kind: 'thinking' }, text, 'say'); document.body.dataset.busy = '1';
+        if (onHome()) SPLIT.say(tt('thinking'), { kind: 'thinking' }); else paintStage({ kind: 'thinking' }, text, 'say');
+        document.body.dataset.busy = '1';
         const r = await aiRewrite(text, { customers: st.customers }).finally(() => delete document.body.dataset.busy);
         if (r) return handleText(r.phrase, 'ai', null, heardAs ?? text);
       }
       paintStage({ kind: 'unknown' }, heardAs ?? text, 'say');
-      if (st.settings.handsFree && via === 'voice') return bubble(null, K.notUnderstood(lang)); // shop chatter: show, don't talk back
-      return speak(K.notUnderstood(lang), lang);
+      // Shop chatter heard by the always-on mic: shown quietly, not talked back to.
+      if (spoken) { note(t('kunknown', lang), lang); return endSentence(); }
+      return note(K.notUnderstood(lang), lang, true);
     }
   }
+}
+/** "wapas" alone reads as a payment with no one and no amount: right after a save it means "take that back". */
+const bareTakeBack = (cmd, text) => cmd.intent === 'entry' && !cmd.customer && !cmd.guessName && cmd.amount == null && tokenize(text).length <= 2;
+const known = (d) => !!(d?.customerId && cust(d.customerId));
+/** A sentence that could be a bare answer to the card: a name, a number, an amount; not a command of its own. */
+const bareAnswer = (cmd) => ['open', 'notfound', 'unknown'].includes(cmd.intent) || (cmd.intent === 'entry' && (!cmd.customer || cmd.amount == null));
+/**
+ * A bare answer for the entry card: an amount when it has none (or a new amount for a complete card), a customer by
+ * number or name when it has none. Returns true when the card changed.
+ */
+function fillCard(text) {
+  const bare = text.trim();
+  const p = parseUtterance(bare, st.customers);
+  if (p.intent === 'confirm' || p.intent === 'cancel') return false;
+  const num = /^\d+(\.\d+)?$/.test(bare);
+  if (!known(draft) && !draft.newName) {
+    const c = num ? K.byNumber(st.customers, bare) : p.customer && !p.customer.isNew ? cust(p.customer.id) : null;
+    if (c) { draft.customerId = c.id; if (p.amount != null && !num && !(Number(draft.amount) > 0)) draft.amount = String(p.amount); return true; }
+    if (num || p.amount == null) return false;
+  }
+  if (p.amount != null && !p.customer && (num || tokenize(bare).length <= 3)) { draft.amount = String(p.amount); return true; }
+  return false;
+}
+/** Says an answer: large on top (home), spoken. extra: a face and an amount, a link to open (views.answerHTML). */
+function tell(text, lang, extra = {}) {
+  answerSeq++;
+  if (route().name !== 'home') go('home');
+  SPLIT.say(text, { kind: 'answer', lang, ms: 20000, html: answerHTML(text, extra) });
+  wireAnswer();
+  return speak(text, lang);
+}
+function note(text, lang, aloud = false) {
+  if (onHome()) SPLIT.say(text, { kind: 'note', lang, ms: 2600 }); else bubble(null, text);
+  if (aloud) return speak(text, lang, { quiet: true });
+}
+function wireAnswer() { const s = $('#spSay'); if (s) wireLinks(s); }
+/** A question no rule answers: the AI answers from the shop's own numbers (ask.js); offline or failing, the app says so. */
+async function answerQuestion(text, lang) {
+  const seq = ++answerSeq;
+  if (route().name !== 'home') go('home');
+  SPLIT.say(t('thinking', lang), { kind: 'thinking', lang });
+  document.body.dataset.busy = '1';
+  let r = null;
+  try { r = await askAI(text, { lang }); } catch (e) { console.warn('ask', e); r = null; }
+  if (seq !== answerSeq) return; // a newer sentence took over
+  delete document.body.dataset.busy;
+  const said = r?.answer || t(globalThis.navigator?.onLine === false ? 'cantAnswerOffline' : 'cantAnswer', lang);
+  SPLIT.say(said, { kind: r?.answer ? 'answer' : 'note', lang, ms: r?.answer ? 30000 : 6000 });
+  return speak(said, lang);
 }
 function offerRegister(cmd, lang) {
   if (cmd.guessName) {
     draft = { name: cmd.guessDev ? latinName(cmd.guessDev) : cmd.guessName, nameDev: cmd.guessDev || null, phone: '', lang };
-    pending = { kind: 'register' };
-    go('register');
-    return ask(K.unknownNameReply(cmd.guessDev || cmd.guessName, K.nextNumber(st.customers), lang), lang);
+    return showRegCard(lang, { firm: false, ask: K.unknownNameReply(cmd.guessDev || cmd.guessName, K.nextNumber(st.customers), lang) });
   }
-  return speak(K.askCustomer(lang), lang);
+  return tell(K.askCustomer(lang), lang);
 }
-function reviewEntry(lang) {
-  const d = draft, c = d.customerId && cust(d.customerId);
-  d.editing = !(c || d.newName) || !d.amount; // something missing: the full card, where it can be filled by tapping
-  go('entry');
-  if (!c && !d.newName) return ask(K.askCustomer(lang), lang);
-  if (!d.amount) { setTimeout(() => $('#eAmt')?.focus({ preventScroll: true }), 80); return ask(K.askAmount(lang), lang); }
-  const who = c || { name: d.newName, nameDev: hasIndic(d.newName) ? d.newName : null, no: K.nextNumber(st.customers) };
-  return ask(K.entryQuestion({ type: d.type, amount: Number(d.amount) }, who, !c, lang), lang);
+
+// ---------- the card ----------
+/** What the top half shows for the entry on the card: the kind and the picture, drawn from the card itself. */
+const senseOf = (d) => ({ kind: d.type, firm: true, customer: known(d) ? cust(d.customerId) : null, guessName: d.newName, amount: Number(d.amount) || null, items: d.items || [] });
+/** The options on top for the card on screen: other people, amounts and kinds for the words that made it. */
+function settleRail() {
+  if (pending?.kind === 'entry' && draft) LIVE.settle(heard || draft.raw || '', { customerId: draft.customerId, kind: draft.type, amount: Number(draft.amount) || null });
+  else if (pending?.kind === 'register') LIVE.clearCard();
+}
+/** Paints the card for the current state again (after home renders, or the language changed). */
+function repaintCard() {
+  if (pending?.kind === 'entry' && draft) { const s = SPLIT.entryState(draft, known(draft)); SPLIT.card(cardHTML(draft, s.mode), { mode: s.mode, kind: draft.type }); }
+  else if (pending?.kind === 'register' && draft) SPLIT.card(regCardHTML(draft, SPLIT.cardMode() || 'count'), { mode: SPLIT.cardMode() || 'count', kind: 'register' });
+  else if (orderCard) { const o = orderCard.orderId ? O.orderById(st, orderCard.orderId) : null; if (o || orderCard.add.length) SPLIT.card(orderCardHTML(o, orderCard.add, pending ? 'count' : 'order'), { mode: pending ? 'count' : 'order', kind: 'order' }); }
+  else if (SPLIT.cardMode() !== 'preview') SPLIT.clearCard();
+}
+/**
+ * The entry card in the bottom half. Complete and firm (a known customer, an amount, credit or payment): the ring runs
+ * and it saves itself. A new customer's name: it waits for "haan" or a tap. Something missing: one short question,
+ * spoken and written on top, and the next sentence fills it.
+ */
+function showEntryCard(lang, { speakIt = true, keepRing = false } = {}) {
+  const d = draft, s = SPLIT.entryState(d, known(d));
+  pending = { kind: 'entry' };
+  d.editing = false;
+  if (route().name !== 'home') go('home');
+  SPLIT.card(cardHTML(d, s.mode), { mode: s.mode, kind: d.type });
+  SPLIT.understand(kindHTML(senseOf(d)), sceneHTML(senseOf(d)), { kind: d.type, firm: s.mode === 'count' });
+  settleRail();
+  SPLIT.top('live');
+  if (s.mode === 'count') { if (!(keepRing && SPLIT.resume())) SPLIT.countdown(SPLIT.COUNTDOWN_MS, () => commitEntry(draft, lang)); return; }
+  SPLIT.stopCountdown();
+  const q = s.missing === 'customer' ? K.askCustomer(lang) : s.missing === 'amount' ? K.askAmount(lang)
+    : K.entryQuestion({ type: d.type, amount: Number(d.amount) }, { name: d.newName, nameDev: hasIndic(d.newName) ? d.newName : null, no: K.nextNumber(st.customers) }, true, lang);
+  SPLIT.ask(q, lang);
+  if (speakIt) return speak(q, lang, { quiet: true });
+}
+/** A new customer's card: firm when the name was said with the command; without a name it asks for one. */
+function showRegCard(lang, { firm = true, ask = null } = {}) {
+  const d = draft, named = !!(d.name || d.nameDev);
+  pending = { kind: 'register' };
+  if (route().name !== 'home') go('home');
+  const mode = !named ? 'fill' : firm ? 'count' : 'wait';
+  SPLIT.card(regCardHTML(d, mode), { mode, kind: 'register' });
+  SPLIT.understand(kindHTML({ kind: 'register' }), sceneHTML({ kind: 'register', guessName: d.nameDev || d.name || null }), { kind: 'register', firm: named });
+  LIVE.clearCard();
+  SPLIT.top('live');
+  if (mode === 'count') { SPLIT.countdown(SPLIT.COUNTDOWN_MS, () => commitRegister(draft, lang)); return; }
+  SPLIT.stopCountdown();
+  const q = ask || (named ? K.registerQuestion(d.nameDev || d.name, K.nextNumber(st.customers), lang) : t('name', lang) + '?');
+  SPLIT.ask(q, lang);
+  return speak(q, lang, { quiet: true });
 }
 function confirmPending(lang) {
   if (pending?.kind === 'entry') return commitEntry(draft, lang);
   if (pending?.kind === 'register') return commitRegister(draft, lang);
+  if (pending?.kind === 'order') return commitOrder(lang);
 }
+/** The card goes, nothing saved. */
 function cancelPending(lang, quiet = false) {
-  pending = null; draft = null; fx('no'); go('home');
-  if (!quiet) speak(K.cancelledReply(lang), lang); else toast(K.cancelledReply(lang));
+  const was = pending?.kind;
+  pending = null; fx('no'); SPLIT.stopCountdown();
+  if (was === 'order' && orderCard) { orderCard.add = []; orderCard.done = false; vague = []; showOrderCard(lang, 'order'); }
+  else { draft = null; SPLIT.clearCard(); LIVE.clearCard(); }
+  if (route().name !== 'home') go('home');
+  SPLIT.say(K.cancelledReply(lang), { kind: 'note', lang, ms: 2600 });
+  if (!quiet) speak(K.cancelledReply(lang), lang, { quiet: true });
 }
-function flash() { requestAnimationFrame(() => $('#custBal')?.classList.add('just')); }
+/** Leaving home for another screen: a waiting card is put away unsaved (an open order stays open on its list). */
+function dropCard() {
+  if (!pending && !orderCard && !SPLIT.cardMode()) return;
+  if (pending?.kind !== 'order') draft = null;
+  pending = null; vague = [];
+  if (orderCard) orderCard.add = [];
+  SPLIT.clearCard(); LIVE.clearCard();
+  if (SPLIT.topMode() !== 'say') SPLIT.top('idle');
+}
+/** After a save: the bottom half goes idle and offers undo for a few seconds; "galat" right after does the same. */
+function afterSave() {
+  lastSave = Date.now();
+  SPLIT.clearCard(); LIVE.clearCard(); SPLIT.offerUndo();
+  refreshToday();
+}
 /** The saved ticket gets punched twice and torn off the machine, over whatever screen comes next. */
 function printTicket(o) {
   const host = document.createElement('div');
@@ -551,11 +837,13 @@ function printTicket(o) {
   host.addEventListener('animationend', (e) => { if (e.animationName === 'tear' || e.animationName === 'fade-out') done(); });
   setTimeout(done, 2000);
 }
-function commitEntry(d, lang) {
+function commitEntry(d, lang, { quiet = false } = {}) {
+  if (!d) return;
   const amount = Number(d.amount);
   let c = d.customerId && cust(d.customerId);
-  if (!c && !d.newName) return ask(K.askCustomer(lang), lang);
-  if (!(amount > 0)) return ask(K.askAmount(lang), lang);
+  if (!c && !d.newName) return showEntryCard(lang);
+  if (!(amount > 0)) return showEntryCard(lang);
+  SPLIT.stopCountdown();
   const undo = { entryIds: [], customerId: null };
   if (!c) {
     const dev = hasIndic(d.newName);
@@ -568,11 +856,18 @@ function commitEntry(d, lang) {
   st.entries.push(e); undo.entryIds.push(e.id); undoStack.push(undo); persist();
   pending = null; draft = null; fx('ok');
   printTicket({ entry: e, customer: c });
-  go('customer', { id: c.id }); flash();
-  return speak(K.savedReply(e, c, lang) + ' ' + K.nowDueReply(bal(c.id), lang), lang);
+  afterSave();
+  if (d.back) go(...d.back); else if (route().name !== 'home') go('home');
+  if (d.back) requestAnimationFrame(() => $('#custBal')?.classList.add('just'));
+  if (quiet) return;
+  const reply = K.savedReply(e, c, lang) + ' ' + K.nowDueReply(bal(c.id), lang);
+  SPLIT.say(reply, { kind: 'done', lang, ms: 4000 });
+  return speak(reply, lang);
 }
 async function commitRegister(d, lang) {
+  if (!d) return;
   if (!d.name && !d.nameDev) { $('#rName')?.focus(); return speak(t('name', lang) + '?', lang); }
+  SPLIT.stopCountdown();
   let c;
   try { c = K.makeCustomer({ name: d.name || d.nameDev, nameDev: d.nameDev, phone: d.phone, lang: d.lang || lang }, st.customers); } catch (e) { return toast(e.message); }
   st.customers.push(c);
@@ -583,16 +878,30 @@ async function commitRegister(d, lang) {
   pending = null; draft = null; fx('ok');
   if (d.photo) { try { await setPhoto(c.id, d.photo); } catch { /* the customer is saved; the photo can be added later */ } URL.revokeObjectURL(d.photoURL); }
   printTicket({ registered: c });
-  go('customer', { id: c.id });
-  return speak(K.registeredReply(c, lang) + extra, lang);
+  afterSave();
+  if (route().name !== 'home') go('home');
+  const reply = K.registeredReply(c, lang) + extra;
+  SPLIT.say(reply, { kind: 'done', lang, ms: 4000 });
+  return speak(reply, lang);
 }
 function doUndo(lang) {
   const u = undoStack.pop() || lastEntryUndo();
-  if (!u) return speak(K.undoReply(false, lang), lang);
+  if (!u) return note(K.undoReply(false, lang), lang, true);
   st.entries = st.entries.filter((e) => !u.entryIds.includes(e.id));
   if (u.customerId) { st.customers = st.customers.filter((c) => c.id !== u.customerId); removePhoto(u.customerId); }
   if (u.orderId) { const o = O.orderById(st, u.orderId); if (o) Object.assign(o, { status: 'open', customerId: null, entryId: undefined }); } // back to an open order
-  persist(); render(); toast(tt('undo'));
+  if (u.order) { // dishes put on an order: back to the lines it had (an order they started goes)
+    const o = O.orderById(st, u.order.id);
+    if (o && o.status === 'open') {
+      if (u.order.created) { O.dropOrder(st, o); if (capture === o.id) capture = null; if (orderCard?.orderId === o.id) { orderCard = null; pending = null; SPLIT.clearCard(); LIVE.clearCard(); } }
+      else { o.lines = u.order.prev; o.total = O.linesTotal(o.lines); if (orderCard?.orderId === o.id && !pending) showOrderCard(lang, 'order'); }
+    }
+  }
+  lastSave = 0;
+  persist(); SPLIT.clearUndo();
+  if (route().name === 'home') refreshToday(); else render();
+  fx('no');
+  SPLIT.say(K.undoReply(true, lang), { kind: 'note', lang, ms: 3000 });
   return speak(K.undoReply(true, lang), lang);
 }
 function lastEntryUndo() { // after a reload the stack is empty: undo the newest non-seed entry made today
@@ -691,7 +1000,7 @@ function openSettings() {
   const keep = () => {
     s.shop = $('#sShop').value.trim(); s.owner = $('#sOwner').value.trim(); s.vpa = $('#sVpa').value.trim(); s.phone = $('#sPhone').value.replace(/[^\d+ ]/g, '').trim();
     s.stt = $$('input[name=stt]').find((x) => x.checked)?.value || 'auto';
-    s.speak = $('#sSpeak').checked; s.sound = $('#sSound').checked; s.autoListen = $('#sAuto').checked; s.handsFree = $('#sHands').checked;
+    s.speak = $('#sSpeak').checked; s.sound = $('#sSound').checked; s.autoListen = $('#sAuto').checked;
     s.touchSpeak = $('#sTouch').checked; s.awake = $('#sAwake').checked; s.ai = $('#sAI2').checked;
     s.defaultLang = $('#sDefLang').value;
     V.setVoiceMode($$('input[name=vm]').find((x) => x.checked)?.value || 'auto');
@@ -728,7 +1037,7 @@ function setBusiness(kind) {
 }
 /** Replaces the book with a demo shop or restaurant; the owner's voice and language settings stay. */
 async function loadDemo(kind) {
-  V.stopListening();
+  resetCard();
   const d = demoState(kind === 'restaurant' ? 'restaurant' : 'kirana', Date.now());
   const keepS = st.settings, ds = d.settings || {};
   replace({ ...d, menu: d.menu || [], orders: d.orders || [],
@@ -742,7 +1051,7 @@ async function loadDemo(kind) {
 }
 /** Erases everything (customers, entries, orders, menu, photos, the shop's details) and opens the setup again. */
 async function startFresh() {
-  V.stopListening();
+  resetCard();
   const lang = L();
   replace({ v: st.v || 2, customers: [], entries: [], menu: [], orders: [], settings: { ...K.DEFAULT_SETTINGS, shop: '', vpa: '', lang, defaultLang: lang, business: 'kirana', onboarded: false } });
   undoStack.length = 0; capture = null; closedOrder = null; vague = [];
@@ -793,8 +1102,8 @@ function obTap() {
   SND.unlock();
   if (!ob) return;
   if (ob.step == null) { fx('punch'); return obAsk(); }
-  if (V.isListening()) { fx('tick'); V.stopListening(); return; }
-  fx('punch'); V.listen();
+  if (micLive()) { fx('tick'); pauseMic(true); return; }
+  fx('punch'); startMic();
 }
 /** "Start fresh" on the first screen: an empty book (asking first when it holds real entries), then the setup. */
 function obFresh() {
@@ -818,7 +1127,8 @@ async function obAsk() {
   $('#obHeard').textContent = '';
   $('#obPunch').setAttribute('aria-label', $('#obShow').textContent);
   await speak(q.say || q.show || '', lang, { quiet: true });
-  if (ob?.step === q.step && !V.isListening() && STT.browserSupported()) V.listen();
+  // The answer comes by voice: continuous listening (it pauses itself while the question is spoken), or one sentence.
+  if (ob?.step === q.step && !micLive() && (CONT() || STT.browserSupported())) startMic();
 }
 async function obAnswer(text) {
   if (!ob) return;
@@ -835,7 +1145,7 @@ async function obAnswer(text) {
   if (ob) return obAsk();
 }
 function closeOnboarding() {
-  ob = null; V.stopListening();
+  ob = null; if (!CONT()) V.stopListening();
   try { obMorph?.stop(); } catch { /* already stopped */ }
   obMorph = null;
   const d = $('#onboard'); delete d.dataset.step; if (d.open) d.close();
@@ -855,6 +1165,7 @@ function finishOnboarding(skipped, done = null) {
   if (untouchedDemo() && st.customers.length) { for (const c of st.customers) removePhoto(c.id); st.customers = []; st.entries = []; undoStack.length = 0; }
   persist();
   closeOnboarding();
+  micAllowed ||= started; // the setup used the mic: home listens from here on
   paintChrome(); go('home');
   if (!skipped) speak(done?.say || done?.show || tt('ready'));
 }
@@ -870,7 +1181,7 @@ export const DEMO = {
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function runDemo({ speed = 1 } = {}) {
   if (demo) { demo.stop = true; return; }
-  V.stopListening();
+  pauseMic(false); resetCard();
   demo = { snapshot: structuredClone(st), undo: [...undoStack], stop: false };
   freeze(true); document.body.dataset.demo = '1'; $('#demoBar').hidden = false;
   // A real shop starts empty; the pitch needs its customers, so it plays on the kirana demo ledger.
@@ -887,30 +1198,76 @@ async function runDemo({ speed = 1 } = {}) {
   } finally {
     if ($('#sheet').open) $('#sheet').close();
     replace(demo.snapshot, { persist: false }); undoStack.length = 0; undoStack.push(...demo.undo);
-    freeze(false); demo = null; pending = null; draft = null;
+    freeze(false); demo = null; resetCard();
     delete document.body.dataset.demo; $('#demoBar').hidden = true; stageShow(false);
-    paintChrome(); go('home');
+    paintChrome(); go('home'); syncListening();
   }
 }
 
-// ---------- chrome ----------
-/** Starts listening, or stops when already listening. The big button, the dock mic and Space all come here. */
+// ---------- listening ----------
+// On home the app listens all the time (voice.js startContinuous): no tap starts a sentence. A tap on the top half, or
+// Space, pauses or resumes, and the quiet mic icon on top shows which. Other screens rest the mic; the dock's mic turns
+// it on there. It starts by itself once onboarding is done and the microphone is allowed.
+const CONT = () => typeof V.startContinuous === 'function';
+let listenState = 'off';     // voice.js onListening: 'on' | 'paused' | 'off' (no mic, or not allowed)
+let listenWhy = '';          // why it is paused or off: 'user' | 'speaking' | 'script' | 'hidden' | 'not-allowed' ...
+let started = false;         // startContinuous() was called
+let userPaused = false;      // the owner paused it
+let micAllowed = false;      // the microphone is allowed (the permission, or the owner asked to listen)
+let awayOn = false;          // the owner turned listening on on a screen other than home
+/** Paused by voice.js itself for a moment (a reply playing, the demo's sentence, the page hidden): still listening, as the owner sees it. */
+const engineHeld = () => listenState === 'paused' && ['speaking', 'script', 'hidden'].includes(listenWhy);
+const micLive = () => (CONT() ? listenState === 'on' || (engineHeld() && !userPaused) : V.isListening());
+function startMic() {
+  userPaused = false; micAllowed = true;
+  if (!CONT()) return V.listen();
+  if (!started) { started = true; return V.startContinuous(); }
+  return V.resumeContinuous();
+}
+function pauseMic(byOwner = true) {
+  if (byOwner) userPaused = true;
+  if (!CONT()) return V.stopListening();
+  if (started) V.pauseContinuous();
+}
+/** Home listens unless the owner paused it; another screen listens only when the owner turned it on there. */
+function syncListening() {
+  if (!CONT() || demo || ob) return;
+  const home = route().name === 'home';
+  if (home) awayOn = false;
+  const want = micAllowed && !userPaused && st.settings.autoListen !== false && (home || awayOn);
+  const on = listenState === 'on' || engineHeld();
+  if (want && !on) { if (!started) { started = true; V.startContinuous(); } else V.resumeContinuous(); }
+  else if (!want && started && on) V.pauseContinuous();
+}
+/** The top half, or Space on home: pause or resume. */
+function toggleListening() {
+  SND.unlock();
+  if (micLive()) { fx('tick'); pauseMic(true); return; }
+  fx('punch'); OD.keepAwake(st.settings.awake); startMic();
+}
+/** The dock's mic on other screens: listen here too, or rest again. */
 function tapMic() {
   SND.unlock();
-  if (V.isListening()) { fx('tick'); V.stopListening(); return; }
-  fx('punch'); OD.keepAwake(st.settings.awake); stage.sense = null; V.listen();
+  if (micLive()) { fx('tick'); awayOn = false; pauseMic(route().name === 'home'); return; }
+  fx('punch'); OD.keepAwake(st.settings.awake); awayOn = route().name !== 'home'; startMic();
 }
-function paintMic(live) {
+function onListening(state, why = '') {
+  listenState = state === 'on' || state === 'paused' ? state : 'off';
+  listenWhy = why || '';
+  if (state === 'off' && why === 'not-allowed') micAllowed = false;
+  if (state === 'on') micAllowed = true;
+  paintMic();
+}
+function paintMic() {
+  const live = micLive();
   document.body.dataset.mic = live ? 'live' : '';
-  for (const m of [$('#mic'), $('#punch'), $('#obPunch')]) if (m) { m.classList.toggle('live', live); m.setAttribute('aria-pressed', live); }
-  $('#mic').classList.toggle('hf', !!st.settings.handsFree);
-  $('#mic').setAttribute('aria-label', live ? tt('tapStop') : tt('speak'));
-  $('#punch')?.setAttribute('aria-label', live ? tt('tapStop') : tt('tapSpeak'));
+  SPLIT.mic(live ? 'on' : CONT() && (listenState === 'paused' || (userPaused && started)) ? 'paused' : 'off');
+  if (!live) SPLIT.resume(); // nothing more will be heard: a ring that waited goes on
+  for (const m of [$('#mic'), $('#obPunch')]) if (m) { m.classList.toggle('live', live); m.setAttribute('aria-pressed', live); }
+  $('#mic').setAttribute('aria-label', live ? tt('micPause') : tt('micResume'));
 }
-function setMic(state) {
-  paintMic(state === 'live');
-  if (state !== 'live' && $('#stage').dataset.mode === 'live') { $('#stage').dataset.mode = 'say'; bubble(null, null); }
-}
+
+// ---------- chrome ----------
 /** Every language in its own script; one tap switches the whole app (screens, replies, the listening language). */
 function openLangPicker() {
   sheet(`<h2 class="sheet-h">${icon('languages')}${tt('language')}</h2>
@@ -939,7 +1296,6 @@ function paintChrome() {
   $('#kbBtn').setAttribute('aria-label', tt('type')); $('#setBtn').setAttribute('aria-label', tt('settings'));
   $('#dock').setAttribute('aria-label', tt('home'));
   $('#q').placeholder = tt('search'); $('#q').setAttribute('aria-label', tt('type')); $('#qGo').setAttribute('aria-label', tt('type'));
-  $('#rail').setAttribute('aria-label', tt('tapHelp'));
   // A restaurant keeps its menu one tap away; a kirana its calendar.
   const nav2 = $('#nav2'), menuNav = isRestaurant();
   nav2.dataset.go = menuNav ? 'menu' : 'calendar';
@@ -948,32 +1304,34 @@ function paintChrome() {
   $$('[data-t]').forEach((el) => (el.textContent = tt(el.dataset.t)));
   $$('[data-ic]').forEach((el) => (el.innerHTML = icon(el.dataset.ic)));
   document.body.dataset.biz = menuNav ? 'restaurant' : 'kirana';
-  paintMic(V.isListening());
+  paintMic();
+}
+/** Back to no card, no options, nothing pending (a new book, the end of the demo). */
+function resetCard() {
+  pending = null; draft = null; orderCard = null; vague = []; heard = ''; lastSave = 0;
+  SPLIT.clearCard(); SPLIT.clearUndo(); LIVE.end(); SPLIT.top('idle');
 }
 
 function init() {
   // Settings written before v6: the language the owner has been using is their default; the book has no menu or orders.
   if (!isLang(st.settings.defaultLang) && st.settings.onboarded) st.settings.defaultLang = st.settings.lang || 'hi';
   st.menu ||= []; st.orders ||= [];
-  LIVE.init({ setLang, restartIn: (l) => V.restartIn(l), listening: () => V.isListening(), onPin: () => { fx('tick'); if (V.isListening()) paintLive(stage.text); } });
+  LIVE.init({ setLang, restartIn: (l) => V.restartIn(l), listening: () => micLive(), onPin: () => { fx('tick'); if (LIVE.isActive()) paintLive(stage.text); } });
+  SPLIT.init({ onCancel: () => cancelPending(L(), true), onUndo: () => doUndo(L()), onRow: orderRow });
   V.initVoice({
     onInterim,
-    onFinal: (text, via, heard) => {
-      if (early) early.final = true;
-      handleText(text, via, null, null, heard ? { lang: heard.lang, prob: heard.prob, english: heard.english, ms: heard.ms } : {});
-    },
+    onUtterance,
+    onListening,
+    onSentence,
     onVoiceStatus: () => paintVoiceNow(),
     onLangHeard: (h) => { if (!ob) LIVE.langHeard(h); },
-    onState: (s) => {
-      if (s === 'live') { stage.sense = null; stage.row = ''; stage.text = ''; early = null; if (!ob) LIVE.begin(); }
-      setMic(s);
-      if (s !== 'live' && early) { const e = early; early = null; if (!e.final && !ob) handleText(e.text, 'voice'); }
-    },
+    onState: () => { if (!CONT()) paintMic(); },
     onSpeak: (text) => { if (!ob) bubble(null, text); },
     onError: (e) => {
       if (e === 'nomic') { toast(tt('noMic'), 4500); if (ob) { $('#obType').hidden = false; $('#obIn').focus(); } else toggleSearch(true); return; }
       if (e === 'nokey') return toast(`${tt('keyNotSet')} · ${tt('fallback')}`);
       if (e === 'nolocal') return toast(`${tt('localSpeech')}: ${tt('sUnavailable')}`);
+      if (e === 'not-allowed' || e === 'audio-capture') { micAllowed = false; paintMic(); return toast(tt('noMic'), 4500); }
       toast(String(e), 3500);
     },
   });
@@ -982,15 +1340,8 @@ function init() {
   $('#brand').onclick = () => go('home');
   $('#setBtn').onclick = openSettings;
   $('#kbBtn').onclick = () => toggleSearch();
-  // The stage: a chip pins a hint (listening goes on); the live ticket is taken as it is; elsewhere stops listening.
-  $('#stage').onclick = (e) => {
-    const chip = e.target.closest('.hint');
-    if (chip) { e.stopPropagation(); LIVE.toggle(chip.dataset.hint); return; }
-    if (V.isListening()) return e.target.closest('.paper') ? acceptEarly() : tapMic();
-    stageShow(false);
-  };
-  $('#stage').onkeydown = (e) => { if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('.paper[role=button]')) { e.preventDefault(); acceptEarly(); } };
-  $('#demoStop').onclick = () => { if (demo) demo.stop = true; V.stopListening(); };
+  $('#stage').onclick = () => stageShow(false); // the reply over another screen goes away when touched
+  $('#demoStop').onclick = () => { if (demo) demo.stop = true; };
   $$('.dock .nav').forEach((b) => (b.onclick = () => go(b.dataset.go)));
   $('#mic').onclick = tapMic;
   $('#q').addEventListener('input', showResults);
@@ -1017,18 +1368,20 @@ function init() {
   document.addEventListener('keydown', (e) => { if (!e.ctrlKey && !e.metaKey) lastInput = 'key'; }, true);
   document.addEventListener('keydown', (e) => {
     if (e.code === 'Space' && !e.target.closest('input,textarea,select,button,summary,a,label,[contenteditable],[role=button]')) {
-      if (obd.open) { e.preventDefault(); obTap(); } else if (!e.target.closest('dialog')) { e.preventDefault(); tapMic(); }
+      if (obd.open) { e.preventDefault(); obTap(); } else if (!e.target.closest('dialog')) { e.preventDefault(); if (onHome()) toggleListening(); else tapMic(); }
     }
-    if (e.key === 'Escape' && document.body.dataset.view === 'check' && !$('#sheet').open && !obd.open) cancelPending(L(), true);
+    if (e.key === 'Escape' && onHome() && pending && !$('#sheet').open && !obd.open) cancelPending(L(), true);
   });
   render();
   loadPhotos().then((n) => n && render());
   if (needsOnboarding(st.settings)) startOnboarding();
   V.refreshCaps().then(() => {
     if (WA.useConfig(V.caps().cfg)) render(); // the server can send WhatsApp: the send buttons appear
-    // Open the app and start talking: when the mic is already allowed, listen right away.
-    if (!ob && st.settings.autoListen && navigator.permissions?.query && !navigator.webdriver)
-      navigator.permissions.query({ name: 'microphone' }).then((p) => { if (p.state === 'granted' && STT.browserSupported() && !ob) V.listen(); }).catch(() => {});
+    // Open the app and start talking: when the mic is already allowed, listen right away, all the time on home.
+    navigator.permissions?.query?.({ name: 'microphone' }).then((p) => {
+      const check = () => { if (p.state === 'granted') { micAllowed = true; syncListening(); } else if (p.state === 'denied') { micAllowed = false; paintMic(); } };
+      check(); p.onchange = check;
+    }).catch(() => {});
   });
   if ('speechSynthesis' in window) speechSynthesis.getVoices();
   if (st.settings.awake) { OD.keepAwake(true); document.addEventListener('pointerdown', () => OD.keepAwake(st.settings.awake), { once: true }); }
@@ -1039,13 +1392,25 @@ init();
 
 // Test and demo hook: sends text through the same pipeline as the mic.
 window.bolkhata = {
-  hear: (txt, meta) => handleText(txt, 'sim', null, null, meta || {}),
+  /** A sentence as if voice.js found its endpoint (onUtterance). */
+  hear: (txt, meta) => onUtterance(txt, { ...(meta || {}), via: 'sim' }),
+  /** Words still coming in (onInterim): a preview, nothing is read from them. */
+  interim: (txt) => onInterim(txt),
+  /** Typed text, as from the keyboard. */
+  type: (txt) => handleText(txt, 'type'),
   stream: (txt, wordMs = 60) => V.stream(txt, { wordMs }),
   sense: () => stage.sense,
+  split: () => SPLIT.snapshot(),
+  listening: () => ({ state: listenState, started, userPaused, allowed: micAllowed, live: micLive() }),
+  toggleListening: () => toggleListening(),
+  /** Ends the sentence being spoken now, as a tap on the draft card does. */
+  endSentence: () => V.endSentence?.(),
+  /** voice.js endpoint timings (tests may lengthen them on slow machines). */
+  vad: V.VAD,
   demo: (o) => runDemo(o),
   state: () => st, go, lang: (code) => { LIVE.forget(); return setLang(code); },
   interpret: (x) => interpret(x, st.customers, senseOpts()),
-  voice: () => ({ listening: V.isListening(), provider: V.providerId(), local: V.local() }),
+  voice: () => ({ listening: micLive(), provider: V.providerId(), local: V.local() }),
   onboarding: () => (ob ? { step: ob.step, profile: { ...ob.profile } } : null),
   /** What voice.js would report from api/lang while a sentence is spoken. */
   langHeard: (h) => LIVE.langHeard(h),

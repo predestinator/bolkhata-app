@@ -1,12 +1,17 @@
 // Headless end-to-end run of the real app in Chrome. No keys, no network beyond localhost.
 // The microphone and the on-device model are replaced by fakes with the browser APIs' shapes (SpeechRecognition with
-// processLocally/phrases/available/install, LanguageModel with availability/create/prompt), so the real mic path, the
-// live deal stage and the AI fallback all run. window.bolkhata.hear() sends text through the same handleText().
+// processLocally/phrases/available/install, LanguageModel with availability/create/prompt), so the real continuous
+// listening session (voice.js), the two halves of home and the AI fallback all run. The mic is a silent fake device, so
+// a sentence ends the way it does on a phone with a quiet room: about 1.2 s after the last new word (voice.js VAD).
+// window.__say() is the recognizer writing words; window.bolkhata.stream() plays a sentence word by word through the same
+// hooks (onInterim, then onUtterance); window.bolkhata.hear() is one finished sentence (onUtterance).
 // Usage: CHROME=<path to chrome> node test/e2e.mjs [--shots docs/screenshots]
 import { chromium } from 'playwright-core';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 
 const PORT = process.env.PORT || 8099;
 const URL = process.env.URL || `http://localhost:${PORT}/`;
@@ -14,6 +19,15 @@ const CHROME = process.env.CHROME || (process.platform === 'win32' ? 'C:/Program
 const shots = process.argv.includes('--shots') ? process.argv[process.argv.indexOf('--shots') + 1] : null;
 const srv = process.env.URL ? null : spawn(process.execPath, ['server.js'], { env: { ...process.env, PORT: String(PORT), WISPR_API_KEY: '', SARVAM_API_KEY: '', GEMINI_API_KEY: '', WHATSAPP_TOKEN: '', WHATSAPP_PHONE_NUMBER_ID: '', WHATSAPP_WABA_ID: '', WHATSAPP_VERIFY_TOKEN: '', WHATSAPP_APP_SECRET: '' }, stdio: 'ignore' });
 await new Promise((r) => setTimeout(r, 700));
+
+// A silent microphone: 2 s of 16 kHz mono zeros, looped by Chrome's fake capture device.
+const silence = path.join(os.tmpdir(), 'bolkhata-e2e-silence.wav');
+{
+  const n = 32000, b = Buffer.alloc(44 + n * 2);
+  b.write('RIFF', 0); b.writeUInt32LE(36 + n * 2, 4); b.write('WAVE', 8); b.write('fmt ', 12); b.writeUInt32LE(16, 16); b.writeUInt16LE(1, 20); b.writeUInt16LE(1, 22);
+  b.writeUInt32LE(16000, 24); b.writeUInt32LE(32000, 28); b.writeUInt16LE(2, 32); b.writeUInt16LE(16, 34); b.write('data', 36); b.writeUInt32LE(n * 2, 40);
+  fs.writeFileSync(silence, b);
+}
 
 const FAKES = () => {
   window.__recs = [];
@@ -27,18 +41,24 @@ const FAKES = () => {
   FakeSR.install = async () => true;
   window.SpeechRecognition = FakeSR; window.webkitSpeechRecognition = FakeSR;
   window.SpeechRecognitionPhrase = class { constructor(p, b) { this.phrase = p; this.boost = b; } };
-  window.__say = (text, isFinal = false) => window.__lastRec.onresult({ results: [Object.assign([{ transcript: text }], { isFinal })] });
+  // Like a continuous recognizer: results pile up; a result still being written is replaced, a final one stays.
+  window.__say = (text, isFinal = false) => {
+    const r = window.__lastRec, res = (r.__res ||= []), item = Object.assign([{ transcript: text }], { isFinal });
+    if (res.length && !res.at(-1).isFinal) res[res.length - 1] = item; else res.push(item);
+    r.onresult({ resultIndex: res.length - 1, results: res.slice() });
+  };
   window.__end = () => window.__lastRec.stop();
   const session = { prompt: async () => JSON.stringify(window.__aiReply || { kind: 'none' }), clone: async () => session, destroy() {} };
   window.LanguageModel = { availability: async () => 'available', create: async () => session };
 };
 
-const browser = await chromium.launch({ executablePath: CHROME, args: ['--no-sandbox'] });
+const browser = await chromium.launch({ executablePath: CHROME, args: ['--no-sandbox', '--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', `--use-file-for-fake-audio-capture=${silence}`] });
 const errors = [];
-const watch = (page) => { page.on('pageerror', (e) => errors.push(e.message)); page.on('console', (m) => m.type() === 'error' && errors.push('console: ' + m.text())); };
+// The server here has no AI key, so api/ask answers 503 on purpose (the app then says it cannot answer): not an error.
+const watch = (page) => { page.on('pageerror', (e) => errors.push(e.message)); page.on('console', (m) => m.type() === 'error' && !(m.location()?.url || '').endsWith('/api/ask') && errors.push('console: ' + m.text())); };
 /** Opens the app as a shop that has already been set up: the first run shows onboarding, which is marked done here. */
 async function boot(p, { check } = {}) {
-  await p.goto(URL); await p.waitForSelector('#onboard[open], #punch');
+  await p.goto(URL); await p.waitForSelector('#onboard[open], #split');
   if (await p.locator('#onboard[open]').count()) {
     await check?.();
     await p.evaluate(() => { const s = window.bolkhata.state(); s.settings.onboarded = true; localStorage.setItem('bolkhata.v2', JSON.stringify(s)); });
@@ -50,10 +70,13 @@ const noSideways = (p) => p.evaluate(() => document.documentElement.scrollWidth 
 /** Every dock tab on screen is a 48 px target with its whole label (none cut off with an ellipsis). */
 const dockOk = (p) => p.evaluate(() => [...document.querySelectorAll('.dock .nav')].filter((b) => b.offsetParent)
   .every((b) => { const t = b.querySelector('span:last-child'), r = b.getBoundingClientRect(); return t.scrollWidth <= t.clientWidth && r.width >= 48 && r.height >= 48; }));
+/** Where the two halves of home and the card slot are: they must never move or change size. */
+const halves = (p) => p.evaluate(() => ['#spTop', '#spBot', '#spBot .sp-stack', '#spRow'].map((s) => { const r = document.querySelector(s).getBoundingClientRect(); return [Math.round(r.x), Math.round(r.y), Math.round(r.width), Math.round(r.height)].join(','); }).join(' | '));
+const split = (p) => p.evaluate(() => window.bolkhata.split());
 const done = [];
 const step = (name) => done.push(name);
 
-const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, locale: 'hi-IN', acceptDownloads: true });
+const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, locale: 'hi-IN', acceptDownloads: true, permissions: ['microphone'] });
 await ctx.addInitScript(FAKES);
 const page = await ctx.newPage(); watch(page);
 try {
@@ -84,7 +107,7 @@ try {
         await op.waitForTimeout(120);
       }
       if (await op.evaluate(() => !!window.bolkhata.onboarding())) await op.click('#obSkip');
-      await op.waitForFunction(() => !document.querySelector('#onboard').open); await op.waitForSelector('#punch');
+      await op.waitForFunction(() => !document.querySelector('#onboard').open); await op.waitForSelector('#split');
       const os = await op.evaluate(() => window.bolkhata.state());
       assert.equal(os.settings.onboarded, true);
       assert.equal(os.customers.length + os.entries.length, 0, 'a real shop starts with an empty ledger');
@@ -92,152 +115,217 @@ try {
         assert.match(os.settings.shop, /गणेश/); assert.match(os.settings.owner, /रमेश/); assert.equal(os.settings.vpa, 'ramesh@oksbi');
         assert.equal(await op.textContent('#shopName'), os.settings.shop);
       }
-      await op.reload(); await op.waitForSelector('#punch'); assert.equal(await op.locator('#onboard[open]').count(), 0, 'onboarding stays done');
+      await op.reload(); await op.waitForSelector('#split'); assert.equal(await op.locator('#onboard[open]').count(), 0, 'onboarding stays done');
       step(`onboarding (${asked} questions)`);
     } finally { await oc.close(); }
   }
-  
-    await page.goto(URL); await page.evaluate(() => localStorage.clear()); await boot(page);
+
+  await page.goto(URL); await page.evaluate(() => localStorage.clear()); await boot(page);
   await page.evaluate(() => { window.bolkhata.state().settings.speak = false; }); // replies are still logged in __spoken
   const shot = async (n, o = {}) => { if (!shots) return; await page.waitForTimeout(350); await page.screenshot({ path: `${shots}/${n}.png`, ...o }); };
-  const hear = async (t) => { await page.evaluate((x) => window.bolkhata.hear(x), t); await page.waitForTimeout(150); };
+  const hear = async (t, meta) => { await page.evaluate(([x, m]) => window.bolkhata.hear(x, m), [t, meta]); await page.waitForTimeout(150); };
+  const say = (t, fin = false) => page.evaluate(([x, f]) => window.__say(x, f), [t, fin]);
   const spoken = () => page.evaluate(() => window.__spoken.at(-1)?.text);
   const pickLang = async (code) => { await page.click('#langBtn'); await page.click(`#sheet [data-lang=${code}]`); await page.waitForFunction((c) => document.documentElement.lang === c, code); };
   const S = () => page.evaluate(() => window.bolkhata.state());
   const bal = (no) => page.evaluate((no) => { const s = window.bolkhata.state(); const c = s.customers.find((x) => x.no === no); return s.entries.filter((e) => e.customerId === c.id).reduce((a, e) => a + (e.type === 'credit' ? e.amount : -e.amount), 0); }, no);
-  const stageKind = () => page.evaluate(() => ({ kind: document.querySelector('#stage').dataset.kind, firm: document.querySelector('#stage').dataset.firm, mode: document.querySelector('#stage').dataset.mode }));
-  /** Starts listening with a tap on the big button, unless the app is already listening (it listens again after a question). */
-  const micOn = async () => { if (!(await page.evaluate(() => window.bolkhata.voice().listening))) await page.click('#punch', { position: { x: 30, y: 30 } }); };
+  const entries = async () => (await S()).entries.length;
   const todayCount = () => page.evaluate(() => { const d = new Date().toDateString(); return window.bolkhata.state().entries.filter((e) => new Date(e.at).toDateString() === d).length; });
+  /** The card in the bottom half is in this mode ('count', 'wait', 'fill', 'preview', 'order') or gone (null). */
+  const card = (mode) => page.waitForFunction((m) => window.bolkhata.split().card === m, mode, { timeout: 6000 });
+  const listening = () => page.evaluate(() => window.bolkhata.listening());
+  const home = async () => { await page.evaluate(() => window.bolkhata.go('home')); await page.waitForSelector('#split'); };
 
-  // 1. Home is one big button: today's money in a quiet line, the greeting, a touch-and-speak picture. Faces live on Customers.
-  assert.ok(await page.locator('#punch').isVisible());
-  const box = await page.locator('#punch').boundingBox();
-  assert.ok(box.height > 844 * 0.6 && box.width > 390 * 0.85, `the button fills the screen (${Math.round(box.width)}x${Math.round(box.height)})`);
-  assert.match(await page.textContent('#tDue'), /^₹[\d,]+$/); assert.match(await page.textContent('#tCredit'), /^₹/); assert.match(await page.textContent('#tPaid'), /^₹/);
-  assert.ok(await page.locator('#punch .tap-art .tap-hand').count(), 'the cue is a picture');
-  assert.ok((await page.locator('#greet').innerHTML()).length > 0, 'greeting mounted');
-  assert.equal(await page.locator('#demoBar').isVisible(), false);
-  assert.equal(await page.locator('.dock #mic').isVisible(), false, 'no second mic on home');
-  await shot('01-dashboard');
-  await page.click('[data-go=customers]'); await page.waitForSelector('#custList');
-  assert.equal(await page.locator('#custList .ftile[data-cust]').count(), 7);
-  assert.ok(await page.locator('#dueCard .cash .money.note').count() > 0, 'total due drawn as notes');
-  await shot('18-customers');
-  await page.click('#brand'); await page.waitForSelector('#punch'); step('one-button home + customers');
-
-  // 2. Microphone path: tap anywhere, on-device recognizer, names biased, the ticket is written while speaking
-  await page.click('#punch', { position: { x: 30, y: 30 } });
-  assert.equal(await page.evaluate(() => window.bolkhata.voice().provider), 'local');
-  assert.equal(await page.getAttribute('#punch', 'aria-pressed'), 'true');
-  assert.equal(await page.evaluate(() => window.__lastRec.processLocally), true, 'processLocally set');
-  assert.ok(await page.evaluate(() => window.__lastRec.phrases.length) >= 7, 'customer names sent as phrases');
-  assert.deepEqual(await page.evaluate(() => window.__asked), { langs: ['hi-IN'], processLocally: true });
-  await page.evaluate(() => window.__say('Meena ko do kilo'));
-  assert.deepEqual(await stageKind(), { kind: 'credit', firm: '', mode: 'live' });
-  assert.equal(await page.locator('#stScene .face .fno').textContent(), '5', 'her face appears before the verb');
-  await page.evaluate(() => window.__say('Meena ko do kilo cheeni nabbe rupaye udhaar', true));
-  assert.deepEqual(await stageKind(), { kind: 'credit', firm: '1', mode: 'live' });
-  assert.equal(await page.locator('#stScene .st-amt').textContent(), '₹90');
-  assert.equal(await page.locator('#stScene .money[data-v="50"]').count(), 1);
-  await shot('10-live-stage-credit');
-  const m0 = await bal(5);
-  await page.evaluate(() => window.__end()); await page.waitForSelector('#check');
-  assert.equal(await page.textContent('#cAmt'), '₹90'); assert.equal(await page.textContent('#eNo'), '5');
-  assert.equal(await page.isVisible('.dock'), true); assert.equal(await page.evaluate(() => document.querySelector('.top').inert), true, 'bars out of reach behind the halves');
-  await hear('haan'); await page.waitForSelector('#custHero'); assert.equal(await bal(5), m0 + 90);
-  assert.equal(await page.locator('.printwrap .printed').count(), 1, 'the ticket is printed');
-  step('mic: on-device + phrases + live ticket + haan');
-
-  // 2a. Suggestions while speaking: a rail of chips appears on the first interim words without moving the ticket; tapping a
-  //     face pins it as a hint (visibly), listening goes on, and the final reading uses it. A second tap unpins.
+  // 1. Home is two halves: on top today's money and the greeting, below a calm "speak" cue. It listens by itself once the
+  //    microphone is allowed: no tap starts a sentence. Faces live on Customers.
   {
-    await page.evaluate(() => window.bolkhata.go('home')); await page.waitForSelector('#punch');
-    await micOn();
-    await page.evaluate(() => window.__say('do sau rupaye'));
-    await page.waitForSelector('#rail .hint');
-    const rail = await page.locator('#rail').boundingBox();
-    assert.ok(rail.height >= 120 && rail.height <= 132, `the rail has a fixed height (${rail.height})`);
-    const sizes = await page.$$eval('#rail .hint', (els) => els.map((e) => { const r = e.getBoundingClientRect(); return [r.width, r.height]; }));
-    assert.ok(sizes.every(([w, h]) => w >= 48 && h >= 48), 'every chip is a 48 px touch target');
-    assert.ok(await page.locator('#rail .h-person').count() >= 1 && await page.locator('#rail .h-person').count() <= 3, 'up to 3 faces');
-    assert.equal(await page.locator('#rail [data-hint="amount:200"]').count(), 1, 'the heard amount is offered');
-    const paper0 = await page.locator('#stage .paper').boundingBox();
-    const key = await page.getAttribute('#rail .h-person', 'data-hint');
-    const pinned = key.split(':')[1];
-    await page.click(`#rail [data-hint="${key}"]`);
-    assert.equal(await page.getAttribute(`#rail [data-hint="${key}"]`, 'aria-pressed'), 'true', 'the face is pinned');
-    assert.equal(await page.locator(`#rail [data-hint="${key}"] .pinmark`).count(), 1, 'pinned is visible, not colour alone');
-    assert.equal(await page.evaluate(() => window.bolkhata.voice().listening), true, 'listening goes on');
-    assert.deepEqual(await page.evaluate(() => window.bolkhata.hints()), { customerId: pinned });
-    await page.click(`#rail [data-hint="${key}"]`);
-    assert.equal(await page.getAttribute(`#rail [data-hint="${key}"]`, 'aria-pressed'), 'false', 'a second tap unpins');
-    await page.click(`#rail [data-hint="${key}"]`);
-    await page.evaluate(() => window.__say('do sau rupaye udhaar likh do'));
-    const paper1 = await page.locator('#stage .paper').boundingBox();
-    assert.ok(Math.abs(paper1.y - paper0.y) < 1 && Math.abs(paper1.height - paper0.height) < 1, 'the live ticket does not move while chips and words change');
-    assert.equal(await page.locator(`#rail [data-hint="${key}"][aria-pressed=true]`).count(), 1, 'a pinned chip stays');
-    await shot('24-suggestion-rail');
-    await page.evaluate(() => window.__say('do sau rupaye udhaar likh do', true)); await page.evaluate(() => window.__end());
-    await page.waitForSelector('#check');
-    const who = (await S()).customers.find((c) => c.id === pinned);
-    assert.equal(await page.textContent('#eNo'), String(who.no), 'the final reading used the pinned face');
-    assert.equal(await page.textContent('#cAmt'), '₹200');
-    assert.equal(await page.locator('#rail .hint').count(), 0, 'hints are spent');
-    await hear('nahi'); await page.waitForSelector('#punch');
-    step('suggestion chips: rail on interim, pin a face, final uses it');
+    assert.ok(await page.locator('#split').isVisible());
+    const [top, bot] = await page.evaluate(() => ['#spTop', '#spBot'].map((s) => document.querySelector(s).getBoundingClientRect().height));
+    assert.ok(top > bot && top / (top + bot) > 0.5 && top / (top + bot) < 0.6, `top about 55% (${Math.round(top)} / ${Math.round(bot)})`);
+    assert.match(await page.textContent('#tDue'), /^₹[\d,]+$/); assert.match(await page.textContent('#tCredit'), /^₹/); assert.match(await page.textContent('#tPaid'), /^₹/);
+    assert.ok((await page.locator('#greet').innerHTML()).length > 0, 'greeting mounted');
+    assert.equal(await page.locator('#demoBar').isVisible(), false);
+    assert.equal(await page.locator('.dock #mic').isVisible(), false, 'no second mic on home');
+    await page.waitForFunction(() => window.bolkhata.listening().state === 'on');
+    assert.equal(await page.getAttribute('#spMic', 'data-state'), 'on', 'the quiet mic shows it is listening');
+    assert.equal(await page.textContent('#spCue'), 'बोलिए, मैं सुन रहा हूँ');
+    assert.deepEqual(await split(page), { top: 'idle', say: null, ask: null, card: null, kind: null, mic: 'on', undo: false, countdown: { running: false, held: false, left: 0 } });
+    await shot('01-dashboard'); await shot('40-split-idle');
+    await page.click('[data-go=customers]'); await page.waitForSelector('#custList');
+    assert.equal(await page.locator('#custList .ftile[data-cust]').count(), 7);
+    assert.ok(await page.locator('#dueCard .cash .money.note').count() > 0, 'total due drawn as notes');
+    await page.waitForFunction(() => window.bolkhata.listening().state === 'paused', null, { timeout: 3000 });
+    await shot('18-customers');
+    await page.click('#brand'); await page.waitForSelector('#split');
+    await page.waitForFunction(() => window.bolkhata.listening().state === 'on', null, { timeout: 3000 });
+    step('two-half home, listening by itself, rests on other screens');
   }
 
-  // 2b. Tap the live ticket to take it now: no end of sentence needed, straight to the two halves.
+  // 2. The microphone path: the on-device recognizer with the customers' names as phrases. While the owner speaks the top
+  //    half shows what is understood and the bottom half a draft card; nothing is saved from words still coming in. The
+  //    sentence ends at the endpoint (about 1.2 s with no new words); the card's ring runs; "haan" saves at once.
   {
-    await micOn();
-    await page.evaluate(() => window.__say('Lakshmi ko chaalis rupaye udhaar'));
-    await page.waitForFunction(() => document.querySelector('#stage').dataset.mode === 'live' && document.querySelector('#stage .st-amt'));
-    assert.equal(await page.getAttribute('#stage .paper', 'role'), 'button');
-    await page.click('#stage .paper');
-    await page.waitForSelector('#check');
+    assert.equal(await page.evaluate(() => window.__lastRec.processLocally), true, 'processLocally set');
+    assert.ok(await page.evaluate(() => window.__lastRec.phrases.length) >= 7, 'customer names sent as phrases');
+    assert.deepEqual(await page.evaluate(() => window.__asked), { langs: ['hi-IN'], processLocally: true });
+    const box0 = await halves(page);
+    const m0 = await bal(5), n0 = await entries();
+    await say('Meena ko do kilo');
+    await page.waitForFunction(() => window.bolkhata.split().top === 'live');
+    assert.equal(await page.getAttribute('#spTop', 'data-kind'), 'credit');
+    assert.equal(await page.getAttribute('#spTop', 'data-firm'), '', 'not firm before the deal word');
+    assert.equal(await page.locator('#spScene .face .fno').textContent(), '5', 'her face appears before the verb');
+    assert.equal((await split(page)).card, 'preview', 'a draft card below');
+    await say('Meena ko do kilo cheeni nabbe rupaye udhaar', true);
+    assert.equal(await page.getAttribute('#spTop', 'data-firm'), '1');
+    assert.equal(await page.locator('#spScene .st-amt').textContent(), '₹90');
+    assert.equal(await page.locator('#spScene .money[data-v="50"]').count(), 1);
+    assert.equal(await entries(), n0, 'nothing saved while speaking');
+    await shot('10-live-stage-credit'); await shot('41-split-speaking');
+    assert.equal(await halves(page), box0, 'the halves do not move while speaking');
+    await card('count');
+    assert.equal(await page.textContent('#cAmt'), '₹90'); assert.equal(await page.textContent('#eNo'), '5');
+    assert.equal(await page.locator('#spCard .cdring:not([hidden]) .ring-n').count(), 1, 'the countdown ring');
+    assert.equal(await page.locator('#spCancel').count(), 1, 'cancel is there');
+    const x = await page.locator('#spCancel').boundingBox();
+    assert.ok(x.width >= 64 && x.height >= 64, `cancel is a 64 px target (${x.width}x${x.height})`);
+    assert.equal(await halves(page), box0, 'the halves do not move when the card comes');
+    await shot('42-split-card');
+    await hear('haan');
+    await card(null);
+    assert.equal(await bal(5), m0 + 90);
+    assert.equal(await page.locator('.printwrap .printed').count(), 1, 'the ticket is printed');
+    assert.equal((await split(page)).undo, true, 'undo is offered');
+    assert.match(await page.textContent('#spSay'), /मीना देशमुख के खाते में ₹90 उधार लिखा/, 'what was saved, written on top');
+    assert.equal(await halves(page), box0, 'the halves do not move after the save');
+    step('mic: on-device + phrases, understanding on top, draft card, endpoint, ring, haan');
+  }
+
+  // 2a. Options while speaking: a row of chips appears on the first words without moving anything; tapping a face pins it
+  //     as a hint (visibly) and listening goes on; the sentence's reading uses it. Once the card waits, the same chips
+  //     change the card: another face, another amount.
+  {
+    await page.evaluate(() => { window.bolkhata.vad.endSilenceMs = 3000; }); // time to tap between words on a slow machine
+    try {
+      await say('do sau rupaye');
+      await page.waitForSelector('#rail .hint');
+      const rail = await page.locator('#rail').boundingBox();
+      assert.ok(rail.height >= 120 && rail.height <= 132, `the rail has a fixed height (${rail.height})`);
+      const sizes = await page.$$eval('#rail .hint', (els) => els.map((e) => { const r = e.getBoundingClientRect(); return [r.width, r.height]; }));
+      assert.ok(sizes.every(([w, h]) => w >= 48 && h >= 48), 'every chip is a 48 px touch target');
+      assert.ok(await page.locator('#rail .h-person').count() >= 1 && await page.locator('#rail .h-person').count() <= 3, 'up to 3 faces');
+      assert.equal(await page.locator('#rail [data-hint="amount:200"]').count(), 1, 'the heard amount is offered');
+      const box0 = await halves(page);
+      const key = await page.getAttribute('#rail .h-person', 'data-hint');
+      const pinned = key.split(':')[1];
+      await page.click(`#rail [data-hint="${key}"]`);
+      assert.equal(await page.getAttribute(`#rail [data-hint="${key}"]`, 'aria-pressed'), 'true', 'the face is pinned');
+      assert.equal(await page.locator(`#rail [data-hint="${key}"] .pinmark`).count(), 1, 'pinned is visible, not colour alone');
+      assert.equal((await listening()).state, 'on', 'listening goes on');
+      assert.deepEqual(await page.evaluate(() => window.bolkhata.hints()), { customerId: pinned });
+      await page.click(`#rail [data-hint="${key}"]`);
+      assert.equal(await page.getAttribute(`#rail [data-hint="${key}"]`, 'aria-pressed'), 'false', 'a second tap unpins');
+      await page.click(`#rail [data-hint="${key}"]`);
+      await say('do sau rupaye udhaar likh do', true);
+      assert.equal(await halves(page), box0, 'nothing moves while chips and words change');
+      assert.equal(await page.locator(`#rail [data-hint="${key}"][aria-pressed=true]`).count(), 1, 'a pinned chip stays');
+      await shot('24-suggestion-rail');
+      await card('count');
+      const who = (await S()).customers.find((c) => c.id === pinned);
+      assert.equal(await page.textContent('#eNo'), String(who.no), 'the reading used the pinned face');
+      assert.equal(await page.textContent('#cAmt'), '₹200');
+      assert.deepEqual(await page.evaluate(() => window.bolkhata.hints()), {}, 'hints are spent');
+      assert.equal(await page.getAttribute(`#rail [data-hint="person:${pinned}"]`, 'aria-pressed'), 'true', 'the chip that is on the card is marked');
+      const other = await page.getAttribute('#rail .h-person[aria-pressed=false]', 'data-hint');
+      await page.click(`#rail [data-hint="${other}"]`);
+      await card('count');
+      assert.equal(await page.textContent('#eNo'), String((await S()).customers.find((c) => c.id === other.split(':')[1]).no), 'a face on top changes the card');
+      assert.equal(await halves(page), box0);
+      await hear('nahi'); await card(null);
+      assert.match(await page.textContent('#spSay'), /रद्द किया/);
+    } finally { await page.evaluate(() => { window.bolkhata.vad.endSilenceMs = 1200; }); }
+    step('options: chips while speaking, pin a face, reading uses it, chips change the waiting card');
+  }
+
+  // 2b. The draft card can be taken while the words are still coming: a tap ends the sentence now (voice.js endSentence),
+  //     then it is read as usual. The x cancels.
+  {
+    const n0 = await entries();
+    await say('Lakshmi ko chaalis rupaye udhaar');
+    await card('preview');
+    await page.click('#spTicket');
+    await card('count');
     assert.equal(await page.textContent('#eNo'), '7'); assert.equal(await page.textContent('#cAmt'), '₹40');
-    assert.equal(await page.evaluate(() => window.__recs.at(-2)?.started), true, 'the sentence was cut short, then the app listens for haan');
-    await hear('nahi'); await page.waitForSelector('#punch');
-    step('tap the live ticket to accept early');
+    await page.click('#spCancel'); await card(null);
+    assert.equal(await entries(), n0, 'the x saves nothing');
+    step('tap the draft card to end the sentence; x cancels');
   }
 
-  // 3. Streamed payment: green, "ne" read as payment before the verb; "nahi" cancels
-  const s1 = page.evaluate(() => window.bolkhata.stream('Imran ne paanch sau jama kiye', 160)).catch((e) => e);
-  await page.waitForFunction(() => document.querySelector('#heard')?.textContent === 'Imran ne');
-  assert.equal((await stageKind()).kind, 'payment');
-  await page.waitForFunction(() => document.querySelector('#stage').dataset.firm === '1');
-  await shot('11-live-stage-payment');
-  await s1; await page.waitForSelector('#check.k-payment');
-  await hear('nahi'); await page.waitForSelector('#punch'); step('stream: payment + nahi');
+  // 3. A streamed payment (speech-like, word by word): green, "ne" read as payment before the verb; the ring runs out and it
+  //    saves by itself; the visible undo takes it back. Then "nahi" cancels another before its ring runs out.
+  {
+    const box0 = await halves(page);
+    const i0 = await bal(3), n0 = await entries();
+    const s1 = page.evaluate(() => window.bolkhata.stream('Imran ne paanch sau jama kiye', 160)).catch((e) => e);
+    await page.waitForFunction(() => window.bolkhata.sense()?.kind === 'payment');
+    assert.equal(await page.getAttribute('#spTop', 'data-kind'), 'payment');
+    await page.waitForFunction(() => document.querySelector('#spTop').dataset.firm === '1');
+    await shot('11-live-stage-payment');
+    await s1; await card('count');
+    assert.equal(await page.locator('#spTicket.k-payment').count(), 1);
+    assert.equal(await halves(page), box0);
+    await card(null); // about 3 s later: saved by itself
+    assert.equal(await entries(), n0 + 1, 'saved after the countdown');
+    assert.equal(await bal(3), i0 - 500);
+    assert.ok(await page.locator('#spUndo').isVisible(), 'a visible undo');
+    await page.click('#spUndo');
+    await page.waitForFunction((n) => window.bolkhata.state().entries.length === n, n0);
+    assert.match(await spoken(), /पिछली एंट्री हटा दी/);
+    await page.waitForFunction(() => !document.querySelector('#spUndo'));
+    await page.evaluate(() => window.bolkhata.stream('Imran ne paanch sau jama kiye', 40));
+    await card('count'); await hear('nahi'); await card(null);
+    assert.equal(await entries(), n0, '"nahi" saved nothing');
+    assert.equal(await halves(page), box0);
+    step('stream: payment saves after the ring, undo button, nahi cancels');
+  }
 
-  // 4. Spoken entry -> two halves -> tap the ticket to change it -> "haan" (Hinglish); saved as a printed ticket
-  const r0 = await bal(1);
-  await hear('Ramesh bhau, do kilo chawal, ek sau bees, udhaar mein likh do'); await page.waitForSelector('#check');
-  assert.equal(await page.textContent('#cAmt'), '₹120'); assert.equal(await page.textContent('#eNo'), '1');
-  assert.match(await page.textContent('#cNote'), /2 kg चावल/); assert.match(await page.getAttribute('#check .what .cat', 'title'), /राशन/);
-  assert.match(await spoken(), /रमेश पाटील, ₹120 उधार। सही है\?/);
-  assert.equal(await page.locator('#cCash .money').count(), 2, '₹100 + ₹20 on the ticket');
-  const halves = await page.evaluate(() => ['#noHalf', '#yesHalf'].map((s) => { const r = document.querySelector(s).getBoundingClientRect(); return [r.width, r.height]; }));
-  for (const [w, h] of halves) assert.ok(w >= 389 && Math.abs(h - 422) < 2, `each half is half the screen (${w}x${h})`);
-  await shot('02-voice-entry');
-  await page.click('#ticket'); await page.waitForSelector('#entryForm');
-  assert.equal(await page.inputValue('#eAmt'), '120'); assert.ok(await page.isVisible('#askBox')); assert.ok(await page.isVisible('#ePad'));
-  await shot('19-edit-card');
-  await hear('haan'); await page.waitForSelector('#custHero');
-  assert.equal(await bal(1), r0 + 120); assert.match(await spoken(), new RegExp(`उधार लिखा। अब बाकी ₹${r0 + 120}।`));
-  assert.equal(await page.textContent('#ledger .row .tno'), String(await todayCount()), 'ticket number = entries of the day');
-  assert.match(await page.textContent('#reply'), /उधार लिखा/, 'the reply is written as well as spoken');
-  await page.waitForTimeout(1300);
-  await shot('03-saved-ledger'); step('voice entry + edit from the ticket');
+  // 4. The ring waits while the owner speaks: "haan" said over a counting card is heard, and saves at once. Spoken
+  //    "galat" right after a save takes it back.
+  {
+    const r0 = await bal(1);
+    await hear('Ramesh bhau, do kilo chawal, ek sau bees, udhaar mein likh do'); await card('count');
+    assert.equal(await page.textContent('#cAmt'), '₹120'); assert.equal(await page.textContent('#eNo'), '1');
+    assert.match(await page.textContent('#cNote'), /2 kg चावल/); assert.match(await page.getAttribute('#spTicket .what .cat', 'title'), /राशन/);
+    assert.equal(await page.locator('#cCash .money').count(), 2, '₹100 + ₹20 on the ticket');
+    await page.evaluate(() => { window.bolkhata.vad.endSilenceMs = 6000; }); // a long "haaan": the endpoint comes late
+    try {
+      await say('haan');
+      await page.waitForFunction(() => window.bolkhata.split().countdown.held, null, { timeout: 2000 });
+      await page.waitForTimeout(3500);
+      assert.equal(await bal(1), r0, 'held while speaking: not saved by the ring');
+      assert.equal((await split(page)).countdown.held, true);
+      await page.evaluate(() => window.bolkhata.endSentence());
+      await card(null); // the end of the sentence: "haan" saves
+    } finally { await page.evaluate(() => { window.bolkhata.vad.endSilenceMs = 1200; }); }
+    assert.equal(await bal(1), r0 + 120); assert.match(await spoken(), new RegExp(`उधार लिखा। अब बाकी ₹${r0 + 120}।`));
+    await hear('Ramesh ko 5 rupaye udhaar'); await card('count'); await hear('haan'); await card(null);
+    assert.equal(await bal(1), r0 + 125);
+    await hear('galat'); await page.waitForFunction((b) => { const s = window.bolkhata.state(); const c = s.customers.find((x) => x.no === 1); return s.entries.filter((e) => e.customerId === c.id).reduce((a, e) => a + (e.type === 'credit' ? e.amount : -e.amount), 0) === b; }, r0 + 120);
+    assert.match(await spoken(), /पिछली एंट्री हटा दी/);
+    await page.click('[data-go=customers]'); await page.click(`#custList [data-cust="${(await S()).customers.find((c) => c.no === 1).id}"]`); await page.waitForSelector('#custHero');
+    assert.equal(await page.textContent('#ledger .row .tno'), String(await todayCount()), 'ticket number = entries of the day');
+    await page.waitForTimeout(1300);
+    await shot('03-saved-ledger'); step('ring holds while speaking, haan over it, galat undoes');
+  }
 
   // 5. Notes pad: build ₹120 by tapping notes, take one back, save by tapping
+  const r0 = await bal(1);
   await page.click('[data-new-entry=credit]'); await page.waitForSelector('#ePad');
   for (const v of [100, 20, 20]) await page.click(`#ePad [data-note="${v}"]`);
   assert.equal(await page.inputValue('#eAmt'), '140');
   await page.click('#eTray .money[data-v="20"]'); assert.equal(await page.inputValue('#eAmt'), '120');
   await shot('12-notes-pad');
-  await page.click('#okBtn'); await page.waitForSelector('#custHero'); assert.equal(await bal(1), r0 + 240); step('notes pad');
+  await page.click('#okBtn'); await page.waitForSelector('#custHero'); assert.equal(await bal(1), r0 + 120); step('notes pad');
 
   // 6. Face photo from the camera input, kept across reloads (IndexedDB)
   const [fc] = await Promise.all([page.waitForEvent('filechooser'), page.click('#custHero [data-photo]')]);
@@ -247,80 +335,136 @@ try {
   await page.reload(); await page.waitForSelector('#custHero .face img'); step('photo');
   await page.evaluate(() => { window.bolkhata.state().settings.speak = false; });
 
-  // 7. Customer picker by faces on the card (no customer said: the full card opens)
-  await page.evaluate(() => window.bolkhata.go('home')); await page.waitForSelector('#tDue');
-  await hear('udhaar 60'); await page.waitForSelector('#entryForm');
-  await page.click('#ePick'); await page.waitForSelector('#pickList');
-  await page.click(`#pickList [data-pick="${(await S()).customers.find((c) => c.no === 7).id}"]`);
-  await page.waitForFunction(() => document.querySelector('#eNo')?.textContent === '7');
-  await page.click('#eCancel'); await page.waitForSelector('#punch'); step('picker');
+  // 7. Something missing: the card shows the gap and one short question is written on top (and spoken); the faces to pick
+  //    from are the options under it, and the next sentence fills it. Tapping a card that is missing something opens the
+  //    full card, where the face can be picked by tapping.
+  {
+    await home();
+    await hear('udhaar 60'); await card('fill');
+    assert.match((await split(page)).ask, /किस ग्राहक का/, 'one short question on top');
+    assert.match(await spoken(), /किस ग्राहक का/, 'and spoken');
+    assert.equal(await page.textContent('#cName'), 'कौन?');
+    assert.ok(await page.locator('#rail .h-person').count() >= 1, 'faces to pick from under the question');
+    await shot('48-split-question');
+    await hear('Lakshmi'); await card('count');
+    assert.equal(await page.textContent('#eNo'), '7', 'the next sentence filled it'); assert.equal(await page.textContent('#cAmt'), '₹60');
+    await hear('nahi'); await card(null);
+    await hear('udhaar 60'); await card('fill');
+    await page.click('#spTicket'); await page.waitForSelector('#entryForm');
+    await page.click('#ePick'); await page.waitForSelector('#pickList');
+    await page.click(`#pickList [data-pick="${(await S()).customers.find((c) => c.no === 7).id}"]`);
+    await page.waitForFunction(() => document.querySelector('#eNo')?.textContent === '7');
+    await page.click('#eCancel'); await page.waitForSelector('#split'); await card(null);
+    step('incomplete: question on top, filled by the next sentence; picker on the full card');
+  }
 
-  // 8. Typed path: keyboard toggle, search by number, typed sentence through the same parser, save on the green half
+  // 8. Typed path: keyboard toggle, search by number, a typed sentence through the same path, saved with a tap on the card
   await page.click('#kbBtn'); await page.fill('#q', '7'); await page.waitForSelector('#results .ftile');
   assert.match(await page.textContent('#results'), /लक्ष्मी/);
   await shot('04-search-number');
   await page.press('#q', 'Enter'); await page.waitForFunction(() => document.querySelector('#custHero .fno')?.textContent === '7');
-  await page.click('#kbBtn'); await page.fill('#q', '3 ko 150 udhaar'); await page.press('#q', 'Enter'); await page.waitForSelector('#check');
+  await page.click('#kbBtn'); await page.fill('#q', '3 ko 150 udhaar'); await page.press('#q', 'Enter'); await page.waitForSelector('#split'); await card('count');
   assert.equal(await page.textContent('#eNo'), '3'); assert.equal(await page.textContent('#cAmt'), '₹150');
-  const r3 = await bal(3); await page.click('#yesHalf'); await page.waitForSelector('#custHero'); assert.equal(await bal(3), r3 + 150); step('typing + green half');
+  const r3 = await bal(3); await page.click('#spTicket'); await card(null); assert.equal(await bal(3), r3 + 150); step('typing + tap the card to save');
 
-  // 9. Register by voice -> number 8 on the halves; entry and balance by number
-  await hear('naya grahak Suresh Pawar phone 98765 43210'); await page.waitForSelector('#check.k-register');
+  // 9. Register by voice -> number 8 on the card; entry and balance by number. A balance is answered on top, large.
+  await hear('naya grahak Suresh Pawar phone 98765 43210'); await card('count');
+  assert.equal(await page.locator('#spTicket.k-register').count(), 1);
   assert.equal(await page.textContent('#rNo'), '8'); assert.equal(await page.textContent('#cName'), 'Suresh Pawar'); assert.equal(await page.textContent('#cPhone'), '9876543210');
   await shot('05-register-voice');
-  await hear('haan'); await page.waitForSelector('#custHero'); assert.match(await spoken(), /Suresh Pawar को नंबर 8 मिला/);
-  await hear('8 number ko 50 rupaye udhaar'); await page.waitForSelector('#check'); assert.equal(await page.textContent('#eNo'), '8');
-  await hear('haan'); await page.waitForSelector('#custHero'); assert.equal(await bal(8), 50);
+  await hear('haan'); await card(null); assert.match(await spoken(), /Suresh Pawar को नंबर 8 मिला/);
+  await hear('8 number ko 50 rupaye udhaar'); await card('count'); assert.equal(await page.textContent('#eNo'), '8');
+  await hear('haan'); await card(null); assert.equal(await bal(8), 50);
   await hear('8 number ka kitna baaki'); assert.match(await spoken(), /Suresh Pawar का ₹50 बाकी है/);
-  await shot('06-balance-by-number'); step('register + by number');
+  assert.equal((await split(page)).say, 'answer');
+  assert.match(await page.textContent('#spSay .sp-text'), /Suresh Pawar का ₹50 बाकी है/);
+  assert.equal(await page.locator('#spSay .face').count(), 1, 'the face with the answer');
+  await shot('06-balance-by-number'); step('register + by number + balance on top');
 
-  // 10. Unknown name -> quick register; undo removes both; missing amount follow-up; red half cancels
-  await hear('Mohan ko 30 udhaar'); await page.waitForSelector('#check');
+  // 10. Unknown name: the card waits for "haan" (a new customer is never made by the ring alone); undo removes both; a
+  //     missing amount is asked and filled; the x cancels.
+  await hear('Mohan ko 30 udhaar'); await card('wait');
   assert.equal(await page.textContent('#eNo'), '9'); assert.match(await page.textContent('#eCustHint'), /नया ग्राहक बनेगा/);
-  await hear('haan'); await page.waitForSelector('#custHero'); assert.equal((await S()).customers.length, 9);
+  await page.waitForTimeout(3300); assert.equal((await S()).customers.length, 8, 'no ring: not saved by itself');
+  await hear('haan'); await card(null); assert.equal((await S()).customers.length, 9);
   await hear('undo'); assert.equal((await S()).customers.length, 8); assert.match(await spoken(), /पिछली एंट्री हटा दी/);
-  await hear('Sunita tai ko do kilo atta udhaar'); await page.waitForSelector('#entryForm'); assert.match(await spoken(), /कितने रुपये/);
-  await hear('90'); await page.waitForSelector('#check'); assert.equal(await page.textContent('#cAmt'), '₹90');
-  await hear('haan'); await page.waitForSelector('#custHero');
+  await hear('Sunita tai ko do kilo atta udhaar'); await card('fill'); assert.match(await spoken(), /कितने रुपये/);
+  assert.equal(await page.textContent('#cAmt'), '₹ ?');
+  await hear('90'); await card('count'); assert.equal(await page.textContent('#cAmt'), '₹90');
+  await hear('haan'); await card(null);
   const before10 = (await S()).entries.length;
-  await hear('Ganesh ko 15 udhaar'); await page.waitForSelector('#check'); await page.click('#noHalf'); await page.waitForSelector('#punch');
-  assert.equal((await S()).entries.length, before10, 'red half saves nothing'); step('quick register + undo + follow-up + red half');
+  await hear('Ganesh ko 15 udhaar'); await card('count'); await page.click('#spCancel'); await card(null);
+  await page.waitForTimeout(3200);
+  assert.equal((await S()).entries.length, before10, 'cancel saves nothing'); step('new name waits for haan + undo + amount asked + x');
 
-  // 11. On-device AI: a sentence the rules can't read is rewritten into a command, then checked as usual
+  // 11. On-device AI: a sentence the rules can't read is rewritten into a command, then shown as usual
   await page.evaluate(() => { window.__aiReply = { kind: 'credit', customer: 'Lakshmi Naik', amount: 70, items: 'kela' }; });
-  await hear('arre bhai suno toh'); await page.waitForSelector('#check');
+  await hear('arre bhai suno toh'); await card('count');
   assert.equal(await page.textContent('#eNo'), '7'); assert.equal(await page.textContent('#cAmt'), '₹70');
-  assert.equal(await page.textContent('#heard'), 'arre bhai suno toh', 'shows what was said, not the rewrite');
-  await hear('nahi'); await page.evaluate(() => { window.__aiReply = null; }); step('on-device AI fallback');
+  await hear('nahi'); await card(null); await page.evaluate(() => { window.__aiReply = null; }); step('on-device AI fallback');
 
-  // 12. Hands-free: the recognizer restarts by itself; a tap stops the loop. Space is the big button too.
-  await page.waitForSelector('#punch');
-  await page.evaluate(() => { window.bolkhata.state().settings.handsFree = true; });
-  await page.click('#punch'); const n0 = await page.evaluate(() => window.__recs.length);
-  await page.evaluate(() => window.__end()); await page.waitForFunction((n) => window.__recs.length > n, n0, { timeout: 3000 });
-  await page.click('#punch'); const n1 = await page.evaluate(() => window.__recs.length); await page.waitForTimeout(700);
-  assert.equal(await page.evaluate(() => window.__recs.length), n1, 'stopped after tap');
-  await page.evaluate(() => { window.bolkhata.state().settings.handsFree = false; document.activeElement?.blur(); });
-  await page.keyboard.press('Space'); assert.equal(await page.evaluate(() => window.bolkhata.voice().listening), true, 'Space starts listening');
-  await page.keyboard.press('Space'); assert.equal(await page.evaluate(() => window.bolkhata.voice().listening), false, 'Space stops');
-  step('hands-free loop + Space');
+  // 12. Hands-free: a tap on the top half pauses (the quiet mic shows it), another resumes; Space does the same; the
+  //     recognizer ending by itself never stops listening.
+  {
+    const n0 = await page.evaluate(() => window.__recs.length);
+    await page.evaluate(() => window.__end());
+    await page.waitForFunction((n) => window.__recs.length > n, n0, { timeout: 3000 });
+    assert.equal((await listening()).state, 'on', 'the recognizer restarted silently');
+    await page.click('#spTop', { position: { x: 200, y: 200 } });
+    await page.waitForFunction(() => window.bolkhata.listening().state === 'paused');
+    assert.equal(await page.getAttribute('#spMic', 'data-state'), 'paused');
+    assert.equal(await page.textContent('#spCue'), 'सुनना रुका है। ऊपर छूकर फिर शुरू करें');
+    await shot('49-split-paused');
+    await page.click('#spTop', { position: { x: 200, y: 200 } });
+    await page.waitForFunction(() => window.bolkhata.listening().state === 'on');
+    await page.evaluate(() => document.activeElement?.blur());
+    await page.keyboard.press('Space'); await page.waitForFunction(() => window.bolkhata.listening().state === 'paused');
+    await page.keyboard.press('Space'); await page.waitForFunction(() => window.bolkhata.listening().state === 'on');
+    step('hands-free: tap the top half or Space to pause and resume; silent recognizer restarts');
+  }
+
+  // 12a. A question no rule answers goes to ask() (/api/ask, faked here): the answer is shown large on top and spoken, with
+  //      no card. Offline or without the server's AI, the app says plainly it cannot answer.
+  {
+    const q = 'kya mujhe kal doodh mangwana chahiye?';
+    assert.equal((await page.evaluate((x) => window.bolkhata.interpret(x), q)).intent, 'question');
+    let asked = null;
+    await page.route('**/api/ask', async (r) => { asked = JSON.parse(r.request().postData()); await new Promise((res) => setTimeout(res, 300)); await r.fulfill({ json: { answer: 'हाँ, कल 10 लीटर दूध मँगवा लीजिए। पिछले हफ़्ते रोज़ 8 लीटर बिका।', lang: 'hi' } }); });
+    const box0 = await halves(page);
+    await hear(q);
+    await page.waitForFunction(() => window.bolkhata.split().say === 'answer', null, { timeout: 5000 });
+    assert.equal(asked.question, q); assert.equal(asked.lang, 'hi'); assert.ok(asked.context, 'the shop\'s numbers go with it');
+    assert.match(await page.textContent('#spSay'), /कल 10 लीटर दूध/);
+    assert.match(await spoken(), /कल 10 लीटर दूध/);
+    assert.equal((await split(page)).card, null, 'no card for a question');
+    assert.equal(await halves(page), box0);
+    await shot('43-split-answer');
+    await page.unroute('**/api/ask');
+    await hear('GST kya hota hai?'); // the server has no AI key here (503)
+    await page.waitForFunction(() => /जवाब अभी नहीं दे सकता/.test(document.querySelector('#spSay').textContent), null, { timeout: 15000 });
+    assert.match(await spoken(), /जवाब अभी नहीं दे सकता/);
+    step('a question: ask() answers on top and aloud; no answer said plainly');
+  }
 
   // 13. Calendar, reminder with UPI + WhatsApp + share, dues, Marathi, English
-  await hear('is hafte ka hisaab'); await page.waitForSelector('#calWeek'); assert.match(await spoken(), /इस हफ़्ते ₹[\d,]+ उधार गया/);
+  await hear('is hafte ka hisaab'); assert.match(await spoken(), /इस हफ़्ते ₹[\d,]+ उधार गया/);
+  assert.match(await page.textContent('#spSay .sp-text'), /इस हफ़्ते ₹[\d,]+ उधार गया/, 'the totals answered on top');
+  await page.click('#spSay .sp-go'); await page.waitForSelector('#calWeek');
   assert.equal(await page.locator('#calWeek .wrow').count(), 7); await page.waitForSelector('#dayList .row');
   await shot('07-calendar-week');
-  await hear('is mahine ka hisaab'); await page.waitForSelector('#calMonth'); assert.equal(await page.locator('#calMonth .day').count(), 42);
+  await hear('is mahine ka hisaab'); await page.click('#spSay .sp-go'); await page.waitForSelector('#calMonth'); assert.equal(await page.locator('#calMonth .day').count(), 42);
   await page.locator('#calMonth .day.today').click(); await page.waitForSelector('#dayList .row');
   await shot('08-calendar-month');
   const was = await page.evaluate(() => { const s = window.bolkhata.state().settings; const w = { owner: s.owner, phone: s.phone }; s.owner = 'सुनील'; s.phone = '9876543210'; return w; });
+  const rb = await bal(1);
   await hear('Ramesh ko yaad dilao'); await page.waitForSelector('#remText');
   // signed by the owner, with the shop phone, on its own line in the sheet and in the WhatsApp text
   assert.ok((await page.textContent('#remText')).endsWith('\n— सुनील, 98765 43210'), 'reminder signed by the owner');
   assert.ok(decodeURIComponent((await page.getAttribute('#remWa', 'href')).split('text=')[1]).endsWith('\n— सुनील, 98765 43210'), 'WhatsApp text signed');
   assert.match(await page.textContent('#remText'), /नमस्कार रमेश पाटील/);
-  assert.match(await page.textContent('#upiLink'), new RegExp(`^upi://pay\\?pa=shreeganesh%40upi&pn=Shree%20Ganesh%20Kirana&am=${r0 + 240}\\.00`));
+  assert.match(await page.textContent('#upiLink'), new RegExp(`^upi://pay\\?pa=shreeganesh%40upi&pn=Shree%20Ganesh%20Kirana&am=${rb}\\.00`));
   // the text carries the https pay page in Ramesh's language: WhatsApp does not make upi:// tappable
-  assert.ok((await page.textContent('#remText')).includes(` https://bolkhata-in.fly.dev/pay?pa=shreeganesh%40upi&pn=Shree%20Ganesh%20Kirana&am=${r0 + 240}.00&tn=BolKhata%20udhaar&l=mr `), 'the reminder links the pay page');
+  assert.ok((await page.textContent('#remText')).includes(` https://bolkhata-in.fly.dev/pay?pa=shreeganesh%40upi&pn=Shree%20Ganesh%20Kirana&am=${rb}.00&tn=BolKhata%20udhaar&l=mr `), 'the reminder links the pay page');
   assert.match(await page.getAttribute('#remWa', 'href'), /^https:\/\/wa\.me\/919800000001\?text=/);
   assert.ok(await page.locator('#remShare').isVisible());
   await shot('09-reminder');
@@ -393,8 +537,10 @@ try {
   await shot('22-tamil-home');
   await hear('ঝঝঝ', { lang: 'bn', prob: 0.92, english: 'Give Ramesh 200 rupees credit' });
   await page.waitForFunction(() => document.documentElement.lang === 'bn');
-  assert.match(await spoken(), /[ঀ-৿]/, 'the reply is in Bengali');
-  await hear('no');
+  await card('count');
+  assert.match(await page.textContent('#spTicket .kw'), /[ঀ-৿]/, 'the card is in Bengali');
+  assert.equal(await page.textContent('#cAmt'), '₹200');
+  await hear('no'); await card(null);
   await pickLang('hi');
   step('languages: follow the speaker, AI english fallback, picker');
 
@@ -402,29 +548,34 @@ try {
   //      the whole app switches once it is sure and the recognizer restarts in that language. A language heard but never
   //      confirmed by the end of the sentence gives way to the owner's default language.
   {
-    await page.evaluate(() => window.bolkhata.go('home')); await page.waitForSelector('#punch');
-    await micOn();
-    await page.evaluate(() => window.__say('Ramesh'));
-    await page.evaluate(() => window.bolkhata.langHeard({ lang: 'ta', prob: 0.55, ms: 2500 }));
-    assert.equal(await page.getAttribute('#langNote', 'data-state'), 'wait');
-    assert.equal(await page.textContent('#langNote'), 'தமிழ்', 'the language is named in its own script');
-    assert.equal(await page.evaluate(() => document.documentElement.lang), 'hi', 'not switched while unsure');
-    assert.equal(await page.locator('dialog[open]').count(), 0, 'no modal');
-    await shot('25-language-confirming');
-    const recs0 = await page.evaluate(() => window.__recs.length);
-    await page.evaluate(() => window.bolkhata.langHeard({ lang: 'ta', prob: 0.91, ms: 2600 }));
-    await page.waitForFunction(() => document.documentElement.lang === 'ta');
-    assert.equal(await page.evaluate(() => window.bolkhata.voice().listening), true, 'still listening after the switch');
-    assert.ok(await page.evaluate((n) => window.__recs.length > n && window.__lastRec.lang === 'ta-IN', recs0), 'the recognizer restarted in Tamil');
-    assert.equal(await page.getAttribute('#langNote', 'data-state'), 'done');
-    await page.evaluate(() => window.__end()); await page.waitForTimeout(150);
-    if (await page.locator('#check').count()) await page.click('#noHalf');
+    await home();
+    await page.evaluate(() => { window.bolkhata.vad.endSilenceMs = 8000; }); // one long sentence
+    try {
+      await say('Ramesh');
+      await page.evaluate(() => window.bolkhata.langHeard({ lang: 'ta', prob: 0.55, ms: 2500 }));
+      assert.equal(await page.getAttribute('#langNote', 'data-state'), 'wait');
+      assert.equal(await page.textContent('#langNote'), 'தமிழ்', 'the language is named in its own script');
+      assert.equal(await page.evaluate(() => document.documentElement.lang), 'hi', 'not switched while unsure');
+      assert.equal(await page.locator('dialog[open]').count(), 0, 'no modal');
+      await shot('25-language-confirming');
+      const recs0 = await page.evaluate(() => window.__recs.length);
+      await page.evaluate(() => window.bolkhata.langHeard({ lang: 'ta', prob: 0.91, ms: 2600 }));
+      await page.waitForFunction(() => document.documentElement.lang === 'ta');
+      assert.equal((await listening()).state, 'on', 'still listening after the switch');
+      await page.waitForFunction((n) => window.__recs.length > n && window.__lastRec.lang === 'ta-IN', recs0, { timeout: 3000 });
+      assert.equal(await page.getAttribute('#langNote', 'data-state'), 'done');
+      // a pause lets go of the sentence being said
+      await page.evaluate(() => window.bolkhata.toggleListening()); await page.waitForFunction(() => window.bolkhata.listening().state === 'paused');
+      await page.evaluate(() => window.bolkhata.toggleListening()); await page.waitForFunction(() => window.bolkhata.listening().state === 'on');
+    } finally { await page.evaluate(() => { window.bolkhata.vad.endSilenceMs = 1200; }); }
+    assert.equal((await split(page)).card, null);
     await pickLang('hi');
-    await page.evaluate(() => { window.bolkhata.state().settings.defaultLang = 'en'; window.bolkhata.go('home'); }); await page.waitForSelector('#punch');
-    await micOn();
+    await page.evaluate(() => { window.bolkhata.state().settings.defaultLang = 'en'; }); await home();
+    await page.waitForFunction(() => window.bolkhata.listening().state === 'on');
+    await say('achha'); // the AI's guess comes while the sentence is being said
     await page.evaluate(() => window.bolkhata.langHeard({ lang: 'bn', prob: 0.5, ms: 2600 }));
-    await page.evaluate(() => window.__say('achha theek hai', true)); await page.evaluate(() => window.__end());
-    await page.waitForFunction(() => document.documentElement.lang === 'en');
+    await say('achha theek hai', true);
+    await page.waitForFunction(() => document.documentElement.lang === 'en', null, { timeout: 6000 }); // the endpoint settles it
     assert.equal(await page.textContent('[data-go=customers] span:last-child'), 'Customers', 'unconfirmed: the default language (English)');
     await page.evaluate(() => { window.bolkhata.state().settings.defaultLang = 'hi'; });
     await pickLang('hi');
@@ -432,7 +583,7 @@ try {
   }
 
   // 13b. Day end: two more payments, then "aaj ka hisaab band karo" prints today's receipt, spoken and written; nothing changes
-  for (const t of ['Imran ne 500 jama kiye', 'Meena ne 100 jama kiye']) { await hear(t); await page.waitForSelector('#check.k-payment'); await hear('haan'); await page.waitForSelector('#custHero'); }
+  for (const t of ['Imran ne 500 jama kiye', 'Meena ne 100 jama kiye']) { await hear(t); await card('count'); assert.equal(await page.locator('#spTicket.k-payment').count(), 1); await hear('haan'); await card(null); }
   const want = await page.evaluate(() => {
     const s = window.bolkhata.state(), d = new Date().toDateString(), payers = new Set();
     let credit = 0, payment = 0;
@@ -455,7 +606,7 @@ try {
   assert.equal(await noSideways(page), 0);
   // a tall viewport, so the whole receipt shows with the dock where it belongs
   if (shots) { await page.setViewportSize({ width: 390, height: 1640 }); await page.waitForTimeout(1300); await page.screenshot({ path: `${shots}/20-day-end.png` }); await page.setViewportSize({ width: 390, height: 844 }); }
-  await page.click('#brand'); await page.waitForSelector('#punch'); step('day end receipt');
+  await page.click('#brand'); await page.waitForSelector('#split'); step('day end receipt');
 
   // 13e. A touch way into the day end, for owners who do not know the phrase: the dock's middle on home.
   {
@@ -468,7 +619,7 @@ try {
     assert.equal(await page.locator('#navDay').isVisible(), false, 'only on home');
     assert.equal(await page.locator('.dock #mic').isVisible(), true, 'the mic is back in the middle');
     assert.equal(JSON.stringify((await S()).entries), ledger0, 'nothing changes');
-    await page.click('#brand'); await page.waitForSelector('#punch'); step('day end by touch from home');
+    await page.click('#brand'); await page.waitForSelector('#split'); step('day end by touch from home');
   }
 
   // 14. Settings: shop profile, statuses for on-device speech and AI; backup out and back in, photos included
@@ -480,7 +631,7 @@ try {
   const backup = JSON.parse(fs.readFileSync(await dl.path(), 'utf8'));
   assert.equal(backup.customers.length, 8); assert.match(backup.photos[ramesh], /^data:image\/webp;base64,/);
   await page.click('#sDone');
-  await hear('Ganesh ko 10 udhaar'); await page.waitForSelector('#check'); await hear('haan'); await page.waitForSelector('#custHero');
+  await hear('Ganesh ko 10 udhaar'); await card('count'); await hear('haan'); await card(null);
   assert.equal((await S()).entries.length, backup.entries.length + 1);
   await page.click('#setBtn'); await page.setInputFiles('#sImport', { name: 'b.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(backup)) });
   await page.waitForSelector('#tDue'); assert.equal((await S()).entries.length, backup.entries.length, 'restored');
@@ -492,8 +643,8 @@ try {
   const before = JSON.stringify(await S());
   await page.evaluate(() => { window.__demoDone = false; window.bolkhata.demo({ speed: 5 }).then(() => (window.__demoDone = true)); });
   await page.waitForSelector('#demoBar:not([hidden])');
-  await page.waitForSelector('#stage[data-kind=credit][data-mode=live]');
-  await page.waitForSelector('#check');
+  await page.waitForSelector('#spTop[data-kind=credit][data-mode=live]');
+  await page.waitForSelector('#spTicket[data-mode=count]');
   await page.waitForFunction(() => window.__demoDone, null, { timeout: 60000 });
   assert.equal(JSON.stringify(await S()), before, 'demo left the ledger as it was');
   assert.equal(await page.locator('#demoBar').isVisible(), false); step('demo sandbox');
@@ -535,17 +686,24 @@ try {
     assert.ok((await S()).menu.some((m) => m.name.en === 'Kesar Kulfi' && m.price === 70 && m.course === 'dessert'));
     await page.click('#brand'); await page.waitForSelector('#orderList');
 
-    await hear('do masala dosa aur ek filter coffee'); await page.waitForSelector('#orderTk');
-    orderId = await page.evaluate(() => location.hash.split('/')[2]);
+    await hear('do masala dosa aur ek filter coffee'); await card('count');
+    assert.equal(await page.locator('#spTicket.otk #cLines .cl.new').count(), 2, 'the dishes just heard, marked');
+    await hear('haan'); await card('order');
+    orderId = await page.evaluate(() => window.bolkhata.state().orders.at(-1).id);
     let o = (await S()).orders.find((x) => x.id === orderId);
+    assert.equal(o.status, 'open');
     assert.deepEqual(o.lines.map((l) => [l.itemId, l.qty]), [['dosa_masala', 2], ['filter_coffee', 1]]);
-    assert.equal(await page.locator('#oLines .oline').count(), 2);
-    await hear('kuch meetha'); await page.waitForSelector('.vague .dcard');
-    assert.match(await page.textContent('.vague .vq'), /kuch meetha/);
+    assert.equal(await page.locator('#spRow .sp-act').count(), 4, 'cash, UPI, khata and table on the row');
+    await hear('kuch meetha'); await page.waitForFunction(() => window.bolkhata.split().ask);
+    assert.equal((await split(page)).ask, 'डिश जोड़ें', 'a short prompt on top, the dishes that fit under it; never the words heard');
+    await page.waitForSelector('#rail .h-item');
     await shot('28-order-vague');
-    const pick = await page.getAttribute('.vague .dcard', 'data-add');
-    await page.click(`.vague [data-add="${pick}"]`);
-    await page.waitForFunction((id) => document.querySelector(`#oLines [data-line="${id}"]`), pick);
+    const pick = (await page.getAttribute('#rail .h-item', 'data-hint')).split(':')[1];
+    await page.click(`#rail [data-hint="item:${pick}"]`); await card('count');
+    await hear('haan'); await card('order');
+    assert.ok((await S()).orders.find((x) => x.id === orderId).lines.some((l) => l.itemId === pick), 'the dish picked on top went on the order');
+    await shot('50-split-order');
+    await page.click('#spTicket'); await page.waitForSelector('#orderTk'); // the open order's own screen: − and +, table, payment
     await page.click('#oLines [data-inc="filter_coffee"]');
     o = (await S()).orders.find((x) => x.id === orderId);
     assert.equal(o.lines.find((l) => l.itemId === 'filter_coffee').qty, 2);
@@ -561,27 +719,26 @@ try {
 
     // on khata
     const e0 = (await S()).entries.length;
-    await hear('ek masala chai'); await page.waitForSelector('#orderTk');
-    const kId = await page.evaluate(() => location.hash.split('/')[2]);
-    await page.click('#oKhata'); await page.waitForSelector('#pickList');
+    await hear('ek masala chai'); await card('count'); await hear('haan'); await card('order');
+    const kId = await page.evaluate(() => window.bolkhata.state().orders.at(-1).id);
+    await page.click('#spKhata'); await page.waitForSelector('#pickList');
     const cId = await page.getAttribute('#pickList [data-pick]', 'data-pick');
-    await page.click(`#pickList [data-pick="${cId}"]`); await page.waitForSelector('#orderList');
+    await page.click(`#pickList [data-pick="${cId}"]`);
+    await card(null);
     const s2 = await S(), k = s2.orders.find((x) => x.id === kId);
     assert.equal(k.status, 'khata'); assert.equal(k.customerId, cId);
     assert.equal(s2.entries.length, e0 + 1); assert.deepEqual([s2.entries.at(-1).type, s2.entries.at(-1).amount, s2.entries.at(-1).customerId], ['credit', k.total, cId]);
 
     // hands-free: sentences add to the order being taken until "bas"; the next sentence starts a new ticket
-    await page.evaluate(() => { window.bolkhata.state().settings.handsFree = true; });
-    await hear('ek samosa'); await page.waitForSelector('#orderTk');
-    const hId = await page.evaluate(() => location.hash.split('/')[2]);
+    await hear('ek samosa'); await card('count');
     await hear('do lassi');
-    await hear('bas');
-    const h = (await S()).orders.find((x) => x.id === hId);
+    await hear('bas'); await card(null);
+    const h = (await S()).orders.at(-1);
     assert.deepEqual(h.lines.map((l) => l.itemId).sort(), ['lassi', 'samosa'].sort(), 'both sentences on one order');
-    await hear('ek idli');
-    assert.notEqual(await page.evaluate(() => location.hash.split('/')[2]), hId, 'after "bas" a new order starts');
-    await page.evaluate(() => { window.bolkhata.state().settings.handsFree = false; });
-    step('restaurant: menu edit, spoken order, vague ask → card, ±, table, paid, khata, hands-free until bas');
+    assert.equal(h.status, 'open', '"bas" closes the ticket; it waits on the list to be paid');
+    await hear('ek idli'); await card('count'); await hear('haan'); await card('order');
+    assert.notEqual(await page.evaluate(() => window.bolkhata.state().orders.at(-1).id), h.id, 'after "bas" a new order starts');
+    step('restaurant: menu edit, spoken order on the card, vague ask on top, ±, table, paid, khata, open until bas');
   }
 
   // 19. Settings: Connect (API, automations, POS) says "Coming soon" in plain text; Start fresh erases everything.
@@ -602,7 +759,7 @@ try {
     const fresh = await S();
     assert.deepEqual([fresh.customers.length, fresh.entries.length, fresh.orders.length, fresh.menu.length, fresh.settings.onboarded], [0, 0, 0, 0, false]);
     assert.equal(await page.evaluate(() => document.querySelectorAll('.face img').length), 0, 'photos gone');
-    await page.click('#obSkip'); await page.waitForSelector('#punch');
+    await page.click('#obSkip'); await page.waitForSelector('#split');
     step('settings: Connect in plain text, start fresh');
   }
 
@@ -643,21 +800,65 @@ try {
       }
       await p.evaluate(() => window.bolkhata.lang('hi'));
     }
+    // The two halves never move or change size, in every language (every one at the narrowest and widest sizes): idle,
+    // words coming in, the card, an answer. The card fits its half; nothing scrolls sideways.
+    {
+      const { EXAMPLES } = await import('../src/i18n.js');
+      await p.evaluate(() => { window.bolkhata.state().settings.speak = false; });
+      for (const lang of w === 390 ? ['hi'] : ['hi', 'bn', 'mr', 'te', 'ta', 'gu', 'kn', 'or', 'ml', 'pa', 'en']) {
+        await p.evaluate((l) => window.bolkhata.lang(l), lang);
+        await p.evaluate(() => (location.hash = '')); await p.waitForSelector('#split'); await p.waitForTimeout(250);
+        const b0 = await halves(p);
+        const [entry, ask] = EXAMPLES[lang];
+        await p.evaluate((x) => window.bolkhata.interim(x), entry.split(' ').slice(0, 3).join(' '));
+        await p.waitForTimeout(250);
+        assert.equal(await halves(p), b0, `halves stay while speaking at ${w}px in ${lang}`);
+        await p.evaluate((x) => window.bolkhata.hear(x), entry);
+        await p.waitForFunction(() => ['count', 'fill', 'wait'].includes(window.bolkhata.split().card));
+        await p.waitForTimeout(250);
+        assert.equal(await halves(p), b0, `halves stay with the card at ${w}px in ${lang}`);
+        const fit = await p.evaluate(() => { const b = document.querySelector('#spBot').getBoundingClientRect(), t = document.querySelector('#spTicket').getBoundingClientRect(), k = document.querySelector('#spTicket');
+          return { inside: t.left >= b.left - 0.5 && t.right <= b.right + 0.5 && t.top >= b.top - 0.5 && t.bottom <= b.bottom + 0.5, spill: k.scrollWidth - k.clientWidth }; });
+        assert.ok(fit.inside, `the card fits its half at ${w}px in ${lang}`);
+        const rowOk = await p.evaluate(() => { const r = document.querySelector('#spRow').getBoundingClientRect(); return [...document.querySelectorAll('#spRow > *')].every((el) => { const b = el.getBoundingClientRect(); return b.top >= r.top - 0.5 && b.bottom <= r.bottom + 0.5 && b.right <= r.right + 0.5; }); });
+        assert.ok(rowOk, `cancel and its hint stay in their row at ${w}px in ${lang}`);
+        assert.ok(fit.spill <= 1, `nothing spills out of the card at ${w}px in ${lang} (${fit.spill})`);
+        assert.equal(await noSideways(p), 0, `no sideways scroll with the card at ${w}px in ${lang}`);
+        if (shots && lang === 'hi' && w === 1280) { await p.waitForTimeout(400); await p.screenshot({ path: `${shots}/16-desktop-check.png` }); }
+        if (shots && lang === 'ml' && w === 320) { await p.waitForTimeout(400); await p.screenshot({ path: `${shots}/51-split-card-ml-320.png` }); }
+        await p.click('#spCancel'); await p.waitForFunction(() => window.bolkhata.split().card === null);
+        await p.evaluate((x) => window.bolkhata.hear(x), ask);
+        await p.waitForFunction(() => window.bolkhata.split().say !== null && window.bolkhata.split().say !== 'thinking', null, { timeout: 15000 });
+        assert.equal(await halves(p), b0, `halves stay with an answer at ${w}px in ${lang}`);
+        assert.equal(await noSideways(p), 0, `no sideways scroll with an answer at ${w}px in ${lang}`);
+        if (shots && lang === 'hi' && w === 1280) { await p.waitForTimeout(400); await p.screenshot({ path: `${shots}/47-desktop-answer.png` }); }
+      }
+      await p.evaluate(() => window.bolkhata.lang('hi'));
+    }
     // the settings sheet, then the restaurant screens, in every language at the narrowest and widest sizes
-    await p.evaluate(() => (location.hash = '')); await p.waitForSelector('#punch');
+    await p.evaluate(() => (location.hash = '')); await p.waitForSelector('#split');
     await p.click('#setBtn'); await p.waitForSelector('#sConnect');
     assert.equal(await p.evaluate(() => { const d = document.querySelector('#sheet'); return d.scrollWidth - d.clientWidth; }), 0, `settings fit at ${w}px`);
     await p.keyboard.press('Escape');
     await p.evaluate(() => window.bolkhata.loadDemo('restaurant')); await p.waitForSelector('#orderList');
-    await p.evaluate(() => { window.bolkhata.state().settings.speak = false; return window.bolkhata.hear('do masala dosa aur ek filter coffee'); }); await p.waitForSelector('#orderTk');
-    await p.evaluate(() => window.bolkhata.hear('kuch meetha')); await p.waitForSelector('.vague .dcard');
-    const oid = await p.evaluate(() => location.hash.split('/')[2]);
+    await p.evaluate(() => { window.bolkhata.state().settings.speak = false; return window.bolkhata.hear('do masala dosa aur ek filter coffee'); });
+    await p.waitForFunction(() => window.bolkhata.split().card === 'count');
+    await p.evaluate(() => window.bolkhata.hear('haan')); await p.waitForFunction(() => window.bolkhata.split().card === 'order');
+    await p.evaluate(() => window.bolkhata.hear('kuch meetha')); await p.waitForFunction(() => window.bolkhata.split().ask);
+    const oid = await p.evaluate(() => window.bolkhata.state().orders.at(-1).id);
     for (const lang of w === 390 ? ['hi'] : ['hi', 'bn', 'mr', 'te', 'ta', 'gu', 'kn', 'or', 'ml', 'pa', 'en']) {
       await p.evaluate((l) => window.bolkhata.lang(l), lang);
       for (const r of ['', '#/menu', `#/order/${oid}`]) {
         await p.evaluate((h) => (location.hash = h), r); await p.waitForTimeout(120);
         assert.equal(await noSideways(p), 0, `no sideways scroll at ${w}px restaurant ${r || 'home'} in ${lang}`);
         if (!r) assert.ok(await dockOk(p), `dock tabs whole and 48 px at ${w}px restaurant home in ${lang}`);
+        if (!r) { // the open order on the card, cash, UPI, khata and table in its row, whole in every language
+          await p.waitForFunction(() => window.bolkhata.split().card === 'order');
+          const ok = await p.evaluate(() => { const row = document.querySelector('#spRow').getBoundingClientRect(), bot = document.querySelector('#spBot').getBoundingClientRect(), t = document.querySelector('#spTicket').getBoundingClientRect();
+            const acts = [...document.querySelectorAll('#spRow .sp-act')];
+            return acts.length === 4 && acts.every((b) => { const x = b.getBoundingClientRect(); return x.top >= row.top - 0.5 && x.bottom <= row.bottom + 0.5 && b.scrollHeight <= b.clientHeight + 1 && b.scrollWidth <= b.clientWidth + 1; }) && t.bottom <= bot.bottom + 0.5; });
+          assert.ok(ok, `the order card and its row fit at ${w}px in ${lang}`);
+        }
       }
     }
     await p.evaluate(() => window.bolkhata.lang('hi'));
@@ -666,22 +867,20 @@ try {
       await p.evaluate(() => (location.hash = '#/menu')); await p.waitForTimeout(500); await p.screenshot({ path: `${shots}/34-desktop-menu.png` });
     }
     await p.evaluate(() => window.bolkhata.loadDemo('kirana')); await p.waitForSelector('#tDue');
-    await p.evaluate(() => (location.hash = '')); await p.waitForSelector('#punch');
+    await p.evaluate(() => (location.hash = '')); await p.waitForSelector('#split');
     if (reduced) assert.ok((await p.textContent('#greet')).trim().length > 0, 'reduced motion: the greeting is plain text');
     if (tag && shots) { await p.waitForTimeout(1600); await p.screenshot({ path: `${shots}/${tag === 'dark' ? '13-dark-home' : '14-desktop-home'}.png` }); }
     if (tag && shots) {
-      await p.click('#punch', { position: { x: 30, y: 30 } }); await p.evaluate(() => window.__say('Meena ko do sau'));
+      await p.evaluate(() => window.bolkhata.interim('Meena ko do sau'));
       await p.waitForSelector('#rail .hint'); await p.waitForTimeout(400);
       await p.screenshot({ path: `${shots}/${tag === 'dark' ? '35-dark-rail' : '36-desktop-rail'}.png` });
-      await p.evaluate(() => window.__end()); await p.waitForTimeout(200);
-      if (await p.locator('#check').count()) await p.click('#noHalf');
-      await p.waitForSelector('#punch');
     }
-    await p.evaluate(() => { window.bolkhata.state().settings.speak = false; return window.bolkhata.hear('Ramesh ko do kilo chawal 120 udhaar'); }); await p.waitForSelector('#check');
-    assert.equal(await noSideways(p), 0, `no sideways scroll at ${w}px check`);
-    const t = await p.locator('#ticket').boundingBox();
-    assert.ok(t.x >= 0 && t.x + t.width <= w && t.y >= 0 && t.y + t.height <= h, `ticket fits at ${w}px`);
-    if (tag && shots) { await p.waitForTimeout(500); await p.screenshot({ path: `${shots}/${tag === 'dark' ? '17-dark-check' : '16-desktop-check'}.png` }); }
+    await p.evaluate(() => { window.bolkhata.state().settings.speak = false; return window.bolkhata.hear('Ramesh ko do kilo chawal 120 udhaar'); });
+    await p.waitForFunction(() => window.bolkhata.split().card === 'count');
+    assert.equal(await noSideways(p), 0, `no sideways scroll at ${w}px with the card`);
+    const t = await p.locator('#spTicket').boundingBox();
+    assert.ok(t.x >= 0 && t.x + t.width <= w && t.y >= 0 && t.y + t.height <= h, `the card fits at ${w}px`);
+    if (tag === 'dark' && shots) { await p.waitForTimeout(500); await p.screenshot({ path: `${shots}/17-dark-check.png` }); }
     await c.close();
   }
   step('layout 320/390/1280, light/dark, reduced motion');

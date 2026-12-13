@@ -12,7 +12,7 @@ import { cust, faceHTML, catBadge, cashHTML, icon, tt, bal, esc, firstName, menu
 export const KIND_ICON = {
   credit: 'shopping-basket', payment: 'hand-coins', register: 'user-plus', balance: 'wallet', remind: 'bell', undo: 'undo-2',
   period: 'calendar-days', close: 'store', dues: 'wallet', open: 'user-round', confirm: 'check', cancel: 'x', thinking: 'loader-circle',
-  order: 'utensils',
+  order: 'utensils', question: 'circle-help',
 };
 
 function whoOf(d) {

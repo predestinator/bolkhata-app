@@ -132,7 +132,6 @@ code { overflow-wrap: anywhere }
 .stopcue .ic { width: 22px; height: 22px; fill: currentColor }
 body[data-mic=live] .punch .stopcue { display: flex }
 body[data-mic=live] .punch .cue { visibility: hidden }
-body[data-view=home][data-stage] #punch .greet { visibility: hidden }
 body[data-busy] .punch { cursor: progress }
 @media (prefers-reduced-motion: no-preference) {
   .tap-art::before { animation: ripple 2.6s ease-out infinite }
@@ -242,40 +241,153 @@ body[data-busy] .punch { cursor: progress }
 .tk .much > b { font-size: 42px; line-height: 1; letter-spacing: -.02em; color: var(--kc-text); font-variant-numeric: tabular-nums }
 .tk .much.out > b { color: var(--out) } .tk .much.in > b { color: var(--in) }
 .tk .much .cash { --k: .38; gap: 10px 12px }
-.askline { display: flex; align-items: center; justify-content: space-between; gap: var(--s2); padding-top: var(--s3); border-top: 2px dotted var(--line); font-weight: 800; font-size: 20px }
-.askline .q { display: flex; align-items: center; gap: var(--s2) }
-.askline .q .ic { width: 24px; height: 24px; color: var(--accent-text) }
-.askline .q-mic { display: none }
-body[data-mic=live] .askline .q-mic { display: inline-block } body[data-mic=live] .askline .q-say { display: none }
-.askline .edit { display: flex; align-items: center; gap: var(--s1); color: var(--mute); font-size: 16px; font-weight: 700; white-space: nowrap }
-.askline .edit .ic { width: 18px; height: 18px }
 
-/* ---------- the check: two halves, cancel and save, the ticket on the seam ---------- */
-.check { --tkw: min(520px, calc(100vw - 28px)); --tkh: clamp(250px, 44dvh, 340px);
-  position: fixed; inset: 0; z-index: 20; display: grid; grid-template-rows: 1fr 1fr; background: var(--ground) }
-.half { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--s2); min-height: 0; font-weight: 800; font-size: var(--t-l); line-height: 1.35; touch-action: manipulation; -webkit-user-select: none; user-select: none; transition: filter .1s }
-.half .glyph { display: grid; place-items: center; width: clamp(64px, 11dvh, 104px); height: clamp(64px, 11dvh, 104px); border-radius: 50%; flex: none }
-.half .glyph .ic { width: 58%; height: 58%; stroke-width: 3 }
-.half.no { grid-row: 1; background: var(--out-soft); color: var(--out); padding: env(safe-area-inset-top) 0 calc(var(--tkh) / 2) }
-.half.no .glyph { box-shadow: inset 0 0 0 4px currentColor }
-.half.yes { grid-row: 2; flex-direction: column-reverse; background: var(--yes); color: var(--yes-ink); padding: calc(var(--tkh) / 2) 0 env(safe-area-inset-bottom) }
-.half.yes .glyph { background: var(--yes-ink); color: var(--yes) }
-.half:active { filter: brightness(.94) }
-.half:focus-visible { outline: 4px solid var(--ink); outline-offset: -10px }
-.half.yes:focus-visible { outline-color: var(--yes-ink) }
-.check > .tk { position: absolute; z-index: 1; left: 50%; top: 50%; transform: translate(-50%, -50%); width: var(--tkw); height: var(--tkh) }
-.check > .tk .paper { height: 100% }
-.check > .tk:active { transform: translate(-50%, calc(-50% + 2px)) }
-.check > .tk:focus-visible { outline: 3px solid var(--ink); outline-offset: 4px }
-.check .tk .much .cash { flex-wrap: nowrap; overflow: hidden; min-width: 0; padding: 13px 13px 3px 2px; margin: -13px -13px -3px -2px }
-@media (min-aspect-ratio: 6/5) {
-  .check { --tkw: min(500px, 42vw); grid-template-rows: none; grid-template-columns: 1fr 1fr }
-  .half.no { grid-row: auto; padding: 0 calc(var(--tkw) / 2) 0 0 }
-  .half.yes { grid-row: auto; flex-direction: column; padding: 0 0 0 calc(var(--tkw) / 2) }
-  .check > .tk { height: auto; max-height: 92dvh }
-  .check > .tk .tbody { gap: var(--s4) }
+/* ---------- home: two halves of one fixed height each (docs/CONTRACTS-v7.md) ----------
+   Top, the display: today and the greeting when idle; what is understood and the options while the owner speaks; an
+   answer. Bottom, the slot the ticket comes out of: the one action card, cancel, undo. Layers sit on top of each other
+   and change by opacity and transform only, so neither half ever changes size. */
+.split {
+  --h: calc(100dvh - var(--top) - var(--dock) - env(safe-area-inset-top) - env(safe-area-inset-bottom) - var(--s2));
+  height: max(480px, var(--h)); max-width: 760px; margin: 0 auto; padding-bottom: var(--s2);
+  display: grid; grid-template-rows: minmax(0, 55fr) minmax(0, 45fr); gap: var(--s2);
 }
-@media (max-height: 560px) { .check { --tkh: clamp(220px, 60dvh, 300px) } .half { font-size: var(--t-m) } }
+@media (max-height: 720px) { .split { grid-template-rows: minmax(0, 1fr) minmax(0, 1fr) } }
+.sp-top, .sp-bot { position: relative; min-height: 0; border-radius: var(--r-l); contain: strict }
+.sp-top { background: var(--paper); box-shadow: inset 0 0 0 1.5px var(--line); cursor: pointer; touch-action: manipulation; -webkit-user-select: none; user-select: none; container: top / size }
+.sp-layer { position: absolute; inset: 0; min-width: 0; opacity: 0; visibility: hidden; transform: translateY(6px); pointer-events: none;
+  transition: opacity .2s ease, transform .2s ease, visibility 0s linear .2s }
+.sp-layer[data-on="1"] { opacity: 1; visibility: visible; transform: none; pointer-events: auto; transition: opacity .2s ease, transform .2s ease }
+@media (prefers-reduced-motion: reduce) { .sp-layer, .sp-layer[data-on="1"] { transform: none; transition-duration: .01s } }
+
+/* the quiet mic in the corner of the top half: what listening is doing; the whole half is the tap */
+.sp-mic { position: absolute; bottom: 6px; right: 6px; z-index: 2; width: 48px; height: 48px; border-radius: 50%; display: grid; place-items: center; color: var(--mute) }
+.sp-mic .ic { width: 22px; height: 22px; grid-area: 1 / 1 }
+.sp-mic .m-off { display: none }
+.sp-mic[data-state=on] { color: var(--accent-text) }
+.sp-mic[data-state=on]::before { content: ""; grid-area: 1 / 1; width: 34px; height: 34px; border-radius: 50%; background: var(--accent-soft) }
+.sp-mic:not([data-state=on]) .m-on { display: none } .sp-mic:not([data-state=on]) .m-off { display: block }
+@media (prefers-reduced-motion: no-preference) { .sp-mic[data-state=on]::before { animation: mic-breathe 2.4s ease-in-out infinite } }
+@keyframes mic-breathe { 50% { transform: scale(1.18); opacity: .55 } }
+
+/* idle: today's money, the greeting under it, small */
+.t-idle { display: flex; flex-direction: column; padding: var(--s1) var(--s3) 0 }
+.t-idle .today { flex: none }
+.t-idle .greet { flex: 1; height: auto; min-height: 0; align-self: stretch; margin-bottom: 48px;
+  --morph-ink: var(--ink); --morph-glow: var(--accent); --morph-deep: var(--accent-deep); --morph-light: var(--paper) }
+
+/* live: the kind and the picture of the deal (or the one question), the options under them */
+.t-live { display: flex; flex-direction: column; gap: var(--s2); padding: var(--s3) var(--s3) var(--s2) }
+.sp-und { flex: 1; min-height: 0; display: grid; grid-template-columns: 84px minmax(0, 1fr); align-items: center; gap: var(--s3) }
+.sp-kind { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; height: 100%; max-height: 132px; padding: var(--s2) var(--s1); border-radius: var(--r-m);
+  background: var(--kc-soft, var(--sunk)); color: var(--kc-text, var(--mute)); font-size: 15px; line-height: 1.35; text-align: center }
+.sp-kind:empty { visibility: hidden }
+.sp-kind .ic { width: 30px; height: 30px }
+.sp-kind b { overflow-wrap: anywhere }
+.sp-top[data-firm="1"] .sp-kind { background: var(--kc); color: var(--kc-ink) }
+.sp-scene { min-width: 0; overflow: hidden; padding: 8px 10px 4px 0 }
+.sp-scene .scene { min-height: 0; height: 76px }
+.sp-scene .st-money { height: 44px }
+.sp-q { margin: 0; font-size: clamp(22px, 5.6vw, 30px); font-weight: 800; line-height: 1.35; text-wrap: balance; overflow-wrap: anywhere; color: var(--ink) }
+@container top (max-width: 440px) { .sp-scene .node.shop { display: none } .sp-scene .scene.out .track, .sp-scene .scene.in .track { min-width: 90px } }
+.sp-top .rail { display: grid; flex: none; margin: 0 52px 0 0; scroll-padding-right: 8px }
+@container top (max-height: 330px) {
+  .sp-art .cash { display: none }
+  .sp-art .face { --size: 44px }
+  .t-say { padding-top: var(--s3) }
+  .sp-top .rail { height: 64px; grid-template-rows: 52px; padding-bottom: 8px }
+  .sp-top .rail .hint { grid-row: 1 }
+  .sp-scene .st-money { display: none }
+  .sp-q { font-size: clamp(20px, 5.4vw, 26px) }
+}
+
+/* say: an answer, large; a short note; "thinking" */
+.t-say { display: flex; flex-direction: column; justify-content: safe center; padding: var(--s4) var(--s5) 56px; overflow: hidden auto; overscroll-behavior: contain }
+.sp-say { display: flex; flex-direction: column; align-items: flex-start; gap: var(--s3); min-width: 0 }
+.sp-text { margin: 0; font-size: clamp(24px, 6.4vw, 36px); font-weight: 800; line-height: 1.35; text-wrap: pretty; overflow-wrap: anywhere }
+.sp-say[data-len=m] .sp-text { font-size: clamp(21px, 5vw, 28px) }
+.sp-say[data-len=l] .sp-text { font-size: clamp(18px, 4.2vw, 23px); font-weight: 700; line-height: 1.45 }
+.sp-say:is([data-kind=note], [data-kind=thinking]) .sp-text { color: var(--mute) }
+.sp-say[data-kind=done] .sp-text { font-size: clamp(20px, 5vw, 26px) }
+@media (prefers-reduced-motion: no-preference) { .sp-say[data-kind=thinking] .sp-text { animation: listen-for 1.2s ease-in-out infinite } }
+.sp-art { display: flex; align-items: center; gap: var(--s3); flex-wrap: wrap; min-width: 0 }
+.sp-amt { font-size: var(--t-xl); line-height: 1; font-variant-numeric: tabular-nums; color: var(--out) }
+.sp-go { display: inline-flex; align-items: center; gap: var(--s2); min-height: 48px; padding: 0 var(--s4) 0 var(--s3); border-radius: var(--r-m); background: var(--sunk); font-weight: 800; font-size: 18px }
+.sp-go .ic { width: 22px; height: 22px; color: var(--mute) }
+
+/* bottom: the card, and a row for cancel, pay or undo that always keeps its height */
+.sp-bot { background: var(--sunk); padding: var(--s3); display: grid; grid-template-rows: minmax(0, 1fr) 64px; gap: var(--s2) }
+.sp-stack { position: relative; min-height: 0; container: card / size }
+.b-idle { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--s3); color: var(--mute); text-align: center; padding: 0 var(--s4) }
+.b-idle .cue-ic { width: 72px; height: 72px; border-radius: 50%; display: grid; place-items: center; background: var(--paper); color: var(--accent-text) }
+.b-idle .cue-ic .ic { width: 34px; height: 34px }
+.cue-t { font-weight: 800; font-size: var(--t-m); line-height: 1.35; max-width: 26ch; text-wrap: balance }
+.split[data-mic=on] .b-idle .cue-t { color: var(--ink) }
+@media (prefers-reduced-motion: no-preference) { .split[data-mic=on] .b-idle .cue-ic .ic { animation: breathe 2.4s ease-in-out infinite } }
+.b-card { display: grid; place-items: center }
+.sp-tk { width: 100%; max-width: 560px; height: 100%; max-height: 250px; touch-action: manipulation }
+.sp-tk .paper { height: 100% }
+.sp-tk .tbody { justify-content: center; gap: var(--s2); padding-block: var(--s3) }
+.sp-tk .much { flex-wrap: nowrap; overflow: hidden; padding: 12px 12px 2px 2px; margin: -12px -12px -2px -2px }
+.sp-tk .much .cash { flex-wrap: nowrap; min-width: 0 }
+.sp-tk .much.gap > b { color: var(--mute) }
+button.sp-tk:active { transform: translateY(2px) }
+.sp-tk:focus-visible { outline: 3px solid var(--ink); outline-offset: 4px }
+.sp-tk[data-mode=preview] { opacity: .78 }
+.sp-tk[data-mode=preview] .stub, .sp-tk[data-mode=fill] .stub { background: var(--kc-soft); color: var(--kc-text); outline: 2px dashed currentColor; outline-offset: -7px }
+@container card (max-height: 196px) {
+  .sp-tk .what { display: none }
+  .sp-tk .who .face.s-l { --size: 48px }
+  .sp-tk .much > b { font-size: 32px }
+  .sp-tk .tno { font-size: 20px }
+}
+@container card (max-height: 150px) {
+  .sp-tk .kw { display: none }
+  .sp-tk .tbody { padding-block: var(--s2) }
+}
+/* the countdown ring around the kind picture on the stub; the seconds take the picture's place */
+.kring { position: relative; display: grid; place-items: center; width: 52px; height: 52px; flex: none }
+.kring .cdring { position: absolute; inset: -2px; display: grid; place-items: center }
+.kring .cdring svg { position: absolute; inset: 0; width: 100%; height: 100%; transform: rotate(-90deg); overflow: visible }
+.kring circle { fill: none; stroke-width: 4 }
+.kring .rt { stroke: currentColor; opacity: .25 }
+.kring .cd { stroke: currentColor; stroke-dasharray: 100; stroke-dashoffset: 0; stroke-linecap: round }
+.ring-n { position: relative; font-size: 24px; line-height: 1; font-weight: 800; font-variant-numeric: tabular-nums }
+#spCard:is([data-cd=run], [data-cd=held]) .kring > .kpic { visibility: hidden }
+#spCard:is([data-cd=run], [data-cd=held]) .tno { visibility: hidden }
+#spCard:is([data-cd=run], [data-cd=held]) .cd { animation: drain var(--cd-ms, 3s) linear var(--cd-delay, 0ms) both }
+#spCard[data-cd=held] .cd { animation-play-state: paused }
+#spCard[data-cd=held] .ring-n { opacity: .55 }
+@keyframes drain { to { stroke-dashoffset: 100 } }
+@media (prefers-reduced-motion: reduce) { #spCard .cd { animation: none !important } }
+.sp-row { display: flex; align-items: center; gap: var(--s3); min-width: 0 }
+.sp-x { width: 64px; height: 64px; flex: none; border-radius: 50%; display: grid; place-items: center; background: var(--paper); color: var(--out); box-shadow: inset 0 0 0 3px currentColor; touch-action: manipulation }
+.sp-x .ic { width: 30px; height: 30px; stroke-width: 3 }
+.sp-x:active { transform: scale(.95) }
+.sp-hint { margin: 0; min-width: 0; max-height: 64px; font-weight: 700; font-size: var(--t-s); line-height: 1.3; color: var(--mute); text-wrap: balance; overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden }
+@media (max-width: 380px) {
+  .sp-hint { font-size: 14.5px }
+  .sp-bot { padding: var(--s2) }
+  .sp-row:has(.sp-act) { gap: 6px }
+  .sp-act { font-size: 12.5px; line-height: 1.25; padding: 0 2px } .sp-act .ic { width: 20px; height: 20px }
+}
+.sp-act { flex: 1 1 0; min-width: 0; height: 64px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; padding: 0 4px; border-radius: var(--r-m);
+  background: var(--paper); font-weight: 800; font-size: 15px; line-height: 1.2; text-align: center }
+.sp-act span { max-width: 100%; overflow-wrap: break-word; hyphens: auto }
+.sp-act .ic { width: 24px; height: 24px; color: var(--in) }
+#spKhata .ic { color: var(--out) } #spTable .ic { color: var(--mute) }
+.sp-undo { display: inline-flex; align-items: center; gap: var(--s2); height: 64px; padding: 0 var(--s5) 0 var(--s4); border-radius: var(--r-m); background: var(--ink); color: var(--ground); font-weight: 800; font-size: var(--t-m) }
+.sp-undo .ic { width: 26px; height: 26px }
+@media (prefers-reduced-motion: no-preference) { .sp-row > * { animation: fade-in .18s ease both } }
+/* the order ticket on the card: the dishes, the newest marked, then the total */
+.clines { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; min-width: 0 }
+.cl { display: grid; grid-template-columns: auto auto minmax(0, 1fr) auto; align-items: center; gap: var(--s2); font-weight: 700; font-size: 18px; line-height: 1.35 }
+.cl span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.cl b, .cl i { font-variant-numeric: tabular-nums; font-style: normal } .cl i { color: var(--mute) }
+.cl.new span { text-decoration: underline 3px color-mix(in srgb, var(--accent) 70%, transparent); text-underline-offset: 4px }
+.cl.more { display: block; color: var(--mute); font-size: 15px }
+.otk .much .tl { font-weight: 800; color: var(--mute); font-size: 17px }
+@container card (max-height: 196px) { .cl:nth-last-child(n+3) { display: none } }
 
 /* ---------- the printed ticket: punched twice, then torn off the machine ---------- */
 .printwrap { position: fixed; inset: 0; z-index: 40; pointer-events: none; display: grid; place-items: center; padding: var(--s4) }
@@ -479,8 +591,8 @@ body[data-mic=live] .askline .q-mic { display: inline-block } body[data-mic=live
   position: fixed; left: 50%; bottom: calc(var(--dock) + var(--s3) + env(safe-area-inset-bottom)); transform: translateX(-50%); width: min(580px, calc(100% - 24px));
   z-index: 11; filter: var(--lift) }
 .stage .paper { --stub: 70px; min-height: 92px }
-body[data-view=home] .stage { bottom: auto; top: calc(env(safe-area-inset-top) + var(--top) + var(--today) + (100dvh - var(--top) - var(--today) - var(--dock)) * .37); transform: translate(-50%, -50%); width: min(560px, calc(100% - 56px)); pointer-events: none; view-transition-name: ticket }
-body[data-view=check] .stage, body[data-view=dayend] .stage { display: none }
+body[data-view=home] .stage { display: none }
+body[data-view=dayend] .stage { display: none }
 /* on the full card the reply sits under the top bar, clear of the notes pad and the save button */
 body:is([data-view=entry], [data-view=register]) .stage { bottom: auto; top: calc(env(safe-area-inset-top) + var(--top) + var(--s2)) }
 .st-stub { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; padding: var(--s3) var(--s1); background: var(--kc-soft); color: var(--kc-text); text-align: center; font-size: 15px; line-height: 1.35; min-width: 0 }
@@ -604,13 +716,12 @@ body[data-view=home] .dock .navday { display: flex }
 .demobar { position: fixed; top: 0; left: 0; right: 0; z-index: 25; background: var(--ink); color: var(--ground); display: flex; align-items: center; justify-content: center; gap: var(--s3); padding: calc(env(safe-area-inset-top) + var(--s2)) var(--s4) var(--s2); font-weight: 700; font-size: 16px }
 .demobar .chip { background: var(--accent); color: var(--accent-ink); box-shadow: none; padding: 6px 14px } .demobar .chip .ic { color: var(--accent-ink) }
 
-/* ---------- the suggestion rail: two sideways rows of chips above the live ticket (people and dishes, then actions and amounts) ---------- */
+/* ---------- the suggestion rail: two sideways rows of chips in the top half (people and dishes, then actions and amounts) ---------- */
 /* Fixed height from the first word, so chips coming and going never move the ticket; chips change by opacity/transform. */
 .rail { display: none; gap: var(--s2); height: 126px; padding: 4px 2px 10px; margin: 0 0 var(--s1); overflow: auto hidden; scroll-snap-type: x proximity;
   grid-template-rows: 52px 52px; grid-auto-flow: column dense; grid-auto-columns: max-content; align-content: start;
   scrollbar-width: none; overscroll-behavior-x: contain; touch-action: pan-x; contain: layout paint; pointer-events: auto }
 .rail::-webkit-scrollbar { display: none }
-.stage[data-mode=live] .rail { display: grid }
 .rail .h-person, .rail .h-item { grid-row: 1 } .rail .h-kind, .rail .h-amount { grid-row: 2 }
 .hint { flex: none; scroll-snap-align: start; display: inline-flex; align-items: center; gap: var(--s2); height: 52px; min-width: 52px; padding: 0 var(--s4) 0 6px;
   border-radius: var(--r-m); background: var(--paper); color: var(--ink); box-shadow: inset 0 0 0 1.5px var(--line);
@@ -635,9 +746,6 @@ body[data-view=home] .dock .navday { display: flex }
 }
 @keyframes chip-in { from { opacity: 0; transform: translateY(6px) scale(.96) } }
 /* on home the slab under the stage keeps its taps; the rail and the live ticket take theirs while listening */
-body[data-view=home] .stage[data-mode=live] :is(.rail, .paper) { pointer-events: auto }
-.stage[data-mode=live] .paper { cursor: pointer }
-.stage[data-mode=live] .paper:focus-visible { outline: 3px solid var(--ink); outline-offset: 3px }
 
 /* the live ticket keeps one height while words stream in: the scene, the money row and two lines of words */
 .stage[data-mode=live] .st-scene { height: 128px; contain: layout paint }
@@ -665,10 +773,8 @@ body[data-view=home] .stage[data-mode=live] :is(.rail, .paper) { pointer-events:
 
 /* ---------- restaurant: home with today's orders ---------- */
 .tfig { color: inherit; text-decoration: none }
-.punch.short { height: max(320px, calc(var(--h) * .64)); gap: clamp(12px, 3dvh, 36px) }
-.punch.short .greet { height: clamp(80px, 14dvh, 180px) }
-.punch.short .tap-art { transform: scale(.8); margin: -13px 0 }
 body[data-view=home][data-biz=restaurant] { padding-bottom: calc(var(--dock) + env(safe-area-inset-bottom) + var(--s6)) }
+.split + .orders { max-width: 760px; margin: 0 auto }
 .orders h2 { margin-top: var(--s5) }
 .orow .rbody { gap: var(--s3) }
 .orow .amt { color: var(--kc-text) }
@@ -779,10 +885,8 @@ body[data-view=order] .stage[data-mode=say] { display: none }
 .onboard :is(.ob-reply, .ob-heard) { font-size: clamp(17px, 4.6vw, 20px) }
 .onboard .ob-show { font-size: clamp(26px, 7vw, 50px) }
 
-/* ---------- view transitions: the ticket being written moves onto the check ---------- */
-.check > .tk { view-transition-name: ticket }
+/* ---------- view transitions between screens ---------- */
 ::view-transition-old(root), ::view-transition-new(root) { animation-duration: .18s }
-::view-transition-group(ticket) { animation-duration: .34s; animation-timing-function: cubic-bezier(.2, .8, .2, 1) }
 
 @media (min-width: 900px) {
   .acts > * { min-height: 100px; font-size: 16px }
@@ -794,9 +898,10 @@ body[data-view=order] .stage[data-mode=say] { display: none }
   .today { font-size: 16px } .tfig { padding: 0 4px }
   .wrow .sums .amt { font-size: 15px } .wrow .wd { width: 40px } .sumline > div { padding: var(--s2) var(--s3) } .sumline > div > b { font-size: 19px }
   .acts > * { font-size: 13.5px }
-  .tk .paper { --stub: 64px } .tk .much > b { font-size: 34px } .tk .wn b { font-size: 21px } .askline { font-size: 18px }
+  .tk .paper { --stub: 64px } .tk .much > b { font-size: 34px } .tk .wn b { font-size: 21px }
   .nav { font-size: 15px }
-  .stage .paper { --stub: 56px } body[data-view=home] .stage { width: calc(100% - 40px) }
+  .stage .paper { --stub: 56px }
+  .sp-und { grid-template-columns: 70px minmax(0, 1fr); gap: var(--s2) } .t-say { padding-inline: var(--s4) }
   .st-scene .face.s-l, .tk .who .face.s-l { --size: 56px } .node.shop { width: 44px; height: 44px } .node.shop .ic { width: 24px; height: 24px } .scene { gap: var(--s2) }
 }
 

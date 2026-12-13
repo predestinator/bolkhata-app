@@ -1,5 +1,7 @@
 // The listening session. While the owner speaks: the suggestion rail (people, things to do, amounts, dishes), the hints
-// the owner pins by tapping a chip, and the language being confirmed.
+// the owner pins by tapping a chip, and the language being confirmed. After the sentence, while its card waits in the
+// bottom half, the rail keeps the options for that sentence and marks the ones on the card (settle()); a tap then
+// changes the card (app.js) instead of pinning a hint.
 //
 // Hints never stop listening and never lock the result: the final reading (interpret / senseDeal opts.hints) uses them to
 // fill gaps and settle ambiguity, and explicit words still win. Suggestions are rules (suggest.js), recomputed on every
@@ -20,6 +22,8 @@ import { chipHTML } from './stage.js';
 const S = {
   hints: {}, t0: 0, text: '', sugg: null, ai: null, aiFor: '',
   ev: [], cand: null, foreign: false, noteT: 0,
+  active: false, // a sentence is being spoken
+  card: null,    // the values on the card waiting in the bottom half: { customerId, kind, amount, items }
 };
 let deps = { setLang: () => false, restartIn: () => {}, onPin: () => {}, understand, listening: () => false };
 export function init(d) { deps = { ...deps, ...d }; }
@@ -33,7 +37,7 @@ const fallback = () => (isLang(st.settings.defaultLang) ? st.settings.defaultLan
 /** A new sentence starts: no hints, no suggestions yet; the rail keeps its space so the ticket does not move. */
 export function begin(now = Date.now()) {
   S.hints = {}; S.t0 = now; S.text = ''; S.sugg = null; S.ai = null; S.aiFor = '';
-  S.cand = null; S.foreign = false;
+  S.cand = null; S.foreign = false; S.active = true;
   S.ev = S.ev.filter((e) => e.source === 'words').slice(-3);
   renderRail();
 }
@@ -58,7 +62,7 @@ export function interim(text) {
 // understand() debounces and supersedes by itself; only the answer for the latest words is kept.
 let aiSeq = 0;
 function askAI(text) {
-  if (!deps.understand || !text || text.split(/\s+/).length < 2) return;
+  if (!deps.understand || !text || !S.active || text.split(/\s+/).length < 2) return;
   const seq = ++aiSeq;
   (async () => {
     try {
@@ -68,7 +72,7 @@ function askAI(text) {
         items: (st.menu || []).slice(0, 200).map((m) => ({ id: m.id, name: m.name?.en || m.name })),
         kinds: isRestaurant() ? ['order', 'credit', 'payment', 'balance', 'remind', 'close'] : ['credit', 'payment', 'balance', 'remind', 'register', 'close'],
       });
-      if (seq !== aiSeq || !r || !deps.listening()) return;
+      if (seq !== aiSeq || !r || !S.active) return;
       S.ai = r; S.aiFor = text;
       renderRail();
     } catch { /* no AI: the rules alone */ }
@@ -105,7 +109,7 @@ export function merged() {
 // ---------- the rail ----------
 /** Pinned first in each group, then the suggestions; restaurants lead with dishes. */
 function chips() {
-  const m = merged(), h = S.hints, out = [];
+  const m = merged(), h = S.card && !S.active ? S.card : S.hints, out = [];
   const group = (kind, pinnedList, list, idOf) => {
     const seen = new Set();
     for (const x of pinnedList) { seen.add(idOf(x)); out.push(chipHTML(kind, x, true)); }
@@ -115,6 +119,11 @@ function chips() {
   const kinds = () => group('kind', h.kind ? [{ kind: h.kind }] : [], m.actions, (x) => x.kind);
   const amounts = () => group('amount', h.amount ? [{ value: h.amount }] : [], m.amounts, (x) => String(x.value));
   const items = () => group('item', (h.items || []).map((i) => ({ id: i.id, qty: i.qty })), m.items, (x) => x.id);
+  // Once a card waits, only options that can change it: no kinds or amounts for an order, credit or payment for an entry.
+  if (S.card && !S.active) {
+    if (S.card.kind === 'order') { items(); return out; }
+    m.actions = m.actions.filter((a) => a.kind === 'credit' || a.kind === 'payment');
+  }
   if (isRestaurant()) { items(); people(); kinds(); amounts(); } else { people(); kinds(); amounts(); items(); }
   return out;
 }
@@ -137,7 +146,7 @@ function reconcile(box, list) {
 
 let raf = 0;
 export function renderRail(now = false) {
-  const draw = () => { raf = 0; const box = typeof document !== 'undefined' && $('#rail'); if (box) { reconcile(box, deps.listening() || hasHints() ? chips() : []); box.dataset.n = box.children.length; } };
+  const draw = () => { raf = 0; const box = typeof document !== 'undefined' && $('#rail'); if (box) { reconcile(box, S.active || S.card || hasHints() ? chips() : []); box.dataset.n = box.children.length; } };
   if (now || typeof requestAnimationFrame !== 'function') { globalThis.cancelAnimationFrame?.(raf); return draw(); }
   if (!raf) raf = requestAnimationFrame(draw);
 }
@@ -159,8 +168,29 @@ export function toggle(key) {
   return S.hints;
 }
 
-/** After the sentence is read: hints are spent, the rail empties. */
-export function end() { aiSeq++; try { cancelUnderstand(); } catch { /* nothing pending */ } S.hints = {}; S.sugg = null; S.ai = null; renderRail(true); }
+/** After the sentence is read: hints are spent, the rail empties (settle() may fill it again for the card). */
+export function end() { aiSeq++; try { cancelUnderstand(); } catch { /* nothing pending */ } S.hints = {}; S.sugg = null; S.ai = null; S.active = false; S.card = null; renderRail(true); }
+export const isActive = () => S.active;
+
+/**
+ * The sentence became a card in the bottom half: the rail keeps the options for its words, and the chips that match the
+ * card are marked. card: { customerId, kind, amount, items: [{ id, qty }] }. extra: more suggestions to offer (dishes
+ * for a vague ask). Call again when the card changes; clearCard() when it is saved or cancelled.
+ */
+export function settle(text, card, { extraItems = [] } = {}) {
+  S.text = text || ''; S.active = false; S.ai = null;
+  const hints = { ...(card.customerId ? { customerId: card.customerId } : {}), ...(card.kind ? { kind: card.kind } : {}), ...(card.amount ? { amount: card.amount } : {}) };
+  try { S.sugg = S.text ? suggest(S.text, { ...ctx(), hints }) : null; } catch (e) { console.warn('suggest', e); S.sugg = null; }
+  if (extraItems.length) {
+    S.sugg ||= { people: [], actions: [], amounts: [], items: [] };
+    const have = new Set((S.sugg.items || []).map((i) => i.id));
+    S.sugg.items = [...extraItems.filter((x) => !have.has(x.id)), ...(S.sugg.items || [])];
+  }
+  S.card = { ...card, items: card.items?.length ? card.items : undefined };
+  renderRail(true);
+}
+export function clearCard() { if (!S.card) return; S.card = null; renderRail(true); }
+export const cardValues = () => S.card;
 
 // ---------- language confirmation ----------
 function addEvidence(e) {

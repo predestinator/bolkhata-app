@@ -5,7 +5,8 @@ const SHELL = ['./', 'index.html', 'styles.css', 'manifest.webmanifest', 'icon.s
   'src/app.js', 'src/commands.js', 'src/parser.js', 'src/lexicon.js', 'src/numbers.js', 'src/translit.js', 'src/ledger.js', 'src/categories.js',
   'src/calendar.js', 'src/i18n.js', 'src/icons.js', 'src/stt.js', 'src/deal.js', 'src/cash.js', 'src/ondevice.js', 'src/ai.js', 'src/store.js',
   'src/photos.js', 'src/ui.js', 'src/stage.js', 'src/views.js', 'src/voice.js', 'src/sound.js', 'src/morph.js', 'src/onboard.js', 'src/langs.js',
-  'src/live.js', 'src/orders.js', 'src/menu.js', 'src/suggest.js', 'src/langpolicy.js', 'src/demo.js', 'src/understand.js', 'src/whatsapp.js', 'src/upi.js'];
+  'src/live.js', 'src/orders.js', 'src/menu.js', 'src/suggest.js', 'src/langpolicy.js', 'src/demo.js', 'src/understand.js', 'src/whatsapp.js', 'src/upi.js',
+  'src/split.js', 'src/ask.js', 'src/context.js'];
 // The customers' pay page, which reminders link to as /pay. Not part of the shop's app, so it is cached on a
 // best-effort basis: a server that does not serve it must not stop the app shell from installing.
 const PAY = ['pay.html', 'src/pay.js', 'src/qr.js'];

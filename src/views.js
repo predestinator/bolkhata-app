@@ -1,6 +1,6 @@
 // Screens as HTML strings. app.js renders one into #view and wires its controls.
-// Home is one big button (the ticket machine). A deal waiting for "haan" splits the screen into two halves, cancel and
-// save, with the ticket on the seam. Saved entries are printed tickets.
+// Home is two halves (split.js paints them): what is understood and the options on top, the one action card below.
+// Saved entries are printed tickets.
 import { st } from './store.js';
 import * as K from './ledger.js';
 import { CATEGORIES, CAT, catLabel, categorize } from './categories.js';
@@ -10,7 +10,7 @@ import { groupByDay, monthGrid, weekDays, sameDay } from './calendar.js';
 import { padHTML } from './cash.js';
 import { interpret } from './commands.js';
 import { KIND_ICON } from './stage.js';
-import { esc, tt, L, LOCALE, DEVANAGARI, cust, bal, nameOf, altName, faceHTML, faceTile, entryRow, catBadge, cashHTML, icon, flowIcon, amtCls, tapArt, ticketNo, nextTicketNo,
+import { esc, tt, L, LOCALE, DEVANAGARI, cust, bal, nameOf, altName, faceHTML, faceTile, entryRow, catBadge, cashHTML, icon, flowIcon, amtCls, ticketNo,
   clock, isRestaurant, COURSES, menuItem, itemName, vegMark } from './ui.js';
 import { ordersOn, orderNo, orderSummary } from './orders.js';
 import * as WA from './whatsapp.js';
@@ -18,41 +18,51 @@ import * as WA from './whatsapp.js';
 const kindOf = (s) => { const c = interpret(s, st.customers, { uiLang: L() }); return c.intent === 'entry' ? c.type : c.intent === 'period' ? 'period' : c.intent; };
 const isDev = (s) => /[ऀ-ॿ]/.test(s || '');
 
-const punchHTML = (cls = '') => `<button class="punch${cls}" id="punch" aria-label="${esc(tt('tapSpeak'))}" aria-pressed="false">
-    <span class="greet" id="greet" aria-hidden="true"></span>
-    <span class="cue">${tapArt()}<span class="cue-t">${tt('tapSpeak')}</span></span>
-    <span class="stopcue" aria-hidden="true">${icon('square')}<span>${tt('tapStop')}</span></span>
-  </button>`;
-
-/** Home: today's money in one quiet line, then the whole screen is the button. A restaurant also sees today's orders. */
-export function viewHome() {
-  if (isRestaurant()) return viewHomeRestaurant();
-  const r = K.periodRange('today'), td = K.totals(st.entries, r.from, r.to), dl = K.dues(st.customers, st.entries);
-  const due = dl.reduce((s, x) => s + x.bal, 0);
-  return `<div class="today" role="group" aria-label="${esc(tt('today'))}">
-    <span class="tday">${tt('todayShort')}</span>
+/** Today's money in one quiet line (kirana: credit, paid, due; restaurant: orders, takings, due). */
+export function todayHTML() {
+  const dl = K.dues(st.customers, st.entries), due = dl.reduce((s, x) => s + x.bal, 0);
+  const dueFig = `<button class="tfig due" data-goto="customers/due" aria-label="${esc(`${tt('totalDue')} ${K.inr(due)}`)}" data-speak="${esc(K.duesReply(dl, L()))}"><span>${tt('totalDue')}</span><b id="tDue">${K.inr(due)}</b></button>`;
+  if (isRestaurant()) {
+    const list = ordersOn(st), took = list.filter((o) => o.status === 'paid').reduce((s, o) => s + o.total, 0);
+    return `<div class="today" role="group" aria-label="${esc(tt('today'))}"><span class="tday">${tt('todayShort')}</span>
+    <a class="tfig" href="#orders" aria-label="${esc(`${tt('todayOrders')} ${list.length}`)}" data-speak="${esc(`${tt('todayOrders')} ${list.length}`)}">${icon('utensils')}<b id="tOrders">${list.length}</b></a>
+    <button class="tfig in" data-go-cal aria-label="${esc(`${tt('todayPaid')} ${K.inr(took)}`)}" data-speak="${esc(`${tt('todayPaid')} ${K.inr(took)}`)}">${icon('arrow-down-left')}<b id="tTakings">${K.inr(took)}</b></button>${dueFig}</div>`;
+  }
+  const r = K.periodRange('today'), td = K.totals(st.entries, r.from, r.to);
+  return `<div class="today" role="group" aria-label="${esc(tt('today'))}"><span class="tday">${tt('todayShort')}</span>
     <button class="tfig out" data-go-cal aria-label="${esc(`${tt('todayCredit')} ${K.inr(td.credit)}`)}" data-speak="${esc(`${tt('todayCredit')} ${K.inr(td.credit)}`)}">${icon('arrow-up-right')}<b id="tCredit">${K.inr(td.credit)}</b></button>
-    <button class="tfig in" data-go-cal aria-label="${esc(`${tt('todayPaid')} ${K.inr(td.payment)}`)}" data-speak="${esc(`${tt('todayPaid')} ${K.inr(td.payment)}`)}">${icon('arrow-down-left')}<b id="tPaid">${K.inr(td.payment)}</b></button>
-    <button class="tfig due" data-goto="customers/due" aria-label="${esc(`${tt('totalDue')} ${K.inr(due)}`)}" data-speak="${esc(K.duesReply(dl, L()))}"><span>${tt('totalDue')}</span><b id="tDue">${K.inr(due)}</b></button>
-  </div>
-  ${punchHTML()}`;
+    <button class="tfig in" data-go-cal aria-label="${esc(`${tt('todayPaid')} ${K.inr(td.payment)}`)}" data-speak="${esc(`${tt('todayPaid')} ${K.inr(td.payment)}`)}">${icon('arrow-down-left')}<b id="tPaid">${K.inr(td.payment)}</b></button>${dueFig}</div>`;
 }
 
-/** Restaurant home: orders and takings today, the button, then today's orders (open ones first). */
-function viewHomeRestaurant() {
-  const list = ordersOn(st), dl = K.dues(st.customers, st.entries);
-  const took = list.filter((o) => o.status === 'paid').reduce((s, o) => s + o.total, 0);
-  const due = dl.reduce((s, x) => s + x.bal, 0);
-  const sorted = [...list.filter((o) => o.status === 'open'), ...list.filter((o) => o.status !== 'open')];
-  return `<div class="today" role="group" aria-label="${esc(tt('today'))}">
-    <span class="tday">${tt('todayShort')}</span>
-    <a class="tfig" href="#orders" aria-label="${esc(`${tt('todayOrders')} ${list.length}`)}" data-speak="${esc(`${tt('todayOrders')} ${list.length}`)}">${icon('utensils')}<b id="tOrders">${list.length}</b></a>
-    <button class="tfig in" data-go-cal aria-label="${esc(`${tt('todayPaid')} ${K.inr(took)}`)}" data-speak="${esc(`${tt('todayPaid')} ${K.inr(took)}`)}">${icon('arrow-down-left')}<b id="tTakings">${K.inr(took)}</b></button>
-    <button class="tfig due" data-goto="customers/due" aria-label="${esc(`${tt('totalDue')} ${K.inr(due)}`)}" data-speak="${esc(K.duesReply(dl, L()))}"><span>${tt('totalDue')}</span><b id="tDue">${K.inr(due)}</b></button>
+/** Today's orders, open ones first (restaurant home, under the two halves). */
+export function ordersListHTML() {
+  const list = ordersOn(st), sorted = [...list.filter((o) => o.status === 'open'), ...list.filter((o) => o.status !== 'open')];
+  return sorted.length ? sorted.map(orderRow).join('') : `<p class="empty">${tt('noOrders')}</p>`;
+}
+
+/**
+ * Home: two halves of fixed height (docs/CONTRACTS-v7.md). Top: today's totals and the greeting when idle, the
+ * understanding and the option chips while the owner speaks, the answer after a question; tapping it pauses or resumes
+ * listening. Bottom: the one action card, or a calm cue. split.js paints the layers; a restaurant lists today's orders below.
+ */
+export function viewHome() {
+  return `<div class="split" id="split">
+    <section class="sp-top" id="spTop" aria-label="${esc(tt('splitTop'))}">
+      <div class="sp-layer t-idle" data-layer="idle">${todayHTML()}<span class="greet" id="greet" aria-hidden="true"></span></div>
+      <div class="sp-layer t-live" data-layer="live"><div class="sp-und"><span class="sp-kind" id="spKind"></span><div class="sp-scene" id="spScene" aria-hidden="true"></div></div>
+        <div class="rail" id="rail" role="group" aria-label="${esc(tt('tapHelp'))}"></div></div>
+      <div class="sp-layer t-say" data-layer="say"><div class="sp-say" id="spSay" aria-live="polite"></div></div>
+      <button type="button" class="sp-mic" id="spMic" aria-pressed="false">${icon('mic', 'm-on')}${icon('mic-off', 'm-off')}</button>
+    </section>
+    <section class="sp-bot" id="spBot" aria-label="${esc(tt('splitBottom'))}">
+      <div class="sp-stack">
+        <div class="sp-layer b-idle" data-layer="idle"><span class="cue-ic" aria-hidden="true">${icon('audio-lines')}</span><span class="cue-t" id="spCue"></span></div>
+        <div class="sp-layer b-card" data-layer="card" id="spCard"></div>
+      </div>
+      <div class="sp-row" id="spRow"></div>
+    </section>
   </div>
-  ${punchHTML(' short')}
-  <section class="orders" id="orders" aria-labelledby="ordH"><h2 id="ordH">${tt('todayOrders')}</h2>
-    <div class="list" id="orderList">${sorted.length ? sorted.map(orderRow).join('') : `<p class="empty">${tt('noOrders')}</p>`}</div></section>`;
+  ${isRestaurant() ? `<section class="orders" id="orders" aria-labelledby="ordH"><h2 id="ordH">${tt('todayOrders')}</h2><div class="list" id="orderList">${ordersListHTML()}</div></section>` : ''}`;
 }
 
 const orderKind = (o) => (o.status === 'paid' ? 'in' : o.status === 'khata' ? 'out' : 'open');
@@ -206,7 +216,7 @@ export function settingsHTML({ keyState = '', aiListen = false, voiceMode = 'aut
         <p class="note" id="sVoiceNow" aria-live="polite"></p></div>
       <div class="statusrow"><span>${icon('cpu')}${tt('localSpeech')}</span><b id="sLocal">…</b><button class="chip" id="sLocalGet" hidden>${icon('download')}${tt('sDownloadable')}</button></div>
       <div class="statusrow"><span>${icon('cpu')}${tt('localAI')}</span><b id="sAI">…</b><button class="chip" id="sAIGet" hidden>${icon('download')}${tt('sDownloadable')}</button></div>
-      ${tog('sSpeak', s.speak, tt('speakBack'))}${tog('sSound', s.sound !== false, tt('sound'))}${tog('sAuto', s.autoListen, tt('autoListen'))}${tog('sHands', s.handsFree, tt('handsFree'))}
+      ${tog('sSpeak', s.speak, tt('speakBack'))}${tog('sSound', s.sound !== false, tt('sound'))}${tog('sAuto', s.autoListen !== false, tt('listenAlways'))}
       ${tog('sTouch', s.touchSpeak, tt('touchSpeak'))}${tog('sAwake', s.awake, tt('awake'))}${tog('sAI2', s.ai, tt('useAI'))}
       <details class="wispr"><summary>Wispr Flow · <span id="sKeyState">${esc(keyState)}</span></summary>
         <input id="sKey" type="password" autocomplete="off" aria-label="Wispr Flow API key" placeholder="${keySaved ? '•••••••• (saved)' : 'fl-…'}">
@@ -314,64 +324,94 @@ export function viewCalendar(mode, refStr, selStr) {
   ${body}${dayList}</div>`;
 }
 
-// ---------- tickets ----------
+/// ---------- tickets ----------
 const newWho = (d) => (d.newName ? { name: d.newName, nameDev: isDev(d.newName) ? d.newName : null, no: K.nextNumber(st.customers) } : null);
-const KIND_PIC = { credit: 'shopping-basket', payment: 'hand-coins', register: 'user-plus' };
+const KIND_PIC = { credit: 'shopping-basket', payment: 'hand-coins', register: 'user-plus', order: 'utensils' };
+// The countdown ring sits around the kind picture on the stub; while it runs the seconds replace the picture.
+const RING = `<span class="cdring" hidden aria-hidden="true"><svg viewBox="0 0 48 48"><circle class="rt" cx="24" cy="24" r="21" /><circle class="cd" cx="24" cy="24" r="21" pathLength="100" /></svg><b class="ring-n"></b></span>`;
 
-/** The paper of a big ticket: stub (number, picture, kind word), then the body rows. */
-function paper({ kind, no = '', who, what = '', much = '', foot = '' }) {
-  return `<span class="paper"><span class="stub">${no !== '' ? `<b class="tno">${no}</b>` : ''}${icon(KIND_PIC[kind] || 'receipt', 'kpic')}<span class="kw">${esc(tt('k' + kind))}</span></span>
+/** The paper of a big ticket: stub (number, picture, kind word), then the body rows. ring: room for the countdown. */
+function paper({ kind, no = '', who, what = '', much = '', foot = '', ring = false, word = null }) {
+  return `<span class="paper"><span class="stub">${no !== '' ? `<b class="tno">${no}</b>` : ''}<span class="kring">${icon(KIND_PIC[kind] || 'receipt', 'kpic')}${ring ? RING : ''}</span><span class="kw">${esc(word ?? tt('k' + kind))}</span></span>
     <span class="tbody">${who}${what}${much}${foot}</span></span>`;
 }
 const goodsOf = (type, items, cat) => (type === 'payment'
   ? icon('banknote', 'pay-ic')
   : (items || []).slice(0, 4).map((i) => catBadge(categorize({ items: [i], type: 'credit' }), 'sm')).join('') || catBadge(cat || 'other', 'sm'));
-const halves = () => `<button class="half no" id="noHalf" data-speak="${esc(tt('cancel'))}"><span class="glyph">${icon('x')}</span><span class="hl">${tt('cancel')}</span></button>
-    <button class="half yes" id="yesHalf" data-speak="${esc(tt('save'))}"><span class="glyph">${icon('check')}</span><span class="hl">${tt('save')}</span></button>`;
-const askLine = () => `<span class="askline" id="checkQ"><span class="q">${icon('volume-2', 'q-say')}${icon('mic', 'q-mic')}<span>${tt('right')}</span></span><span class="edit">${icon('pencil')}${tt('edit')}</span></span>`;
 
-/** The check: the deal on a ticket between two halves of the screen, cancel and save. Tap the ticket to change it. */
-export function viewCheck(d) {
+/**
+ * The action card in the bottom half for an entry: stub in the kind's colour with the ticket number and the countdown
+ * ring, the face with the number, the name, the goods, the amount as notes. A missing customer is a "?" face; a missing
+ * amount reads "₹ ?". mode (split.js): 'count' | 'wait' | 'fill' | 'preview'. The whole card is the save target.
+ */
+export function cardHTML(d, mode = 'count') {
   const c = d.customerId && cust(d.customerId);
   const who = c || newWho(d);
   const amount = Number(d.amount) || 0;
-  const label = K.entryQuestion({ type: d.type, amount }, who, !c, L());
-  const hint = c ? `${tt('balance')} ${K.inr(bal(c.id))}` : tt('newWillBe');
+  const hint = c ? `${tt('balance')} ${K.inr(bal(c.id))}` : who ? tt('newWillBe') : '';
   const note = d.note || (d.type === 'payment' ? tt('payment') : catLabel(d.cat, L()));
-  return `<div class="check k-${d.type}" id="check">
-    <button class="tk big" id="ticket" aria-label="${esc(`${label} ${tt('edit')}`)}">${paper({
-      kind: d.type, no: nextTicketNo(),
-      who: `<span class="who">${faceHTML(who, { size: 'l', ghost: !c, numId: 'eNo' })}<span class="wn"><b id="cName">${esc(who ? nameOf(who) : '?')}</b><span id="eCustHint">${esc(hint)}</span></span></span>`,
-      what: `<span class="what">${goodsOf(d.type, d.items, d.cat)}<span id="cNote">${esc(note)}</span></span>`,
-      much: `<span class="much"><b id="cAmt">${K.inr(amount)}</b><span id="cCash">${cashHTML(amount)}</span></span>`,
-      foot: askLine(),
-    })}</button>
-    ${halves()}
-  </div>`;
+  const label = mode === 'preview' ? tt('useNow') : mode === 'fill' ? tt('tapFill') : who && amount ? `${K.entryQuestion({ type: d.type, amount }, who, !c, L())} ${tt('tapSave')}` : tt('tapSave');
+  return `<button type="button" class="tk big sp-tk k-${esc(d.type)}" id="spTicket" data-mode="${mode}" aria-label="${esc(label)}">${paper({
+    kind: d.type, ring: mode === 'count',
+    who: `<span class="who">${faceHTML(who, { size: 'l', ghost: !c, numId: 'eNo' })}<span class="wn"><b id="cName">${esc(who ? nameOf(who) : tt('who'))}</b><span id="eCustHint">${esc(hint)}</span></span></span>`,
+    what: `<span class="what">${goodsOf(d.type, d.items, d.cat)}<span id="cNote">${esc(note)}</span></span>`,
+    much: `<span class="much${amount ? '' : ' gap'}"><b id="cAmt">${amount ? K.inr(amount) : '₹ ?'}</b><span id="cCash">${amount ? cashHTML(amount) : ''}</span></span>`,
+  })}</button>`;
 }
 
-/** The check for a new customer: their face with the number they will get. */
-export function viewRegCheck(d) {
+/** The action card for a new customer: their face with the number they will get, the phone, an entry said with it. */
+export function regCardHTML(d, mode = 'count') {
   const no = K.nextNumber(st.customers), name = d.nameDev || d.name;
-  const face = d.photoURL ? `<span class="face s-l" style="--hue:#555" aria-hidden="true"><img src="${d.photoURL}" alt=""><span class="fno" id="rNo">${no ?? ''}</span></span>`
-    : faceHTML({ name: d.name || '+', nameDev: d.nameDev, no }, { size: 'l', ghost: true, numId: 'rNo' });
+  const face = faceHTML({ name: d.name || '+', nameDev: d.nameDev, no }, { size: 'l', ghost: true, numId: 'rNo' });
   const e = d.entry;
-  return `<div class="check k-register" id="check">
-    <button class="tk big" id="ticket" aria-label="${esc(`${K.registerQuestion(name, no, L())} ${tt('edit')}`)}">${paper({
-      kind: 'register',
-      who: `<span class="who">${face}<span class="wn"><b id="cName">${esc(name)}</b><span>${tt('willGet')} ${no ?? ''}</span></span></span>`,
-      what: d.phone ? `<span class="what">${icon('phone', 'pay-ic')}<span id="cPhone">${esc(d.phone)}</span></span>` : '',
-      much: e?.amount ? `<span class="much ${e.type === 'payment' ? 'in' : 'out'}"><b id="cAmt">${K.inr(e.amount)}</b><span id="cCash">${cashHTML(e.amount)}</span></span>` : '',
-      foot: askLine(),
-    })}</button>
-    ${halves()}
-  </div>`;
+  const label = name ? `${K.registerQuestion(name, no, L())} ${tt('tapSave')}` : tt('tapFill');
+  return `<button type="button" class="tk big sp-tk k-register" id="spTicket" data-mode="${mode}" aria-label="${esc(label)}">${paper({
+    kind: 'register', ring: mode === 'count',
+    who: `<span class="who">${face}<span class="wn"><b id="cName">${esc(name || tt('name') + '?')}</b><span>${tt('willGet')} ${no ?? ''}</span></span></span>`,
+    what: d.phone ? `<span class="what">${icon('phone', 'pay-ic')}<span id="cPhone">${esc(d.phone)}</span></span>` : '',
+    much: e?.amount ? `<span class="much ${e.type === 'payment' ? 'in' : 'out'}"><b id="cAmt">${K.inr(e.amount)}</b><span id="cCash">${cashHTML(e.amount)}</span></span>` : '',
+  })}</button>`;
+}
+
+/**
+ * The order ticket in the bottom half (restaurant): the order's number and table, the dishes already on it, the dishes
+ * just heard (marked, waiting for the countdown), the total. o may be null for a new order. add: [{ itemId, qty }].
+ */
+export function orderCardHTML(o, add = [], mode = 'count') {
+  const have = new Map((o?.lines || []).map((l) => [l.itemId, { ...l }]));
+  const fresh = new Set();
+  for (const a of add) {
+    const m = menuItem(a.itemId); if (!m) continue;
+    const l = have.get(a.itemId);
+    if (l) l.qty += a.qty || 1; else have.set(a.itemId, { itemId: a.itemId, qty: a.qty || 1, price: Number(m.price) || 0 });
+    fresh.add(a.itemId);
+  }
+  const lines = [...have.values()];
+  const total = lines.reduce((s, l) => s + l.qty * l.price, 0);
+  const row = (l) => { const m = menuItem(l.itemId); return `<li class="cl${fresh.has(l.itemId) ? ' new' : ''}">${vegMark(m)}<b>${l.qty}</b><span>${esc(itemName(m))}</span><i>${K.inr(l.qty * l.price)}</i></li>`; };
+  const shown = lines.slice(-3), more = lines.length - shown.length;
+  const no = o ? orderNo(st, o) : ordersOn(st).length + 1;
+  const word = o?.table ? `${tt('table')} ${o.table}` : tt('korder');
+  const label = `${lines.map((l) => `${l.qty} ${itemName(menuItem(l.itemId))}`).join(', ')}. ${tt('total')} ${K.inr(total)}`;
+  return `<button type="button" class="tk big sp-tk otk k-order" id="spTicket" data-mode="${mode}" aria-label="${esc(label)}">${paper({
+    kind: 'order', no, ring: mode === 'count', word,
+    who: `<ul class="clines" id="cLines">${more > 0 ? `<li class="cl more">+${more}</li>` : ''}${shown.map(row).join('')}</ul>`,
+    much: `<span class="much"><span class="tl">${tt('total')}</span><b id="cAmt">${K.inr(total)}</b></span>`,
+  })}</button>`;
 }
 
 /** A just-saved ticket, for the printed animation (punched twice, then torn off). */
-export function printedHTML({ entry, customer, registered }) {
+export function printedHTML({ entry, customer, registered, order }) {
   if (registered) {
     return `<div class="tk big printed k-register" aria-hidden="true">${paper({ kind: 'register', who: `<span class="who">${faceHTML(registered, { size: 'l' })}<span class="wn"><b>${esc(nameOf(registered))}</b></span></span>` })}<i class="hole"></i><i class="hole two"></i></div>`;
+  }
+  if (order) {
+    const o = order;
+    return `<div class="tk big printed otk k-order" aria-hidden="true">${paper({
+      kind: 'order', no: orderNo(st, o), word: o.table ? `${tt('table')} ${o.table}` : tt('korder'),
+      who: `<ul class="clines">${o.lines.slice(0, 4).map((l) => { const m = menuItem(l.itemId); return `<li class="cl">${vegMark(m)}<b>${l.qty}</b><span>${esc(itemName(m))}</span><i>${K.inr(l.qty * l.price)}</i></li>`; }).join('')}</ul>`,
+      much: `<span class="much"><span class="tl">${tt('total')}</span><b>${K.inr(o.total)}</b></span>`,
+    })}<i class="hole"></i><i class="hole two"></i></div>`;
   }
   const e = entry, c = customer;
   return `<div class="tk big printed k-${e.type}" aria-hidden="true">${paper({
@@ -380,6 +420,13 @@ export function printedHTML({ entry, customer, registered }) {
     what: e.note ? `<span class="what">${goodsOf(e.type, e.items, e.cat)}<span>${esc(e.note)}</span></span>` : '',
     much: `<span class="much"><b>${K.inr(e.amount)}</b>${cashHTML(e.amount)}</span>`,
   })}<i class="hole"></i><i class="hole two"></i></div>`;
+}
+
+/** An answer in the top half: the words large, and for one customer their face and what they owe as notes. */
+export function answerHTML(text, { customer = null, amount = null, go = null } = {}) {
+  const art = customer ? `<span class="sp-art">${faceHTML(customer, { size: 'm' })}${amount != null && amount > 0 ? `<b class="sp-amt">${K.inr(amount)}</b>${cashHTML(amount, { cls: 'sm' })}` : ''}</span>` : '';
+  const link = go ? `<button type="button" class="sp-go" data-goto="${esc(go.to)}">${icon(go.icon || 'chevron-right')}<span>${esc(go.label)}</span></button>` : '';
+  return `${art}<p class="sp-text">${esc(text)}</p>${link}`;
 }
 
 /** The full deal card: who, which way, what, how much. Every field can be set by tapping pictures alone. */
