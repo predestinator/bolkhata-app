@@ -619,7 +619,7 @@ final class AppModel {
         }
     }
 
-    private func say(_ text: String, _ l: Lang) async {
+    func say(_ text: String, _ l: Lang) async {
         guard !text.isEmpty else { return }
         if listening == .thinking { listening = .idle }
         post(Reply(text: text, lang: l, note: takeNote()))
