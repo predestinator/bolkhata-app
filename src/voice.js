@@ -59,11 +59,35 @@
 //                             the final AI transcript covers the whole sentence. false when not listening or the
 //                             source cannot switch (the demo's scripted sentences).
 // The AI voice needs api/config tts (Sarvam); servers that predate it are read by ai.
+//
+// v7 continuous listening (docs/CONTRACTS-v7.md). Hooks added to initVoice:
+//       onUtterance(text, meta)            one finished sentence, after an endpoint (stt.js VAD: ~1.2 s of quiet after
+//                                          speech, or an end word). meta { lang, prob, english, source, ms, aiLang, endWord }
+//                                          source 'ai' | 'browser' | 'ai-partial' | 'stream'; lang/english as heard above
+//                                          (lang null for 'browser' and 'stream'); ms = how long the speech lasted. Act on
+//                                          this. onFinal still fires with it (via 'voice' | 'stream') for older callers: act on
+//                                          one of the two, never both.
+//       onListening(state, reason)         'on' | 'paused' (reason 'user' | 'hidden' | 'speaking' | 'script') | 'off'
+//                                          (reason 'not-allowed' | 'nomic' | 'language-not-supported' | 'stopped')
+//       onSentence(phase, info)            'start' { id, cause: 'voice' | 'words' | 'ai' | 'stream' } when speech begins a
+//                                          sentence; 'end' { id, dropped, why } when it is over (reset per-sentence state here)
+//   startContinuous() -> Promise<state>    listen sentence after sentence until paused; the mic stream stays open, the
+//                                          recognizer restarts silently on end / error / no-speech and keeps the words
+//   pauseContinuous() / resumeContinuous() -> Promise<state>   pause lets go of the mic; resume takes it again
+//   stopContinuous()                       ends the session (pause is what a tap wants)
+//   listeningState() -> 'on' | 'paused' | 'off'
+//   endSentence() -> bool                  ends the sentence being said now (a tap on the live ticket)
+//   VAD, END_WORDS, endWordIn              timings and the end-word list (stt.js), exported for tests
+// While a session runs: speak() pauses capture and resumes VAD.resumeMs after the audio ends; a hidden page lets go of the
+// mic and takes it again when visible; stream(text) holds the mic and plays the sentence through onInterim, then
+// onUtterance (source 'stream') and onFinal; listen() resumes, stopListening() pauses, toggleMic() flips;
+// isListening() is true while the session is 'on'.
 import { st } from './store.js';
 import * as STT from './stt.js';
 import { LANG, LANG_LIST, isLang } from './langs.js';
 import { localSpeech, goodVoice, anyVoice } from './ondevice.js';
 
+export { VAD, END_WORDS, endWordIn } from './stt.js';
 export const LOCALES = Object.fromEntries(LANG_LIST.map((l) => [l.code, l.bcp47]));
 export const VOICE_MODES = ['auto', 'ai', 'device', 'text'];
 /** Timings and limits of the AI voice (adjustable in tests). */
@@ -76,16 +100,20 @@ const online = () => globalThis.navigator?.onLine !== false;
 const hasSynth = () => !!globalThis.speechSynthesis && typeof globalThis.SpeechSynthesisUtterance === 'function';
 const clean = (text) => String(text ?? '').replace(/\s+/g, ' ').trim();
 
-let hooks = { onInterim() {}, onFinal() {}, onState() {}, onError() {}, onSpeak() {}, onWorking() {}, onVoiceStatus() {}, onLangHeard: null };
+let hooks = { onInterim() {}, onFinal() {}, onUtterance() {}, onListening() {}, onSentence() {}, onState() {}, onError() {}, onSpeak() {}, onWorking() {},
+  onVoiceStatus() {}, onLangHeard: null };
 let provider = null, listening = false, userStopped = false, speaking = false, resumeAfterSpeech = false, nextProvider = null;
 let localState = 'unsupported', cfg = { wispr: false, server: false, ai: false };
 let aiBlockedUntil = 0, lastVoice = null, speechSeq = 0, current = null, stopAudio = null, wired = false;
+let session = null, sessionStarting = null, resumeT = 0, capsLoaded = false;
 
 export const spokenLog = (globalThis.__spoken = []);
-export const isListening = () => listening;
+const scripted = () => listening && provider?.id === 'script';
+export const isListening = () => listening || session?.state() === 'on';
 export const isSpeaking = () => speaking;
-export const providerId = () => provider?.id || null;
+export const providerId = () => (listening ? provider?.id || null : session?.engine() || provider?.id || null);
 export const local = () => localState;
+const safe = (f, ...a) => { try { return f?.(...a); } catch (e) { console.warn('voice hook', e); return undefined; } };
 
 export function initVoice(h) {
   hooks = { ...hooks, ...h };
@@ -95,7 +123,14 @@ export function initVoice(h) {
   g.speechSynthesis?.addEventListener?.('voiceschanged', emitStatus);
   g.addEventListener?.('online', emitStatus);
   g.addEventListener?.('offline', emitStatus);
-  for (const ev of ['pointerup', 'keydown']) g.document?.addEventListener?.(ev, () => { if (ttsOn()) unlockAudio(); }, { capture: true, passive: true });
+  g.addEventListener?.('online', () => session?.replan());
+  g.addEventListener?.('offline', () => session?.replan());
+  for (const ev of ['pointerup', 'keydown']) g.document?.addEventListener?.(ev, () => { session?.unlock(); if (ttsOn()) unlockAudio(); }, { capture: true, passive: true });
+  // A hidden page lets go of the mic (and the recognizer); it takes it again when it is back on screen.
+  const hidden = () => g.document?.visibilityState === 'hidden';
+  g.document?.addEventListener?.('visibilitychange', () => { if (session) { if (hidden()) session.hold('hidden'); else session.release('hidden'); } });
+  g.addEventListener?.('pagehide', () => session?.hold('hidden'));
+  g.addEventListener?.('pageshow', () => { if (!hidden()) session?.release('hidden'); });
 }
 
 /** The server can speak with the AI voice (Sarvam). Older servers had only 'ai', which then meant the same. */
@@ -107,7 +142,9 @@ function emitStatus() { try { hooks.onVoiceStatus(voiceStatus()); } catch (e) { 
 export async function refreshCaps() {
   cfg = { ai: false, ...(await STT.serverConfig()) };
   localState = await localSpeech(tagOf(lang()));
+  capsLoaded = true;
   emitStatus();
+  session?.replan();
   return { cfg, localState };
 }
 export const caps = () => ({ cfg, localState });
@@ -117,6 +154,7 @@ function state(s) { hooks.onState(s, provider?.id); }
 
 /** Starts listening unless already listening. force: a provider to use instead of the automatic choice. */
 export function listen(force) {
+  if (session && !scripted()) { session.start(); return session.state() !== 'off'; }
   if (listening) return false;
   userStopped = false;
   provider = force || nextProvider || STT.pickProvider(st.settings.stt || 'auto', cfg, localState);
@@ -128,7 +166,13 @@ export function listen(force) {
   provider.start({
     lang: tagOf(lang()), hints, keyterms: STT.keytermsFrom(st.customers),
     onInterim: (t, meta) => hooks.onInterim(t || '', meta),
-    onFinal: (t, heard) => hooks.onFinal(t, provider?.id === 'script' ? 'stream' : 'voice', heard),
+    onFinal: (t, heard) => {
+      const via = provider?.id === 'script' ? 'stream' : 'voice';
+      safe(hooks.onUtterance, t, heard
+        ? { lang: heard.lang ?? null, prob: heard.prob ?? null, english: heard.english ?? null, source: heard.source, ms: heard.ms ?? null, aiLang: heard.aiLang ?? null, endWord: null }
+        : { lang: null, prob: null, english: null, source: via === 'stream' ? 'stream' : provider?.id === 'wispr' ? 'wispr' : 'browser', ms: null, aiLang: null, endWord: null });
+      hooks.onFinal(t, via, heard);
+    },
     onWorking: (on) => hooks.onWorking(!!on),
     partials: !!cfg.ai,
     langProbe: !!cfg.gemini && typeof hooks.onLangHeard === 'function', current: lang(),
@@ -153,31 +197,107 @@ export function listen(force) {
  * and keeps listening. The AI recording keeps running. Returns false when not listening or the source cannot switch.
  */
 export function restartIn(l) {
+  if (session && !scripted()) return isLang(l) && session.restartIn(tagOf(l));
   if (!listening || !isLang(l) || typeof provider?.restartIn !== 'function') return false;
   return provider.restartIn(tagOf(l)) !== false;
 }
 
-/** Stops listening and the hands-free loop until the next tap or question. */
-export function stopListening() { userStopped = true; resumeAfterSpeech = false; provider?.stop(); }
+/** Stops listening and the hands-free loop until the next tap or question. With a continuous session: pauses it. */
+export function stopListening() {
+  if (session && !scripted()) { pauseContinuous(); return; }
+  userStopped = true; resumeAfterSpeech = false; provider?.stop();
+}
 
-/** The mic button: start, or stop when already listening. */
-export function toggleMic() { if (listening) { stopListening(); return false; } return listen(); }
+/** The mic button: start, or stop when already listening. With a continuous session: pause or resume it. */
+export function toggleMic() {
+  if (session && !scripted()) { if (session.state() === 'on') { pauseContinuous(); return false; } session.start(); return true; }
+  if (listening) { stopListening(); return false; }
+  return listen();
+}
 
-/** Plays a sentence through the same path as the mic (used by examples and the demo). Resolves when handled. */
+/**
+ * Plays a sentence through the same path as speech (examples, the demo, the e2e): onInterim word by word, then
+ * onUtterance(text, { source: 'stream' }) and onFinal(text, 'stream'). A continuous session holds the mic meanwhile.
+ * Resolves when the hooks have handled it.
+ */
 export function stream(text, { wordMs = 320 } = {}) {
-  if (listening) stopListening();
+  if (listening) { userStopped = true; resumeAfterSpeech = false; provider?.stop(); }
+  session?.hold('script');
   return new Promise((resolve) => {
     const p = STT.scriptProvider(text, { wordMs });
-    let handled = Promise.resolve();
-    const prevFinal = hooks.onFinal;
+    let handled = Promise.resolve(), opened = false;
+    const id = `s${Date.now()}`;
+    const open = () => { if (!opened) { opened = true; safe(hooks.onSentence, 'start', { id, cause: 'stream' }); } };
     provider = p; listening = true; state('live');
     p.start({
-      onInterim: (t) => hooks.onInterim(t),
-      onFinal: (t) => { handled = Promise.resolve(prevFinal(t, 'stream')); },
-      onEnd: () => { listening = false; state('idle'); handled.then(resolve, resolve); },
+      onInterim: (t) => { open(); hooks.onInterim(t, { lang: null, prob: null, source: 'stream' }); },
+      onFinal: (t) => {
+        open();
+        const ms = String(t).trim().split(/\s+/).filter(Boolean).length * wordMs;
+        const a = safe(hooks.onUtterance, t, { lang: null, prob: null, english: null, source: 'stream', ms, aiLang: null, endWord: STT.endWordIn(t) });
+        const b = safe(hooks.onFinal, t, 'stream');
+        handled = Promise.all([a, b]).finally(() => safe(hooks.onSentence, 'end', { id, dropped: false, why: 'stream' }));
+      },
+      onEnd: () => {
+        listening = false; state('idle');
+        session?.release('script');
+        handled.then(() => resolve(), () => resolve());
+      },
     });
   });
 }
+
+// ---------- continuous listening (v7) ----------
+const sttSetting = () => st.settings.stt || 'auto';
+function sessionOptions() {
+  return {
+    lang: () => tagOf(lang()),
+    hints: () => (st.customers || []).flatMap((c) => [c.name, c.nameDev, c.name?.split(' ')[0]].filter(Boolean)),
+    keyterms: () => STT.keytermsFrom(st.customers || []),
+    local: () => localState === 'available' && sttSetting() !== 'browser',
+    ai: () => ['auto', 'ai'].includes(sttSetting()) && STT.aiListenReady(cfg),
+    partials: () => !!cfg.ai,
+    langProbe: () => !!cfg.gemini && typeof hooks.onLangHeard === 'function',
+    current: () => lang(),
+    onInterim: (t, m) => hooks.onInterim(t, m),
+    onUtterance: (t, m) => {
+      safe(hooks.onUtterance, t, m);
+      safe(hooks.onFinal, t, 'voice', { text: t, lang: m.lang, aiLang: m.aiLang, prob: m.prob, english: m.english, source: m.source, ms: m.ms });
+    },
+    onListening: (s, why) => { safe(hooks.onListening, s, why); safe(hooks.onState, s === 'on' ? 'live' : 'idle', providerId()); },
+    onSentence: (phase, info) => safe(hooks.onSentence, phase, info),
+    onWorking: (on) => safe(hooks.onWorking, !!on),
+    onLangHeard: (h) => safe(hooks.onLangHeard, h),
+    onNotice: (n) => { if (n === 'nolocal') { localState = 'unavailable'; safe(hooks.onError, 'nolocal'); } },
+  };
+}
+
+/** Listens sentence after sentence until paused. Resolves the state: 'on', 'paused' (page hidden, a reply playing) or 'off'. */
+export async function startContinuous() {
+  if (session) return session.start();
+  if (sessionStarting) return sessionStarting;
+  sessionStarting = (async () => {
+    if (listening && !scripted()) { userStopped = true; resumeAfterSpeech = false; provider?.stop(); }
+    if (!capsLoaded) await refreshCaps().catch(() => {});
+    if (!session) {
+      session = STT.continuousSession(sessionOptions());
+      if (scripted()) session.hold('script');
+      if (speaking) session.hold('speaking');
+      if (globalThis.document?.visibilityState === 'hidden') session.hold('hidden');
+    }
+    return session.start();
+  })().finally(() => { sessionStarting = null; });
+  return sessionStarting;
+}
+/** Pauses the session: the mic and the recognizer are let go (a sentence being said is dropped). */
+export function pauseContinuous() { session?.pause(); return listeningState(); }
+/** Resumes the session (starts one when there is none). */
+export function resumeContinuous() { return session ? session.resume() : startContinuous(); }
+/** Ends the session altogether. */
+export function stopContinuous() { const s = session; session = null; clearTimeout(resumeT); s?.stop(); }
+export const listeningState = () => session?.state() || 'off';
+/** Ends the sentence being said now, without waiting for the silence (a tap on the live ticket). */
+export const endSentence = () => !!session?.endNow();
 
 // ---------- choosing a voice ----------
 /**
@@ -340,7 +460,8 @@ export function speak(text, l = lang(), { quiet = false } = {}) {
   if (!quiet) hooks.onSpeak(text);
   return new Promise((done) => {
     if (via === 'text') { lastVoice = 'text'; return done(); }
-    if (listening && provider?.id !== 'script') { resumeAfterSpeech = true; userStopped = true; provider.stop(); }
+    if (session) { clearTimeout(resumeT); session.hold('speaking'); } // the app must never hear itself
+    else if (listening && provider?.id !== 'script') { resumeAfterSpeech = true; userStopped = true; provider.stop(); }
     const seq = ++speechSeq;
     const prev = current; current = null; prev?.cancel();
     let finished = false;
@@ -349,6 +470,7 @@ export function speak(text, l = lang(), { quiet = false } = {}) {
       if (finished) return; finished = true; done();
       if (seq !== speechSeq) return; // a newer reply took over: it owns `speaking` and the mic resume
       speaking = false; current = null;
+      if (session) { clearTimeout(resumeT); resumeT = setTimeout(() => session?.release('speaking'), STT.VAD.resumeMs); }
       if (resumeAfterSpeech) { resumeAfterSpeech = false; if (st.settings.handsFree) setTimeout(() => listen(), 250); }
     };
     const viaDevice = (voice) => {
@@ -372,7 +494,8 @@ export function speak(text, l = lang(), { quiet = false } = {}) {
 
 /** Test hook: forget caches, back-off and the server's answer. */
 export function _resetVoice({ ai } = {}) {
+  stopContinuous();
   clientCache.clear(); clientBytes = 0; pendingTts.clear();
   aiBlockedUntil = 0; lastVoice = null; unlocked = false; audioEl = null; stopAudio = null; current = null; speaking = false;
-  if (ai !== undefined) cfg = { ...cfg, ai: !!ai, tts: !!ai };
+  if (ai !== undefined) { cfg = { ...cfg, ai: !!ai, tts: !!ai }; capsLoaded = true; }
 }

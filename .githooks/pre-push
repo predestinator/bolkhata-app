@@ -1,6 +1,17 @@
 #!/usr/bin/env sh
-# Unit tests before every push (there is no hosted CI): about 20 seconds. Skip once with: git push --no-verify
-echo "pre-push: unit tests"
-node --test --test-concurrency=1 test/*.test.js > .git/pre-push.log 2>&1 || { tail -30 .git/pre-push.log; echo "pre-push: unit tests failed (full log .git/pre-push.log)"; exit 1; }
-node scripts/bundle-engine.mjs --check > /dev/null || { echo "pre-push: ios/BolKhata/Resources/engine.js is stale (node scripts/bundle-engine.mjs)"; exit 1; }
-echo "pre-push: ok"
+# Unit tests and the iOS engine check on exactly the commit being pushed, in a throwaway worktree, so edits in
+# progress in any checkout don't matter (there is no hosted CI). About 25 seconds. Skip once with: git push --no-verify
+gitdir="$(cd "$(git rev-parse --git-common-dir)" && pwd)"
+log="$gitdir/pre-push.log"
+zero=0000000000000000000000000000000000000000
+while read -r lref lsha rref rsha; do
+  [ "$lsha" = "$zero" ] && continue
+  tmp="$(mktemp -d)/check"
+  git worktree add --detach -q "$tmp" "$lsha" || { echo "pre-push: could not check out $lsha"; exit 1; }
+  ( cd "$tmp" && node --test --test-concurrency=1 test/*.test.js > "$log" 2>&1 && node scripts/bundle-engine.mjs --check >> "$log" 2>&1 )
+  rc=$?
+  git worktree remove --force "$tmp" > /dev/null 2>&1
+  if [ $rc -ne 0 ]; then tail -30 "$log"; echo "pre-push: checks failed for $lref at $lsha (full log $log)"; exit 1; fi
+  echo "pre-push: $lref ok"
+done
+exit 0

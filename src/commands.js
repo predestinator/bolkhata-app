@@ -119,7 +119,7 @@ function parseRegister(raw, tokens, lang) {
 }
 
 // intents: confirm, cancel, register, entry, balance, open, remind, undo, period, close, calendar, dues, home, help, notfound, unknown
-// (and order, see interpret below). meta (internal) learns whether the customer was a close call, for a hint to settle.
+// (and order and question, see interpret below). meta (internal) learns whether the customer was a close call, for a hint to settle.
 function read(text, customers = [], opts = {}, meta = {}) {
   const raw = String(text || '').trim();
   const tokens = tokenize(raw);
@@ -237,19 +237,91 @@ function readWithOrder(raw, customers, opts, menu, meta) {
   };
 }
 
+// ---------------------------------------------------------------- questions
+
+// A sentence that asks (a question word in any of the 11 languages, or a "?") and that no command answers becomes
+// { intent: 'question', text } for the AI (src/ask.js). The commands keep winning where they fit: a customer's balance,
+// period totals, dues, remind, undo, open, day end, register, an entry with an amount and a deal word, an order with
+// quantities. What turns into a question:
+//   unknown                    "GST kya hai?", "what should I stock for Diwali?"
+//   entry without an amount    with a question word: "kya kal doodh mangwana chahiye?", "chawal kitne ka hai?"
+//   entry with an amount       with who / when / why / where / which, or a question word and no deal word
+//   balance                    no known customer and no due / balance word ("dukaan ka kiraya kitna hai?"), or a who
+//                              word ("who owes the most?"); with a known customer, only when a period is named too
+//                              ("aaj Ramesh ne kitna diya?": the balance would answer something else)
+//   week / month               a known customer named ("Ramesh ne is mahine kitna diya?": the totals are the shop's)
+//   open (a name alone)        with a question word ("Ramesh kab aaya tha?"); "kholo / dikhao" stays open
+//   order                      a question word and dishes with no quantity said ("paneer tikka kitne ka hai?")
+const QASKK = ks(L.QUESTION_WORDS), QWHOK = ks(L.QUESTION_WHO), QLEADK = ks(L.QUESTION_LEAD), BALK = ks(L.BALANCE_WORDS), GAVEK = ks(L.GAVE_WORDS);
+const STAYS = new Set(['confirm', 'cancel', 'register', 'notfound', 'close', 'undo', 'remind', 'calendar', 'home', 'help', 'dues', 'question']);
+const PERIOD_SETS = [W.today, W.week, W.month];
+
+/** A known customer named in the sentence, by number or by name, command words aside. */
+function namedCustomer(tokens, customers, lang) {
+  if (!customers.length) return null;
+  const ref = findNumberRef(tokens);
+  if (ref) return byNumber(customers, ref.no);
+  const cmdSets = [W.undo, W.remind, W.open, W.week, W.month, W.cal, W.today, W.all, W.home, W.help, W.query, W.verbs, QASKK];
+  const clean = tokens.filter((t) => !cmdSets.some((s) => isIn(s, t))).join(' ');
+  const p = clean ? parseUtterance(clean, customers, { lang }) : null;
+  return p?.customer && !p.customer.isNew ? customers.find((c) => c.id === p.customer.id) || null : null;
+}
+
+/** Whether a command reading r of a sentence that asks is better sent to the AI. */
+function isQuestion(r, raw, customers, meta) {
+  if (STAYS.has(r.intent)) return false;
+  const tokens = tokenize(raw);
+  if (tokens.length < 2) return false; // "kya?" alone: not heard, not a question to answer
+  const forms = tokens.map(formsOf);
+  const any = (set) => forms.some((f) => f.some((k) => set.has(k)));
+  const who = any(QWHOK);
+  const word = who || any(QASKK) || forms[0].some((k) => QLEADK.has(k));
+  if (!word && !/[?？]/.test(raw)) return false;
+  switch (r.intent) {
+    case 'unknown': return true;
+    case 'entry': { // a "?" alone leaves an entry an entry: recognizers add one to commands too
+      if (who) return true;
+      const deal = forms.some((f) => f.some((k) => CREDK.has(k) || PAYK.has(k) || GAVEK.has(k)));
+      return word && (r.amount == null || !deal);
+    }
+    case 'balance':
+      if (r.customer) return PERIOD_SETS.some(any);
+      return who || !any(BALK);
+    case 'period':
+      return r.period !== 'today' && !!namedCustomer(tokens, customers, r.lang);
+    case 'open':
+      return word && !any(W.open);
+    case 'order':
+      return word && r.lines.length > 0 && r.table == null && !r.done && !(meta.order?.lines || []).some((l) => l.said);
+    default: return false;
+  }
+}
+
+// What the owner tapped that makes the sentence a command again: a kind, an amount, goods. A face alone keeps the question.
+const commandHint = (h) => HINT_KINDS.has(h.kind) || Number(h.amount) > 0 || (Array.isArray(h.items) && h.items.some((x) => x && x.id != null));
+
 /**
  * A sentence -> a command. opts: { uiLang, hints?, menu?, business? }.
  * hints = what the owner tapped while speaking: { customerId?, kind?, amount?, items?: [{ id, qty }] }. A hint fills a
  * slot the words left empty or settles a close call; it never overrides an explicit, unambiguous word. Slots a hint
  * filled are listed in result.hinted.
+ * A question no command answers is { raw, lang, intent: 'question', text } (see above); a tapped kind, amount or goods
+ * that fit the sentence make it the command instead.
  */
 export function interpret(text, customers = [], opts = {}) {
   const raw = String(text || '').trim();
   const menu = opts.business === 'restaurant' && Array.isArray(opts.menu) && opts.menu.length ? opts.menu : null;
   const meta = {};
   const r = menu ? readWithOrder(raw, customers, opts, menu, meta) : read(raw, customers, opts, meta);
-  const h = opts.hints;
-  return h && typeof h === 'object' && raw ? applyHints(r, h, customers, menu, meta) : r;
+  const h = opts.hints && typeof opts.hints === 'object' && raw ? opts.hints : null;
+  if (raw && isQuestion(r, raw, customers, meta)) {
+    if (h && commandHint(h)) {
+      const out = applyHints(r, h, customers, menu, meta);
+      if (out.hinted || (h.kind && (r.intent === 'entry' ? r.type : r.intent) === h.kind)) return out; // the tap fits the command reading
+    }
+    return { raw, lang: r.lang, intent: 'question', text: raw };
+  }
+  return h ? applyHints(r, h, customers, menu, meta) : r;
 }
 
 const HINT_KINDS = new Set(['credit', 'payment', 'balance', 'remind', 'order', 'register', 'close']);

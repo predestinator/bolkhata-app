@@ -320,3 +320,53 @@ export const CONFIRM_WORDS = [...CONFIRM_BASE, ...native('yes')];
 export const CANCEL_WORDS = [...CANCEL_BASE, ...native('no')];
 export const HONORIFICS = [...HONOR_BASE, ...native('honor')];
 export const STOP = [...STOP_BASE, ...native('stop')];
+
+// ---------- questions (intent 'question' in commands.js) ----------
+// A sentence that asks something but is no command goes to the AI (src/ask.js). Per language, as recognizers write it:
+//   ask   question words: how much, what, who, when, why, where, which, how, and yes/no particles (kya, কি, ਕੀ)
+//   who   who / whose / when / why / where / which: never part of a ledger command, so they make a question even of a
+//         sentence that has an amount in it ("Ramesh ne 500 kab diye")
+//   lead  words that ask only as the first word ("should I ...", Bengali কে "who", which elsewhere is the case ending)
+// Left out on purpose: Hindi "is" (this), "are" (hey), "kaha" (said), Marathi "का" (Hindi genitive), Latin "kadhi"
+// (the dish), English "do" (Hindi two) and "may" (the month).
+export const QUESTIONS = {
+  hi: {
+    ask: 'kya kitna kitne kitni kaun kaunsa kaunsi kaunse kab kaise kaisa kaisi kyun kyon kyu kahan kahaan kidhar kis kiska kiski kiske kisne kisko kise '
+      + 'क्या कितना कितने कितनी कौन कौनसा कौनसी कौनसे कब कैसे कैसा कैसी क्यों क्यूं क्यूँ कहाँ कहां किधर किस किसका किसकी किसके किसने किसको किसे',
+    who: 'kaun kaunsa kaunsi kaunse kab kyun kyon kyu kahan kahaan kidhar kiska kiski kiske kisne kisko kise '
+      + 'कौन कौनसा कौनसी कौनसे कब क्यों क्यूं क्यूँ कहाँ कहां किधर किसका किसकी किसके किसने किसको किसे',
+  },
+  mr: {
+    ask: 'kiti kon kona konacha konache konachi konala kay kaay kuthe kasa kashi kase konta konti konte kevha '
+      + 'किती कोण कोणी कोणाचा कोणाचे कोणाची कोणाला कोणता कोणती कोणते काय कुठे कसा कशी कसे केव्हा कधी',
+    who: 'kon kona konacha konache konachi konala kuthe konta konti konte kevha कोण कोणी कोणाचा कोणाचे कोणाची कोणाला कोणता कोणती कोणते कुठे केव्हा कधी',
+  },
+  en: {
+    ask: 'how what who whom whose when why which where',
+    who: 'who whom whose when why which where',
+    lead: 'should can could does did will would shall has have',
+  },
+  bn: { ask: 'কত কতো কতটা কী কি কেন কোথায় কখন কেমন কেমনে কোন কোনটা কার কাকে কারা কিসের কীভাবে', who: 'কার কাকে কারা কখন কেন কোথায় কোন কোনটা', lead: 'কে' },
+  ta: { ask: 'எவ்வளவு எவ்ளோ எவ்வளோ எத்தனை எம்புட்டு யார் யாரு யாருக்கு யாருடைய யாரோட எப்போது எப்போ எப்ப ஏன் எங்கே எப்படி என்ன எது எந்த',
+    who: 'யார் யாரு யாருக்கு யாருடைய யாரோட எப்போது எப்போ எப்ப ஏன் எங்கே எது எந்த' },
+  te: { ask: 'ఎంత ఎంతా ఎన్ని ఎవరు ఎవరి ఎవరికి ఎవరిది ఎప్పుడు ఎందుకు ఎక్కడ ఎలా ఏమిటి ఏంటి ఏమి ఏది ఏ', who: 'ఎవరు ఎవరి ఎవరికి ఎవరిది ఎప్పుడు ఎందుకు ఎక్కడ ఏది' },
+  gu: { ask: 'કેટલું કેટલા કેટલો કેટલી કોણ કોને કોનું કોના કોની ક્યારે કેમ ક્યાં કેવી કેવું શું કયું કયા કઈ', who: 'કોણ કોને કોનું કોના કોની ક્યારે કેમ ક્યાં કયું કયા કઈ' },
+  kn: { ask: 'ಎಷ್ಟು ಎಷ್ಟಿದೆ ಯಾರು ಯಾರ ಯಾರಿಗೆ ಯಾರದು ಯಾವಾಗ ಏಕೆ ಯಾಕೆ ಎಲ್ಲಿ ಹೇಗೆ ಏನು ಯಾವ ಯಾವುದು', who: 'ಯಾರು ಯಾರ ಯಾರಿಗೆ ಯಾರದು ಯಾವಾಗ ಏಕೆ ಯಾಕೆ ಎಲ್ಲಿ ಯಾವ ಯಾವುದು' },
+  or: { ask: 'କେତେ କିଏ କାହାର କାହାକୁ କାହା କେବେ କାହିଁକି କେଉଁଠି କେମିତି କଣ କି କେଉଁ', who: 'କିଏ କାହାର କାହାକୁ କାହା କେବେ କାହିଁକି କେଉଁଠି କେଉଁ' },
+  ml: { ask: 'എത്ര എത്രയാ എത്രയാണ് ആര് ആർ ആരാണ് ആരുടെ ആർക്ക് ആരെ എപ്പോൾ എപ്പോഴാണ് എന്തുകൊണ്ട് എവിടെ എങ്ങനെ എന്ത് എന്താണ് ഏത് ഏതാണ്',
+    who: 'ആര് ആർ ആരാണ് ആരുടെ ആർക്ക് ആരെ എപ്പോൾ എപ്പോഴാണ് എന്തുകൊണ്ട് എവിടെ ഏത് ഏതാണ്' },
+  pa: { ask: 'ਕਿੰਨਾ ਕਿੰਨੇ ਕਿੰਨੀ ਕਿਨੇ ਕੌਣ ਕਿਸਦਾ ਕਿਸਦੀ ਕਿਸਨੂੰ ਕਿਸ ਕਦੋਂ ਕਿਉਂ ਕਿੱਥੇ ਕਿਵੇਂ ਕੀ ਕਿਹੜਾ ਕਿਹੜੀ ਕਿਹੜੇ', who: 'ਕੌਣ ਕਿਸਦਾ ਕਿਸਦੀ ਕਿਸਨੂੰ ਕਿਸ ਕਦੋਂ ਕਿਉਂ ਕਿੱਥੇ ਕਿਹੜਾ ਕਿਹੜੀ ਕਿਹੜੇ' },
+};
+const qOf = (field) => Object.values(QUESTIONS).flatMap((q) => split(q[field]));
+/** Every question word (ask and who) in the 11 languages. */
+export const QUESTION_WORDS = [...qOf('ask'), ...qOf('who')];
+/** Who / whose / when / why / where / which in the 11 languages. */
+export const QUESTION_WHO = qOf('who');
+/** Words that ask only as the first word of a sentence. */
+export const QUESTION_LEAD = qOf('lead');
+/**
+ * Words that make a question without a known customer a balance question all the same ("kitna baaki hai?" asks whose):
+ * due, balance, hisaab, in every language.
+ */
+export const BALANCE_WORDS = ['baaki', 'baki', 'बाकी', 'balance', 'बैलेंस', 'owe', 'owes', 'owed', 'due', 'dues', 'hisaab', 'hisab', 'hishob', 'हिसाब', 'हिशोब', 'हिशेब',
+  'ব্যালেন্স', 'பேலன்ஸ்', 'బ్యాలెన్స్', 'બેલેન્સ', 'ಬ್ಯಾಲೆನ್ಸ್', 'ବାଲାନ୍ସ', 'ബാലൻസ്', 'ਬੈਲੇਂਸ', ...native('due'), ...native('hisaab')];
