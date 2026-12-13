@@ -142,6 +142,12 @@ const layouts = {
     text(PAD, 190, 1300, 340, s.title, { tag: 'h2', size: 80, weight: 700, color: K.cream, lh: 1.08, tracking: -0.02 }),
     text(PAD, 500, 1300, 140, s.second, { size: 50, color: K.accentLight, lh: 1.15, tracking: -0.01 }),
   ],
+  install: (s) => [
+    heading(s),
+    text(PAD, 176, INNER, 470, s.steps.map((st, i) => [{ text: `${i + 1}   `, color: K.accent, weight: 700 }, ...st]), { size: 29, lh: 1.3, gap: 22 }),
+    text(PAD, 566, INNER, 50, [s.shortcut], { size: 27, lh: 1.3 }),
+    text(PAD, 650, INNER, 100, s.foot, { size: 25, color: K.mute, lh: 1.35 }),
+  ],
   close: (s) => [
     heading(s, { color: K.cream }),
     ...s.links.flatMap((l, i) => [

@@ -31,6 +31,7 @@ function addText(slide, e) {
         ...(r.weight ? { bold: r.weight >= 600 } : {}),
         ...(r.link && !e.button ? { hyperlink: { url: r.linkAbs || r.link } } : {}),
         ...(r.underline ? { underline: { style: 'sng' } } : {}),
+        ...(r.mono ? { fontFace: 'Consolas', fontSize: pt(e.size * 0.9) } : {}),
         ...(e.gap && i < e.paras.length - 1 ? { paraSpaceAfter: pt(e.gap) } : {}),
         ...(j === rs.length - 1 && i < e.paras.length - 1 ? { breakLine: true } : {}),
       },
