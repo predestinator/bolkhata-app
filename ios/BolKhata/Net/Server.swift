@@ -436,6 +436,28 @@ final class Server {
         }
     }
 
+    // MARK: - Reading a sentence in the context of the open deal (v9b)
+
+    /// POST /api/read: Gemini's reading of one sentence (interim with `final` false), returned as the JSON object the
+    /// engine's session applies. Throws `notConfigured` on a 503 (no AI on the server), the URLError when offline, and
+    /// `http` on anything else; the caller keeps a final sentence as a voice note.
+    func read(text: String, lang: Lang, final: Bool, context: [String: Any]) async throws -> Data {
+        var request = URLRequest(url: Self.base.appending(path: "api/read"), timeoutInterval: final ? 8 : 4)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        let body: [String: Any] = ["text": String(text.prefix(400)), "lang": lang.rawValue, "final": final, "context": context]
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        let (data, http) = try await send(request)
+        switch http.statusCode {
+        case 200:
+            guard (try? JSONSerialization.jsonObject(with: data)) is [String: Any] else { throw Failure.badResponse }
+            return data
+        case 503: throw Failure.notConfigured
+        default: throw Failure.http(http.statusCode)
+        }
+    }
+
     /// Non-empty, trimmed, first spelling kept.
     nonisolated static func uniqueTerms(_ terms: [String]) -> [String] {
         var seen = Set<String>()

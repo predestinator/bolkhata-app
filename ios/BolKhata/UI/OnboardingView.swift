@@ -476,7 +476,9 @@ struct OnboardingView: View {
         guard !text.isEmpty else { return SetupFlow.Answer(text: "") }
         // The words decide the language only when the engine reads the same with either fallback.
         let a = model.engine.detectLang(text, fallback: .hi), b = model.engine.detectLang(text, fallback: .en)
-        let pick = LangPick.from(text: text, aiLang: heard.heardLang, aiProb: heard.prob, wordLang: a == b ? a : nil)
+        var pick = LangPick.from(text: text, aiLang: heard.heardLang, aiProb: heard.prob, wordLang: a == b ? a : nil)
+        // v9b: the language AI listening detected in the first answer sets the app's language.
+        if case .unsure = pick, let l = heard.heardLang { pick = .sure(l) }
         return SetupFlow.Answer(text: text, language: pick)
     }
 

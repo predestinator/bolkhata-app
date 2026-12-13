@@ -107,7 +107,7 @@ final class ShopProfile {
     var voiceMode: String = "auto"
     /// The owner's own language (`settings.defaultLang` in the web app): set-up sets it, Settings changes it. The app
     /// falls back to it when it is not sure which language was spoken. Empty means not chosen yet, which reads as
-    /// English. Added after 0.3.0 with a default, like `phone`.
+    /// the device's language when it is one of the eleven, else Hindi (v9b). Added after 0.3.0 with a default, like `phone`.
     var defaultLang: String = ""
     /// "kirana" or "restaurant" (`settings.business` in the web app). Added in v6 with a default, like `phone`.
     var business: String = "kirana"
@@ -117,7 +117,7 @@ final class ShopProfile {
     /// Settings from a web backup that this app doesn't use, kept so a backup round-trips unchanged.
     var extraSettings: Data?
 
-    init(shop: String = "", owner: String = "", phone: String = "", vpa: String = "", lang: String = Lang.hi.rawValue, onboarded: Bool = false,
+    init(shop: String = "", owner: String = "", phone: String = "", vpa: String = "", lang: String = Lang.deviceDefault.rawValue, onboarded: Bool = false,
          speak: Bool = true, autoListen: Bool = true, ai: Bool = true, sound: Bool = true, haptics: Bool = true) {
         self.shop = shop
         self.owner = owner
@@ -137,14 +137,14 @@ final class ShopProfile {
         set { lang = newValue.rawValue }
     }
 
-    /// `defaultLang` as a language: English until the owner has chosen one.
     var businessKind: Business {
         get { Business(rawValue: business) ?? .kirana }
         set { business = newValue.rawValue }
     }
 
+    /// `defaultLang` as a language: the device's (else Hindi) until the owner has chosen one.
     var fallbackLanguage: Lang {
-        get { Lang(tag: defaultLang) ?? .en }
+        get { Lang(tag: defaultLang) ?? Lang.deviceDefault }
         set { defaultLang = newValue.rawValue }
     }
 

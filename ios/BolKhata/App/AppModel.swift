@@ -170,7 +170,7 @@ final class AppModel {
     /// The language probe goes at these seconds of speech while the language is not settled.
     nonisolated static let probeAt: [Double] = [1.2, 2.5, 4.0]
     /// Progressive AI listening sends the sentence so far this often.
-    nonisolated static let partialEvery: TimeInterval = 1.5
+    nonisolated static let partialEvery: TimeInterval = 1.0
     /// Nothing is spoken aloud: set by the screenshot launch arguments (LaunchOptions), so CI stays silent and offline
     /// voices are never fetched.
     @ObservationIgnored var quiet = false
@@ -236,6 +236,25 @@ final class AppModel {
     @ObservationIgnored var handsFreeNotBefore: Date?
     /// The customers' names as words: a name alone never switches the language.
     @ObservationIgnored var nameWordSet = Set<String>()
+
+    // MARK: One deal, read by Gemini (v9b)
+
+    /// The engine's deal session (src/session.js), opened on first use.
+    @ObservationIgnored var dealSession: DealSession?
+    /// The last snapshot: the top half and the final card are drawn from it only.
+    var deal: DealSnapshot?
+    /// Sentences heard while the server could not read them, read when back online.
+    var voiceNotes = VoiceNoteQueue()
+    @ObservationIgnored var readThrottle = ReadThrottle()
+    @ObservationIgnored var interimRead: Task<Void, Never>?
+    @ObservationIgnored var notesTask: Task<Void, Never>?
+    @ObservationIgnored var promptTask: Task<Void, Never>?
+    /// The prompt last spoken, so each question is said once.
+    @ObservationIgnored var promptSpoken: String?
+    /// Idempotency keys already saved to the ledger.
+    @ObservationIgnored var savedKeys = Set<String>()
+    /// The book revision the session last had.
+    @ObservationIgnored var dealRevision = -1
 
     @ObservationIgnored var owner: Owner = .counter
     @ObservationIgnored private var undoStack: [UndoRecord] = []
@@ -355,7 +374,7 @@ final class AppModel {
         refreshServer()
         let names = owner == .counter ? customerNames() : []
         do {
-            try await speech.start(lang: lang, contextual: names, record: aiListening) { [weak self] text in
+            try await speech.start(lang: Lang.hearing(app: lang), contextual: names, record: aiListening) { [weak self] text in
                 self?.heard(text)
             }
             armSilence(waitingForFirstWord: true)
@@ -545,7 +564,12 @@ final class AppModel {
         guard !words.isEmpty, capturing else { return }
         aiWords = words
         // Hands-free, the top half reads every sentence, card or no card (v8); elsewhere the confirm screen covers it.
-        if confirmation == nil || handsFree == .on {
+        if handsFree == .on {
+            // v9b: AI listening's words are the interim text Gemini reads.
+            live.interim(words)
+            dealInterim(words)
+            updatePause(words)
+        } else if confirmation == nil {
             live.interim(words)
             readLive(words)
             updatePause(words)
@@ -660,7 +684,9 @@ final class AppModel {
         guard l != lang else { return }
         profile.language = l
         ledger.save()
-        speech.setContinuousLanguage(l)
+        // The screen's language; hearing never follows an English screen (v9b).
+        speech.setContinuousLanguage(Lang.hearing(app: l))
+        _ = try? dealSession?.set(["lang": l.rawValue])
         let note = String(format: L10n.t(.langSwitched, l), l.nativeName)
         log.info("switched language to \(l.rawValue, privacy: .public)")
         pendingNote = note

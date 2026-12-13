@@ -57,7 +57,7 @@ struct StartFreshTests {
         p.reset()
         #expect(p.shop.isEmpty && p.owner.isEmpty && p.phone.isEmpty && p.vpa.isEmpty)
         #expect(!p.onboarded)
-        #expect(p.defaultLang.isEmpty && p.fallbackLanguage == .en)
+        #expect(p.defaultLang.isEmpty && p.fallbackLanguage == Lang.deviceDefault)
         #expect(p.voice == .auto && p.autoListen && p.ai && p.sound && p.haptics)
         #expect(p.language == .ta)
     }
@@ -65,9 +65,9 @@ struct StartFreshTests {
     @Test func defaultLanguageFallsBackToEnglish() {
         #expect(p.fallbackLanguage == .ta)
         p.defaultLang = ""
-        #expect(p.fallbackLanguage == .en)
+        #expect(p.fallbackLanguage == Lang.deviceDefault)
         p.defaultLang = "zz"
-        #expect(p.fallbackLanguage == .en)
+        #expect(p.fallbackLanguage == Lang.deviceDefault)
         p.fallbackLanguage = .ml
         #expect(p.defaultLang == "ml")
     }

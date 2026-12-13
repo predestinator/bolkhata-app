@@ -94,7 +94,7 @@ extension AppModel {
         detector = EndpointDetector()
         hearing = false
         do {
-            try await speech.startContinuous(lang: lang, contextual: customerNames(), record: aiListening) { [weak self] text in
+            try await speech.startContinuous(lang: Lang.hearing(app: lang), contextual: customerNames(), record: aiListening) { [weak self] text in
                 self?.heardHandsFree(text)
             }
         } catch {
@@ -143,7 +143,7 @@ extension AppModel {
 
     private func pollOnce() {
         // A card waiting for "haan": a short reply counts as a sentence (v9).
-        detector.awaitingReply = confirmation != nil || pendingOrder != nil
+        detector.awaitingReply = confirmation != nil || pendingOrder != nil || deal?.prompt != nil
         for frame in speech.drainEnergy() {
             if frame.muted {
                 // The app is speaking: only the barge-in detector listens, for the owner talking over it.
@@ -167,6 +167,7 @@ extension AppModel {
             probeLanguageIfDue(activity)
             partialIfDue(activity)
         }
+        retryVoiceNotesIfDue()
     }
 
     /// Interim words: the top half's understanding and options from the first word, never acted on. They also set how
@@ -178,7 +179,7 @@ extension AppModel {
         if EndWords.endsSentence(text) { detector.endWordHeard = true }
         guard hearing else { return }
         // A bare yes or no while a card waits: the sentence ends after a short quiet and is taken at once (v9).
-        if (confirmation != nil || pendingOrder != nil) && SpokenText.words(text).count <= 3 && CardWords.reply(text) != nil {
+        if (confirmation != nil || pendingOrder != nil || deal?.isReady == true) && SpokenText.words(text).count <= 3 && CardWords.reply(text) != nil {
             quickReplyWords = text
             detector.endWordHeard = true
         } else if quickReplyWords != nil {
@@ -189,7 +190,8 @@ extension AppModel {
         // Once progressive AI listening has words for this sentence, they drive the reading instead.
         if aiWords == nil {
             live.interim(text)
-            readLive(text)
+            // v9b: online, the reading waits for AI listening's words (any language); the phone's are only a preview.
+            if !aiListening { dealInterim(text) }
             updatePause(text)
         }
     }
@@ -198,11 +200,13 @@ extension AppModel {
     /// without a name, "aur" at the end); 0.9 s for a one-word reply to the card on screen.
     func updatePause(_ text: String) {
         guard handsFree == .on, hearing else { return }
-        let kind: DealKind? = liveOrder != nil ? .order : sense?.kind
-        let who = sense?.customer != nil || !(sense?.guessName ?? "").isEmpty
-        let amount = (sense?.amount ?? 0) > 0
+        // v9b: what is known so far comes from the deal snapshot (Gemini's interim reading), not the rules.
+        let slots = deal?.slots
+        let kind: DealKind? = slots?.kind?.value.flatMap(DealKind.init(rawValue:))
+        let who = slots?.who?.id != nil || slots?.who?.newName != nil || slots?.who?.guess != nil
+        let amount = (slots?.amount?.value ?? 0) > 0
         let shape = SentenceShape(text: text, kind: kind, hasWho: who, hasAmount: amount)
-        detector.pause = Pacing.pause(shape, awaitingReply: confirmation != nil || pendingOrder != nil)
+        detector.pause = Pacing.pause(shape, awaitingReply: confirmation != nil || pendingOrder != nil || deal?.prompt != nil)
     }
 
     private func sentenceBegan() {
@@ -210,6 +214,7 @@ extension AppModel {
         sentenceStart = .now
         quickReplyWords = nil
         replyTask?.cancel()
+        promptTask?.cancel()
         reply = nil
         holdCountdown()
         // A new sentence: the printed ticket of the last one gives way (its undo still works by voice).
@@ -303,7 +308,7 @@ extension AppModel {
         var aiEnglish: String?
         // "Haan" / "nahi" to the card on screen, clear on the phone already (now or while it was spoken): taken at once,
         // no round trip to AI listening (v9).
-        let cardWaiting = confirmation != nil || pendingOrder != nil
+        let cardWaiting = confirmation != nil || pendingOrder != nil || deal?.isReady == true
         let quickReply = cardWaiting && (CardWords.reply(phone) != nil || e.quickReply.flatMap(CardWords.reply) != nil)
         if quickReply, CardWords.reply(phone) == nil, let early = e.quickReply { text = early }
         var aiHeardNothing = false
@@ -330,8 +335,11 @@ extension AppModel {
         }
         // Nothing worth reading (v9): one stray word with no card waiting, noise AI listening heard nothing in, a string of
         // digits as an amount, or set-up still owning the microphone.
-        let amount = engine.sense(clean, uiLang: lang).amount
-        guard profile.onboarded, PhantomFilter.keep(words: SpokenText.words(clean).count, cardPending: cardWaiting,
+        // The phantom guard's amount: the digits said, nothing parsed (v9b). A crore or more is a phone number.
+        let digits = clean.filter(\.isASCIIDigit)
+        let amount = digits.isEmpty ? nil : Double(digits)
+        // A question on top ("kitna?") takes a bare answer too (v9b).
+        guard profile.onboarded, PhantomFilter.keep(words: SpokenText.words(clean).count, cardPending: cardWaiting || deal?.prompt != nil,
                                                     undoShown: ticket != nil || autoSave.showsUndo, aiHeardNothing: aiHeardNothing, amount: amount) else {
             handsFreeLog.info("a sentence was let go: too short, noise, or no deal")
             finishSentenceView()
@@ -339,13 +347,21 @@ extension AppModel {
         }
         if !settled { live.finish(text: clean, wordLang: wordLang(clean), aiLang: nil, aiProb: nil) }
         liveText = heardAs ?? clean
-        // The rules read it first; the server reads it too when they are unsure or the two hearings disagree. The
-        // understanding stays in the top half meanwhile.
-        let ai = await aiReading(clean, heardAs: heardAs, onDevice: phone, aiText: aiText, english: aiEnglish, hints: e.hints, replyIn: replyIn)
         finishSentenceView()
-        await handsFreeHandle(clean, heardAs: heardAs, replyIn: replyIn, hints: e.hints, ai: ai)
-        // The sentence made no card of its own: a card put aside comes back.
-        if confirmation == nil && pendingOrder == nil { restoreWaitingCard() }
+        // A bare "haan" / "nahi" to the card on screen: taken at once, no round trip (v9).
+        if quickReply, let said = CardWords.reply(text) {
+            if deal?.isReady == true {
+                if said == .save { await dealConfirm() } else { await dealCancel() }
+            } else if said == .save {
+                await confirmCard()
+            } else {
+                await cancelCard()
+            }
+            return
+        }
+        // v9b: Gemini reads every sentence in the context of the open deal; the engine's session decides (no rules).
+        _ = (aiText, aiEnglish, replyIn)
+        await dealFinal(heardAs ?? clean)
     }
 
     /// The rail and the understanding empty, unless the next sentence is already coming in (then they are its own).
@@ -564,6 +580,8 @@ extension AppModel {
     func confirmCard() async {
         countdownTask?.cancel()
         countdownTask = nil
+        // v9b: the deal session's final card.
+        if confirmation == nil && pendingOrder == nil && deal?.isReady == true { return await dealConfirm() }
         if let p = pendingOrder {
             guard p.complete else { return }
             autoSave.clear()
@@ -591,6 +609,7 @@ extension AppModel {
     func cancelCard() async {
         countdownTask?.cancel()
         countdownTask = nil
+        if confirmation == nil && pendingOrder == nil && deal?.isReady == true { return await dealCancel() }
         if pendingOrder != nil {
             dropCard()
             play(.no)

@@ -232,7 +232,8 @@ struct SetupFlow: Equatable, Sendable {
     mutating func advance() {
         switch phase {
         case .heard(let step, _), .skipped(let step):
-            if !languageSettled && !askedLanguage && step != .lang {
+            // "Baad mein" skips the question and moves on; only an answer in an unclear language asks for it (v9b).
+            if case .heard = phase, !languageSettled && !askedLanguage && step != .lang {
                 askedLanguage = true
                 set(.asking(.lang, again: false))
                 return

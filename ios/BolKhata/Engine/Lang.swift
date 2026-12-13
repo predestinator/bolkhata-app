@@ -81,6 +81,20 @@ enum Lang: String, Codable, CaseIterable, Identifiable, Sendable {
     /// Like `init(tag:)`, with Hindi (the engine's default) for anything unknown.
     init(code: String?) { self = Lang(tag: code) ?? .hi }
 
+    /// A fresh install's language (v9b): the device's own when it is one of the eleven, else Hindi.
+    static var deviceDefault: Lang {
+        for tag in Locale.preferredLanguages { if let l = Lang(tag: tag) { return l } }
+        return .hi
+    }
+
+    /// The language the on-device recognizer hears in (v9b). Hearing never follows an English screen: then the
+    /// device's Indian language, else Hindi. Online, the words come from AI listening with the language detected.
+    static func hearing(app: Lang) -> Lang {
+        if app != .en { return app }
+        for tag in Locale.preferredLanguages { if let l = Lang(tag: tag), l != .en { return l } }
+        return .hi
+    }
+
     /// The language a text is written in, judged by its letters, when that script belongs to one language only:
     /// Bengali, Punjabi, Gujarati, Odia, Tamil, Telugu, Kannada, Malayalam. Devanagari (Hindi or Marathi) and Latin
     /// return nil: the engine tells those apart by their words.

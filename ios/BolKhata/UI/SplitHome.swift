@@ -81,10 +81,13 @@ private struct UnderstandingHalf: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let todayLine: String
 
-    enum Mode: Equatable { case idle, hearing, answer, asking }
+    enum Mode: Equatable { case idle, hearing, answer, asking, deal }
 
     private var mode: Mode {
         if model.asking { return .asking }
+        // v9b: the deal snapshot is the top half while a deal is open (an answer to a question comes first).
+        if model.reply != nil && model.deal?.state == "answer" { return .answer }
+        if model.deal?.hasDeal == true { return .deal }
         if model.capturing || model.working { return .hearing }
         if model.reply != nil { return .answer }
         return .idle
@@ -117,6 +120,8 @@ private struct UnderstandingHalf: View {
                         }
                     case .asking:
                         AskingTop().transition(.opacity)
+                    case .deal:
+                        if let snap = model.deal { DealTop(snap: snap).transition(.opacity) }
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -168,18 +173,14 @@ private struct StatusLine: View {
     }
 }
 
-/// Idle: the shop, today's totals and the greeting, small.
+/// Idle: today's totals only (the status line above says whether the mic listens). v9b: no greeting art.
 private struct IdleTop: View {
     @Environment(AppModel.self) private var model
     let todayLine: String
 
     var body: some View {
-        let lang = model.lang
         VStack(spacing: 6) {
-            Text(verbatim: model.profile.shop.isEmpty ? "BolKhata" : model.profile.shop)
-                .font(.title3.weight(.bold))
-                .foregroundStyle(Theme.ink)
-                .lineLimit(1)
+            Spacer(minLength: 0)
             Text(verbatim: todayLine)
                 .font(.headline)
                 .foregroundStyle(Theme.inkSoft)
@@ -193,10 +194,8 @@ private struct IdleTop: View {
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                MorphGreeting(startLang: lang.rawValue, paused: !model.path.isEmpty)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
+            Spacer(minLength: 0)
         }
         .padding(.horizontal, 20)
         .padding(.bottom, 10)
@@ -364,7 +363,7 @@ private struct ActionHalf: View {
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    enum Card: Equatable { case idle, entry, register, order, printed(UUID), printedOrder(String) }
+    enum Card: Equatable { case idle, entry, register, order, deal, printed(UUID), printedOrder(String) }
 
     /// v8: nothing is drafted here while the owner speaks; the card comes once the sentence is read.
     private var card: Card {
@@ -374,6 +373,7 @@ private struct ActionHalf: View {
         case .register: return .register
         case nil: break
         }
+        if model.deal?.isReady == true { return .deal }
         if let t = model.ticket { return .printed(t.id) }
         if let id = model.printedOrderId, model.order(id) != nil { return .printedOrder(id) }
         return .idle
@@ -382,6 +382,12 @@ private struct ActionHalf: View {
     var body: some View {
         let card = self.card
         VStack(spacing: 0) {
+            if !model.voiceNotes.isEmpty {
+                VoiceNotesRow(count: model.voiceNotes.count).padding(.horizontal, 16).padding(.top, 10)
+            }
+            if let snap = model.deal, !snap.waitingDeals.isEmpty {
+                DealWaitingRows(deals: snap.waitingDeals).padding(.horizontal, 16).padding(.top, 10)
+            }
             if card != .idle, let slot = model.waiting.latest {
                 WaitingStrip(slot: slot, more: model.waiting.count - 1)
                     .padding(.horizontal, 16)
@@ -398,6 +404,8 @@ private struct ActionHalf: View {
                     if case .register(let d) = model.confirmation { RegisterActionCard(draft: d).padding(16).transition(.opacity) }
                 case .order:
                     if let p = model.pendingOrder { OrderCard(order: p).padding(16).transition(.opacity) }
+                case .deal:
+                    if let snap = model.deal { DealCard(snap: snap).padding(16).transition(.opacity) }
                 case .printed:
                     if let t = model.ticket { PrintedCard(ticket: t).padding(16).transition(printing) }
                 case .printedOrder(let id):
@@ -932,5 +940,215 @@ private struct PrintedOrderCard: View {
             }
             Spacer(minLength: 0)
         }
+    }
+}
+
+// MARK: - v9b: drawn from the deal snapshot only
+
+/// A slot as a picture; the missing one pulses (with Reduce Motion it is outlined instead).
+private struct SlotPicture<Content: View>: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let pulsing: Bool
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        if pulsing && !reduceMotion {
+            content.phaseAnimator([1.0, 0.4]) { view, phase in view.opacity(phase) } animation: { _ in .easeInOut(duration: 0.7) }
+        } else {
+            content
+                .padding(4)
+                .overlay {
+                    if pulsing { RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Theme.accent, lineWidth: 2) }
+                }
+        }
+    }
+}
+
+enum DealIcons {
+    static func prompt(_ slot: String) -> String {
+        switch slot {
+        case "who": "person.crop.circle.badge.questionmark"
+        case "amount": "indianrupeesign.circle"
+        case "kind": "arrow.left.arrow.right.circle"
+        case "confirm": "checkmark.circle"
+        case "double": "square.on.square"
+        case "large", "phone": "exclamationmark.triangle.fill"
+        case "items", "more": "fork.knife.circle"
+        case "suggestion": "arrow.counterclockwise.circle"
+        default: "questionmark.circle"
+        }
+    }
+}
+
+/// The top half while a deal is open: who (face or initial), the kind, the amount as notes, the items; the missing slot
+/// pulses and its question shows with its icon.
+private struct DealTop: View {
+    @Environment(AppModel.self) private var model
+    let snap: DealSnapshot
+
+    var body: some View {
+        let lang = model.lang
+        let s = snap.slots
+        let asking = snap.asking
+        let kind = s?.kind?.value.flatMap(DealKind.init(rawValue:))
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 12) {
+                SlotPicture(pulsing: asking == "who") { who(s?.who, lang: lang) }
+                Spacer(minLength: 8)
+                SlotPicture(pulsing: asking == "kind") {
+                    KindChip(kind: kind, firm: s?.kind?.locked == true, lang: lang).fixedSize()
+                }
+            }
+            .frame(minHeight: 52)
+            SlotPicture(pulsing: asking == "amount") {
+                HStack(spacing: 10) {
+                    if let amount = s?.amount?.value, amount > 0 {
+                        Text(verbatim: Money.inr(amount))
+                            .font(.system(size: 34, weight: .heavy, design: .rounded))
+                            .monospacedDigit()
+                            .foregroundStyle(ActionTint.color(kind))
+                            .contentTransition(.numericText())
+                            .lineLimit(1)
+                            .fixedSize()
+                        NotesRow(amount: amount, scale: 0.5)
+                    } else {
+                        Text(verbatim: "₹ ?")
+                            .font(.system(size: 34, weight: .heavy, design: .rounded))
+                            .foregroundStyle(Theme.inkSoft)
+                    }
+                    Spacer(minLength: 0)
+                }
+            }
+            .frame(minHeight: 52)
+            let things = items(s)
+            if !things.isEmpty {
+                Text(verbatim: things).font(.headline).foregroundStyle(Theme.ink).lineLimit(2)
+            }
+            if let p = snap.prompt, let line = snap.say(lang.rawValue) {
+                HStack(spacing: 10) {
+                    Image(systemName: DealIcons.prompt(p.slot)).font(.title2.weight(.semibold))
+                    Text(verbatim: line).font(.title3.weight(.bold)).lineLimit(2)
+                }
+                .foregroundStyle(snap.guarded ? Theme.credit : Theme.accent)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 18)
+        .padding(.top, 8)
+        .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+        .animation(.easeInOut(duration: 0.2), value: snap)
+    }
+
+    @ViewBuilder
+    private func who(_ w: DealSnapshot.Who?, lang: Lang) -> some View {
+        if let id = w?.id, let c = model.ledger.customer(id: id) {
+            HStack(spacing: 8) {
+                FaceView(customer: c, lang: lang, size: 44)
+                Text(verbatim: c.firstName(lang)).font(.headline).foregroundStyle(Theme.ink).lineLimit(1)
+            }
+        } else if let name = w?.newName ?? w?.guess, !name.isEmpty {
+            HStack(spacing: 8) {
+                FaceView(name: name, no: model.ledger.nextNumber(), size: 44, ghost: true)
+                Text(verbatim: name).font(.headline).foregroundStyle(Theme.ink).lineLimit(1)
+            }
+        } else {
+            FaceView(name: "?", no: nil, size: 44, ghost: true)
+        }
+    }
+
+    private func items(_ s: DealSnapshot.Slots?) -> String {
+        let lines = (s?.lines ?? []).map { "\(Money.plain($0.qty)) \(model.dishName($0.itemId))" }
+        let things = (s?.items ?? []).map { [$0.qty.map(Money.plain), $0.unit, $0.name].compactMap { $0 }.joined(separator: " ") }
+        return (lines + things).prefix(4).joined(separator: ", ")
+    }
+}
+
+/// The final card (snapshot.ready): tap to save, the x to drop. A guard (large, double, phone) is said plainly on it.
+private struct DealCard: View {
+    @Environment(AppModel.self) private var model
+    let snap: DealSnapshot
+
+    var body: some View {
+        let lang = model.lang
+        let e = snap.entry
+        let kind = e.flatMap { EntryKind(rawValue: $0.type) }
+        let tint = kind.map { Theme.color(for: $0) } ?? Theme.accent
+        let word = kind.map { L10n.t($0 == .credit ? .creditLong : .paymentLong, lang) } ?? L10n.t(.total, lang)
+        Button { Task { await model.dealConfirm() } } label: {
+            CardFrame(tint: tint, dashed: snap.guarded) {
+                VStack(alignment: .leading, spacing: 8) {
+                    KindLine(symbol: kind == .payment ? "indianrupeesign.circle.fill" : kind == .credit ? "basket.fill" : "fork.knife",
+                             word: word, tint: tint)
+                        .padding(.trailing, 52)
+                    WhoLine(customerId: e?.customerId, newName: e?.newCustomer?.name)
+                    AmountLine(amount: e?.amount ?? e?.total, tint: tint)
+                    if snap.guarded, let line = snap.say(lang.rawValue) {
+                        Label { Text(verbatim: line) } icon: { Image(systemName: "exclamationmark.triangle.fill") }
+                            .font(.headline.weight(.bold))
+                            .foregroundStyle(Theme.credit)
+                            .lineLimit(2)
+                    } else if let things = e?.items, !things.isEmpty {
+                        Text(verbatim: things.map(\.name).joined(separator: ", "))
+                            .font(.subheadline.weight(.semibold)).foregroundStyle(Theme.ink).lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
+                    Text(verbatim: model.t(.hfSayOrTap))
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(Theme.inkSoft)
+                        .lineLimit(2)
+                }
+            }
+        }
+        .buttonStyle(PressStyle())
+        .accessibilityHint(Text(verbatim: model.t(.hfSayOrTap)))
+        .overlay(alignment: .topTrailing) { CancelX() }
+    }
+}
+
+/// Deals waiting behind the open one, as small rows; a tap brings one to the front.
+private struct DealWaitingRows: View {
+    @Environment(AppModel.self) private var model
+    let deals: [DealSnapshot.Waiting]
+
+    var body: some View {
+        VStack(spacing: 6) {
+            ForEach(deals.suffix(3)) { w in
+                Button { Task { await model.dealBringBack(w.id) } } label: {
+                    HStack(spacing: 10) {
+                        Text(verbatim: w.who?.name ?? w.who?.newName ?? "?").font(.subheadline.weight(.bold)).lineLimit(1)
+                        Spacer(minLength: 8)
+                        if let a = w.amount, a > 0 { Text(verbatim: Money.inr(a)).font(.subheadline.weight(.heavy)).monospacedDigit() }
+                    }
+                    .foregroundStyle(ActionTint.color(w.kind.flatMap(DealKind.init(rawValue:))))
+                    .padding(.horizontal, 12)
+                    .frame(minHeight: 44)
+                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Theme.paper))
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+}
+
+/// Sentences heard offline, quietly: they are read when the server is back.
+private struct VoiceNotesRow: View {
+    @Environment(AppModel.self) private var model
+    let count: Int
+
+    static let line: [Lang: String] = [
+        .hi: "ऑनलाइन होते ही समझ लूँगा", .mr: "ऑनलाइन झाल्यावर समजेन", .en: "Will understand when online",
+        .bn: "অনলাইন হলে বুঝে নেব", .te: "ఆన్‌లైన్ అయ్యాక అర్థం చేసుకుంటాను", .ta: "ஆன்லைன் ஆனதும் புரிந்துகொள்வேன்",
+        .gu: "ઓનલાઇન થતાં સમજી લઈશ", .kn: "ಆನ್‌ಲೈನ್ ಆದಾಗ ಅರ್ಥ ಮಾಡಿಕೊಳ್ಳುತ್ತೇನೆ", .or: "ଅନଲାଇନ ହେଲେ ବୁଝିବି",
+        .ml: "ഓൺലൈൻ ആകുമ്പോൾ മനസ്സിലാക്കാം", .pa: "ਆਨਲਾਈਨ ਹੋਣ 'ਤੇ ਸਮਝ ਲਵਾਂਗਾ",
+    ]
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "waveform")
+            Text(verbatim: "\(Self.line[model.lang] ?? Self.line[.en] ?? "") · \(count)").lineLimit(1)
+            Spacer(minLength: 0)
+        }
+        .font(.footnote.weight(.semibold))
+        .foregroundStyle(Theme.inkSoft)
     }
 }
