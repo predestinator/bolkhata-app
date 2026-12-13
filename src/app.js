@@ -31,6 +31,7 @@ import { loadPhotos, setPhoto, removePhoto, shrink, exportPhotos, importPhotos }
 import { parseOrder, suggestFromMenu, DEMO_MENU } from './menu.js';
 import { demoState } from './demo.js';
 import * as LIVE from './live.js';
+import * as BOARD from './board.js';
 import * as SPLIT from './split.js';
 import * as O from './orders.js';
 import { sceneHTML, kindHTML } from './stage.js';
@@ -244,12 +245,14 @@ function render() {
   else if (r.name === 'order') v.innerHTML = viewOrder(O.orderById(st, r.a), vague);
   else if (r.name === 'entry') { draft ||= blankDraft(); SPLIT.stopCountdown(); v.innerHTML = viewEntry(draft, pending?.kind === 'entry'); }
   else if (r.name === 'register') { draft ||= blankReg(); SPLIT.stopCountdown(); v.innerHTML = viewRegister(draft, pending?.kind === 'register'); }
-  else { v.innerHTML = viewHome(); view = 'home'; }
+  else { view = 'home'; }
+  // Home is the board (src/board.js, as on iOS): two halves and the talk button, wired to the session and the live stream.
+  if (view === 'home' && !ob) BOARD.mount(v, boardDeps); else { BOARD.unmount(); if (view === 'home') v.innerHTML = viewHome(); }
   document.body.dataset.view = view;
   document.body.dataset.biz = isRestaurant() ? 'restaurant' : 'kirana';
-  if (view === 'home') { stageShow(false); repaintCard(); SPLIT.mount(); LIVE.renderRail(true); }
+  if (view === 'home') { stageShow(false); if (!BOARD.active()) { repaintCard(); SPLIT.mount(); LIVE.renderRail(true); } }
   $$('.dock .nav').forEach((b) => (b.dataset.go === r.name ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current')));
-  mountGreeting(view === 'home' && !ob ? $('#greet') : null);
+  mountGreeting(view === 'home' && !ob && !BOARD.active() ? $('#greet') : null);
   paintMic();
   wire(r);
   syncListening();
@@ -273,7 +276,7 @@ function wire(r) {
   $$('[data-new-entry]', v).forEach((b) => (b.onclick = () => { stash(); draft = blankDraft({ type: b.dataset.newEntry, cat: b.dataset.newEntry === 'payment' ? 'payment' : 'other', customerId: b.dataset.c, back: ['customer', { id: b.dataset.c }] }); pending = { kind: 'entry' }; go('entry'); }));
   $$('[data-remind]', v).forEach((b) => (b.onclick = () => openReminder(cust(b.dataset.remind))));
   $$('[data-photo]', v).forEach((b) => (b.onclick = () => pickPhoto((blob) => setPhoto(b.dataset.photo, blob).then(render))));
-  if (r.name === 'home' && !ob) wireHome();
+  if (r.name === 'home' && !ob) { if (!BOARD.active()) wireHome(); }
   else if (r.name === 'entry') wireEntry();
   else if (r.name === 'dayend') wireDayEnd(r);
   else if (r.name === 'register') wireRegister();
@@ -1038,6 +1041,21 @@ function commitEntry(d, lang, { quiet = false } = {}) {
   SPLIT.say(reply, { kind: 'done', lang, ms: 4000 });
   return speak(reply, lang);
 }
+/** The board's save: a deal the session saved (snapshot.saved) goes through the same path as a card saved by tap. */
+const boardDeps = {
+  commit(entry) {
+    if (!entry || entry.type === 'order' || !(Number(entry.amount) > 0)) return null;
+    const n = st.entries.length;
+    commitEntry({ type: entry.type, amount: entry.amount, items: entry.items || [], raw: entry.raw || '', note: '', customerId: entry.customerId,
+      newName: entry.newCustomer?.name || null, cat: 'other', catManual: false }, entry.lang || L(), { quiet: true });
+    return st.entries.length > n ? st.entries[st.entries.length - 1].id : null;
+  },
+  remove(id) {
+    const i = st.entries.findIndex((e) => e.id === id);
+    if (i >= 0) { st.entries.splice(i, 1); persist(); }
+  },
+  persist,
+};
 async function commitRegister(d, lang) {
   if (!d) return;
   if (!d.name && !d.nameDev) { $('#rName')?.focus(); return speak(t('name', lang) + '?', lang); }
@@ -1521,6 +1539,8 @@ function pauseMic(byOwner = true) {
 }
 /** Home listens unless the owner paused it; another screen listens only when the owner turned it on there. */
 function syncListening() {
+  // The board listens through the live stream itself; the old recognizer stays paused while it is on screen.
+  if (BOARD.active()) { if (started && (listenState === 'on' || engineHeld())) V.pauseContinuous(); return; }
   if (!CONT() || demo || ob) return;
   const home = route().name === 'home';
   if (home) awayOn = false;
@@ -1665,7 +1685,7 @@ function init() {
   document.addEventListener('keydown', (e) => { if (!e.ctrlKey && !e.metaKey) lastInput = 'key'; }, true);
   document.addEventListener('keydown', (e) => {
     if (e.code === 'Space' && !e.target.closest('input,textarea,select,button,summary,a,label,[contenteditable],[role=button]')) {
-      if (obd.open) { e.preventDefault(); obTap(); } else if (!e.target.closest('dialog')) { e.preventDefault(); if (onHome()) toggleListening(); else tapMic(); }
+      if (obd.open) { e.preventDefault(); obTap(); } else if (!e.target.closest('dialog')) { if (BOARD.active()) return; e.preventDefault(); if (onHome()) toggleListening(); else tapMic(); }
     }
     if (e.key === 'Escape' && onHome() && pending && !$('#sheet').open && !obd.open) cancelPending(L(), true);
   });

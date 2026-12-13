@@ -170,10 +170,12 @@ test('QA 1: the prompt language does not flip on replies or short utterances; sw
   assert.equal(x.lang, 'hi', 'below SESSION.switchAt');
   x = s.apply(R({ amount: 95, lang: 'mr' }), { words: 4 });
   assert.equal(x.lang, 'mr'); assert.equal(x.prompt.text, 'रमेश पाटील, ₹95 उधार?');
-  // a language with its own script: one full, sure reading
-  for (const [lang, ok] of [['ta', 'Ramesh Patil, ₹50 கடன்?'], ['bn', 'Ramesh Patil, ₹50 ধার?']]) {
+  // a language with its own script also needs two full, sure readings in a row (clean Hindi once came back as Telugu)
+  for (const [lang, ok] of [['ta', 'Ramesh Patil, ₹60 கடன்?'], ['bn', 'Ramesh Patil, ₹60 ধার?']]) {
     const t = mk().s;
     x = t.apply(R({ whoId: 'c1', kind: 'credit', amount: 50, lang }), { words: 3 });
+    assert.equal(x.lang, 'hi', 'one reading never flips the app');
+    x = t.apply(R({ amount: 60, lang }), { words: 3 });
     assert.equal(x.lang, lang); assert.equal(x.prompt.text, ok);
   }
   // the app's own choice wins, and answers carry the language prompts are in
