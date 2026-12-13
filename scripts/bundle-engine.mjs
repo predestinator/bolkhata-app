@@ -24,7 +24,7 @@ const SRC = path.join(ROOT, 'src');
 const DEFAULT_OUT = path.join(ROOT, 'ios', 'BolKhata', 'Resources', 'engine.js');
 
 // The engine: language understanding, ledger maths, replies, money. DOM modules are refused below.
-export const ENTRY = ['deal.js', 'commands.js', 'parser.js', 'numbers.js', 'lexicon.js', 'translit.js', 'categories.js', 'upi.js', 'ledger.js', 'cash.js', 'calendar.js', 'suggest.js', 'langpolicy.js', 'demo.js', 'context.js'];
+export const ENTRY = ['deal.js', 'commands.js', 'parser.js', 'numbers.js', 'lexicon.js', 'translit.js', 'categories.js', 'upi.js', 'ledger.js', 'cash.js', 'calendar.js', 'suggest.js', 'langpolicy.js', 'demo.js', 'context.js', 'session.js', 'priors.js'];
 const DOM_MODULES = new Set(['app.js', 'ui.js', 'views.js', 'stage.js', 'store.js', 'photos.js', 'voice.js', 'stt.js', 'ondevice.js', 'sound.js', 'morph.js', 'onboard.js', 'icons.js', 'i18n.js', 'ai.js']);
 
 const IDENT = /^[A-Za-z_$][\w$]*$/;
