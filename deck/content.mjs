@@ -20,8 +20,8 @@ export const COLORS = {
 export const SHOT = { w: 1206, h: 2622 };
 export const SHOTS = {
   asks: { file: 'img/board-asks-amount.png', alt: 'The top half: Ramesh with a credit arrow and an empty amount box, and the question "Ramesh Patil, how much?"' },
-  ready: { file: 'img/card-ready.png', alt: 'The final card: Ramesh Patil, 200 rupees shown as a 200 note, and "Say yes or tap the card to save. No clears it."' },
-  saved: { file: 'img/saved.png', alt: 'Saved: a green tick on top; the card shows Ramesh Patil, 500 rupees, now due 715 rupees, and an Undo button.' },
+  ready: { file: 'img/answer-and-card.png', alt: 'Top: today\'s totals as two big numbers with arrows. Bottom: Meena Deshmukh\'s card, 200 rupees on credit, waiting for yes or a tap.' },
+  board: { file: 'img/board-options.png', alt: 'The board: Imran\'s 500 rupee payment with a green arrow, four customer faces to tap below it, and the round 3D hold button.' },
   who: { file: 'img/board-asks-who.png', alt: 'The top half: 120 rupees as a 100 and a 20 note with a credit arrow, an empty face, and the question "Who?"' },
 };
 
@@ -40,8 +40,8 @@ export const SLIDES = [
     type: 'insight',
     title: 'India’s counters already run on voice.',
     second: 'Apps make them type.',
-    spoken: '“Ramesh ko do sau udhaar likh do”',
-    shot: { ...SHOTS.ready, crop: [0.43, 0.71] },
+    spoken: '“Meena ko do sau udhaar likh do”',
+    shot: { ...SHOTS.ready, crop: [0.465, 0.715] },
     notes: 'The ledger half is known: digital khata apps exist. What is new is that the owner never types.',
   },
   {
@@ -89,7 +89,7 @@ export const SLIDES = [
       'A 3D hold button with haptics: hold to make your voice primary while the mic keeps the context.',
       'Nothing saves on its own.',
     ],
-    shots: [{ ...SHOTS.ready, crop: [0.06, 0.86] }, { ...SHOTS.saved, crop: [0.06, 0.86] }],
+    shots: [{ ...SHOTS.board, crop: [0.06, 0.86] }, { ...SHOTS.ready, crop: [0.06, 0.86] }],
   },
   {
     type: 'numbers',
