@@ -515,7 +515,7 @@ test('helpers: the upstream URL and keyterms that fit a URL', () => {
 const frames = (n, from, size = 3200) => Array.from({ length: n }, (_, i) => pcm(size, (from + i) % 256));
 async function sendAll(c, list) { for (const f of list) c.audio(f); }
 
-test('hold: 2 s pre-roll + the held audio, re-transcribed whole in the most confident language, read with held: true', async () => {
+test('hold: 0.6 s pre-roll + the held audio, re-transcribed whole in the most confident language, read with held: true', async () => {
   const r = await rig();
   try {
     const c = await r.started();
@@ -543,7 +543,7 @@ test('hold: 2 s pre-roll + the held audio, re-transcribed whole in the most conf
     assert.equal(stt.bytes.toString('latin1', 0, 4), 'RIFF');
     assert.equal(stt.bytes.readUInt32LE(24), 16000);
     assert.equal(stt.bytes.readUInt16LE(22), 1);
-    assert.deepEqual(stt.bytes.subarray(44), Buffer.concat([...before.slice(10), ...during]), 'the last 2 s before the press, then the hold');
+    assert.deepEqual(stt.bytes.subarray(44), Buffer.concat([...before.slice(24), ...during]), 'the last 0.6 s before the press, then the hold');
     assert.deepEqual(JSON.parse(stt.keyterms), ['Ramesh Patil', 'रमेश']);
     assert.equal(held.seq, 1, 'the last final in the hold');
     assert.equal(held.text, 'रमेश को तीन सौ उधार');

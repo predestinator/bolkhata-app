@@ -1178,7 +1178,8 @@ const CLOSE = { normal: 1000, away: 1001, upstream: 1011, protocol: 4000, maxDur
  * Held segments (press and hold): a 2 s pre-roll of PCM is always kept; a hold keeps it plus everything until the
  * release, at most maxMs (memory only). Sarvam's REST STT is sent chunks of at most restChunkBytes (29 s of WAV).
  */
-export const HOLD = { prerollBytes: 64000, maxMs: 60000, restChunkBytes: 928000, flushWaitMs: 1500, perSession: 60, textChars: 2000 };
+export const HOLD = { prerollBytes: 19200, // 0.6 s: catches a word begun just before the press without the room's chatter (2 s took in other people at a noisy venue)
+  maxMs: 60000, restChunkBytes: 928000, flushWaitMs: 1500, perSession: 60, textChars: 2000 };
 const PCM_BYTES_PER_MS = 32; // 16 kHz, 16-bit, mono
 
 /** A WAV file (PCM 16-bit, 16 kHz, mono) around raw samples. */
