@@ -60,7 +60,7 @@ import { LANG, LANG_LIST, isLang, fromAiTag } from './src/langs.js';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.txt': 'text/plain; charset=utf-8', '.pptx': 'application/vnd.openxmlformats-officedocument.presentationml.presentation' };
-const PUBLIC = /^\/(index\.html|pay\.html|pay|styles\.css|manifest\.webmanifest|sw\.js|icon\.svg|icons\/[\w.-]+\.png|src\/[\w.-]+\.js|docs\/screenshots\/[\w.-]+\.png|deck|deck\/|deck\/index\.html|deck\/deck\.js|deck\/img\/[\w.-]+\.png|deck\/BolKhata\.pptx)?$/;
+const PUBLIC = /^\/(app|index\.html|pay\.html|pay|styles\.css|manifest\.webmanifest|sw\.js|icon\.svg|icons\/[\w.-]+\.png|src\/[\w.-]+\.js|docs\/screenshots\/[\w.-]+\.png|deck|deck\/|deck\/index\.html|deck\/deck\.js|deck\/img\/[\w.-]+\.png|deck\/BolKhata\.pptx)?$/;
 const WISPR_HOST = 'https://platform-api.wisprflow.ai';
 const SARVAM_HOST = 'https://api.sarvam.ai';
 const GEMINI_HOST = 'https://generativelanguage.googleapis.com';
@@ -629,6 +629,38 @@ export const READ_SCHEMA = {
   propertyOrdering: READ_KEYS,
 };
 
+/**
+ * The Decisions request that settles a reading's closed choices, asked alongside the generateContent reading (which
+ * keeps who, amount and items): `act` (what the words do to the deal on screen) and `kind` (credit or payment).
+ * Gemini's Decisions API answers fixed choices more steadily than free-form output: paid read as credit, and a bare
+ * "haan" read as nothing, were the reading's worst misses.
+ */
+export function readDecisionRequest({ text, held = false, context }) {
+  const open = context?.state?.open;
+  const asked = context?.state?.asked?.slot;
+  const scene = open ? `A deal is open on screen${asked ? ` and the app just asked about: ${asked}` : ''}.` : 'No deal is open on screen.';
+  const input = { type: 'text', text: `A shopkeeper in India is talking to a voice ledger app at the counter. ${scene}${held ? ' The shopkeeper held the talk button for these words.' : ''} `
+    + `What the shopkeeper said (any Indian language or English, often mixed, from speech recognition):\n«${text}»` };
+  const questions = {
+    act: { type: 'choice', instructions: 'What do these words do?',
+      criteria: {
+        deal: 'Start or fill a ledger entry: a customer, an amount, credit or payment, goods.',
+        confirm: 'Say yes to the entry on screen (haan, ha, ok, theek hai, sahi hai, likh do, save, bas).',
+        cancel: 'Say no to it or drop it (nahi, mat likho, cancel, rehne do, galat) without giving a replacement.',
+        correct: 'Replace one part of the entry on screen with something new (nahi, dhai sau; Imran nahi, Ramesh; udhaar nahi, jama).',
+        question: 'Ask something (a balance, who owes, today\'s totals, anything else).',
+        none: 'Not meant for the app, noise, or too unclear to tell.',
+      } },
+    kind: { type: 'choice', instructions: 'Is money going out on credit, or coming in as a payment?',
+      criteria: {
+        credit: 'The shop gives goods or money on credit, to be paid later (udhaar, baaki, likh do, khate mein, le gaya).',
+        payment: 'The customer pays the shop (jama, diye, de gaya, paid, mil gaye, wapas kiye).',
+        none: 'The words do not say.',
+      } },
+  };
+  return { model: DECISION_MODEL, input, questions };
+}
+
 /** generateContent body for one reading; thinking is one of READ_THINKING. */
 export function readRequest({ text, lang, final = true, held = false, context }, { thinking = READ_THINKING[0] } = {}) {
   const { customerList, menu, business, state } = context;
@@ -650,6 +682,27 @@ export function readRequest({ text, lang, final = true, held = false, context },
     generationConfig: { temperature: 0, maxOutputTokens: 600, responseMimeType: 'application/json', responseSchema: READ_SCHEMA,
       ...(thinking ? { thinkingConfig: thinking } : {}) },
   };
+}
+
+/**
+ * A reading with the Decisions answers applied: the kind is the Decisions choice when it names one (credit or payment);
+ * a bare yes or no the reading missed (none, or below 0.5) becomes confirm or cancel. Everything else is the reading's.
+ */
+export function settleWithDecisions(reading, answers) {
+  if (!answers || !reading) return reading;
+  const r = { ...reading };
+  // Only a confident choice (0.6 or more) changes anything.
+  const sure = (a, ids) => { const c = readChoice(a, ids); return c && c.prob >= 0.6 ? c.choice : null; };
+  const act = sure(answers.act, ['deal', 'confirm', 'cancel', 'correct', 'question', 'none']);
+  const kind = sure(answers.kind, ['credit', 'payment', 'none']);
+  if ((kind === 'credit' || kind === 'payment') && (r.intent === 'deal' || r.intent === 'correct' || r.intent === 'register') && r.kind !== 'order' && r.kind !== kind) {
+    r.kind = kind;
+    if (r.intent === 'correct' && r.correct?.slot === 'kind') r.correct = { ...r.correct, value: kind };
+  }
+  if ((act === 'confirm' || act === 'cancel') && (r.intent === 'none' || r.confidence < 0.5) && r.amount == null && !r.whoId && !r.newName) {
+    r.intent = act; r.confidence = Math.max(r.confidence, 0.8);
+  }
+  return r;
 }
 
 /** True when n is (part of) a phone number in the words: 7+ digits inside a run of 10 or more digits. */
@@ -1178,7 +1231,15 @@ const CLOSE = { normal: 1000, away: 1001, upstream: 1011, protocol: 4000, maxDur
  * Held segments (press and hold): a 2 s pre-roll of PCM is always kept; a hold keeps it plus everything until the
  * release, at most maxMs (memory only). Sarvam's REST STT is sent chunks of at most restChunkBytes (29 s of WAV).
  */
-export const HOLD = { prerollBytes: 19200, // 0.6 s: catches a word begun just before the press without the room's chatter (2 s took in other people at a noisy venue)
+/** Root mean square of 16-bit little-endian PCM (0-32767). */
+export function rms16(buf) {
+  const n = Math.floor(buf.length / 2);
+  if (!n) return 0;
+  let sum = 0;
+  for (let i = 0; i < n; i++) { const v = buf.readInt16LE(i * 2); sum += v * v; }
+  return Math.sqrt(sum / n);
+}
+export const HOLD = { silenceRms: 120, prerollBytes: 19200, // 0.6 s: catches a word begun just before the press without the room's chatter (2 s took in other people at a noisy venue)
   maxMs: 60000, restChunkBytes: 928000, flushWaitMs: 1500, perSession: 60, textChars: 2000 };
 const PCM_BYTES_PER_MS = 32; // 16 kHz, 16-bit, mono
 
@@ -1507,6 +1568,13 @@ function streamService(o) {
       const pcm = Buffer.concat(h.frames);
       h.frames = [];
       let text = '', lang = pick.lang, langConfidence = pick.conf, fallback = false;
+      // A hold with no voice in it (RMS under HOLD.silenceRms and no final heard): nothing is sent anywhere. Sarvam once
+      // turned a silent held clip into "haan", which saved a card nobody confirmed.
+      if (pcm.length && rms16(pcm) < HOLD.silenceRms && !h.finals.length) {
+        st.holdSilent = (st.holdSilent || 0) + 1;
+        if (!S.closed) out({ type: 'held', seq: h.lastSeq ?? S.seq, text: '', lang: lang ?? null, langConfidence: null, reading: null, silent: true });
+        return;
+      }
       try {
         if (!pcm.length) throw new Error('no-audio');
         const tr = await o.transcribeHeld(pcm, lang ? LANG[lang].ai : 'unknown', S.keyterms);
@@ -1632,7 +1700,7 @@ export function createServer({ key = process.env.WISPR_API_KEY || '', wisprUrl =
   sarvamKey = String(process.env.SARVAM_API_KEY || '').trim(), sarvamBase = process.env.SARVAM_API_URL || SARVAM_HOST,
   ttsSpeaker = process.env.SARVAM_SPEAKER, ttsLimit = 120, listenLimit = 120, listenPartialLimit = 600, aiWindowMs = 600000,
   ttsCacheEntries = 300, ttsCacheBytes = 20e6, sarvamTimeoutMs = null, logger = log,
-  logReaders = String(process.env.LOG_READERS || '').split(','), githubFetch = fetch,
+  logReaders = String(process.env.LOG_READERS || '').split(','), githubFetch = fetch, readDecisions = process.env.READ_DECISIONS !== '0',
   geminiKey = String(process.env.GEMINI_API_KEY || '').trim(), geminiBase = process.env.GEMINI_API_URL || GEMINI_HOST,
   langLimit = 240, understandLimit = 600, decideTimeoutMs = 2500, geminiTimeoutMs = 15000, askLimit = 60, askTimeoutMs = 15000,
   parseLimit = 300, parseTimeoutMs = 6000, readLimit = 300, readTimeoutMs = 6000, readModels = READ_MODELS,
@@ -1764,6 +1832,9 @@ export function createServer({ key = process.env.WISPR_API_KEY || '', wisprUrl =
    */
   async function readUtterance(input, { signal = null, ms = timeouts.read } = {}) {
     const t0 = performance.now();
+    // The Decisions API settles the closed choices in parallel (readDecisionRequest); a late or failed answer is ignored.
+    const decided = readDecisions && input.final !== false && (input.text || '').trim()
+      ? decide(readDecisionRequest(input)).then((d) => d.answers, () => null) : Promise.resolve(null);
     const plan = readPick ? [readPick] : [];
     for (const model of readModels) for (const thinking of READ_THINKING) {
       if (!(readPick && readPick.model === model && readPick.thinking === thinking)) plan.push({ model, thinking });
@@ -1790,7 +1861,11 @@ export function createServer({ key = process.env.WISPR_API_KEY || '', wisprUrl =
     const raw = (j?.candidates?.[0]?.content?.parts || []).filter((x) => !x?.thought).map((x) => (typeof x?.text === 'string' ? x.text : '')).join('');
     let out; try { out = JSON.parse(raw); } catch { throw new UpstreamError(200, { error: { code: 'bad-output' } }); }
     if (!out || typeof out !== 'object' || Array.isArray(out)) throw new UpstreamError(200, { error: { code: 'bad-output' } });
-    return { ...readReading(out, input), ms: Math.round(performance.now() - t0), tries, model: used.model };
+    const got = { ...readReading(out, input), tries, model: used.model };
+    const answers = await Promise.race([decided, new Promise((r) => setTimeout(() => r(null), 300))]);
+    got.reading = settleWithDecisions(got.reading, answers);
+    if (answers) got.decided = true;
+    return { ...got, ms: Math.round(performance.now() - t0) };
   }
 
   /** Reads a multipart upload with an `audio` file of at most max bytes: { form, bytes, kind } or { status, error }. */
@@ -2111,7 +2186,9 @@ export function createServer({ key = process.env.WISPR_API_KEY || '', wisprUrl =
       // /deck is the competition deck (deck/index.html); the trailing slash keeps its relative img/ and deck.js paths working.
       if (url.pathname === '/deck') return send(301, undefined, 'text/plain; charset=utf-8', { Location: `/deck/${url.search}` });
       // /pay is the customer-facing UPI pay page that reminders link to (pay.html).
-      const file = path.join(ROOT, url.pathname === '/' ? 'index.html' : url.pathname === '/pay' ? 'pay.html' : url.pathname === '/deck/' ? 'deck/index.html' : url.pathname);
+      // '/' is the submission page (site/index.html: the iPhone app's screens, the deck, the repository); the web build of the
+      // app is at /app (same index.html; its relative asset paths resolve from /).
+      const file = path.join(ROOT, url.pathname === '/' ? 'site/index.html' : url.pathname === '/app' ? 'index.html' : url.pathname === '/pay' ? 'pay.html' : url.pathname === '/deck/' ? 'deck/index.html' : url.pathname);
       let info;
       try { info = url.pathname === '/sw.js' ? await swInfo() : await fileInfo(file); } catch { return send(404, 'not found', 'text/plain; charset=utf-8'); }
       // HTML, the service worker and the deck revalidate every time so updates land; everything else is versioned by the SW cache.

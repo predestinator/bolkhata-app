@@ -55,7 +55,7 @@ export function mount(root, deps) {
   unmount();
   root.innerHTML = `<section class="b9" id="b9">
   <div class="b9-top" id="b9Top">
-    <svg class="b9-line" id="b9Line" viewBox="0 0 320 40" preserveAspectRatio="none" aria-hidden="true"><path id="b9Wave" d="M0 20 H320"/></svg>
+    <svg class="b9-line" id="b9Line" viewBox="0 0 320 40" preserveAspectRatio="none" fill="none" stroke="currentColor" aria-hidden="true"><path id="b9Wave" d="M0 20 H320"/></svg>
     <div class="b9-face" id="b9Face" aria-live="polite"></div>
   </div>
   <div class="b9-bottom" id="b9Bottom" aria-live="polite"></div>
@@ -333,7 +333,9 @@ const initial = (name) => esc(String(name || '?').trim().charAt(0).toUpperCase()
 const nameOfSlot = (who) => who.name || who.newName || who.guess || null;
 const sureCls = (slot) => (slot.locked ? '' : ' unsure');
 
-function faceHTML(name, cls = '') { return `<span class="b9-disc${cls}" aria-hidden="true">${initial(name)}</span>`; }
+// a face is a coloured disc with the first letter; the hue comes from the name, so a person keeps their colour
+const hueOf = (name) => { let h = 0; for (const ch of String(name || '')) h = (h * 31 + ch.codePointAt(0)) % 360; return h; };
+function faceHTML(name, cls = '') { return `<span class="b9-disc${cls}" style="--fh:${hueOf(name)}" aria-hidden="true">${initial(name)}</span>`; }
 
 function slotsHTML(s, lang) {
   const who = s.slots.who, kind = s.slots.kind, amt = s.slots.amount;
@@ -353,7 +355,7 @@ function optionsHTML(s, lang) {
   const who = o.who.map((c) => `<button class="b9-opt b9-opt-who" data-slot="who" data-v="${esc(c.id)}"${s.slots.who.id === c.id ? ' aria-pressed="true"' : ''}>${faceHTML(c.name)}<span>${esc(c.name)}</span></button>`).join('');
   const kind = o.kind.filter((k) => k !== 'order').map((k) => `<button class="b9-opt b9-opt-kind k9-${k}" data-slot="kind" data-v="${k}"${s.slots.kind.value === k ? ' aria-pressed="true"' : ''}>${icon(KIND_IC[k])}<span>${esc(kindWord(k, lang))}</span></button>`).join('');
   const amount = o.amount.map((a) => `<button class="b9-opt b9-opt-amt" data-slot="amount" data-v="${a}"${s.slots.amount.value === a ? ' aria-pressed="true"' : ''}>${esc(K.inr(a))}</button>`).join('');
-  return `<div class="b9-opts">${who ? `<div class="b9-row">${who}</div>` : ''}<div class="b9-row">${kind}${amount}</div></div>`;
+  return `<div class="b9-opts">${who ? `<div class="b9-row">${who}</div>` : ''}${kind ? `<div class="b9-row b9-kinds">${kind}</div>` : ''}${amount ? `<div class="b9-row">${amount}</div>` : ''}</div>`;
 }
 
 function answerHTML(a, lang) {

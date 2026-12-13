@@ -36,7 +36,7 @@ function fakeGemini() {
 async function rig(opts = {}) {
   const up = fakeGemini(), upBase = await listen(up);
   const lines = [];
-  const srv = createServer({ key: '', sarvamKey: '', geminiKey: KEY, geminiBase: upBase, logger: (o) => lines.push(JSON.stringify(o)), ...opts });
+  const srv = createServer({ key: '', sarvamKey: '', geminiKey: KEY, geminiBase: upBase, logger: (o) => lines.push(JSON.stringify(o)), readDecisions: false, ...opts });
   const base = await listen(srv);
   const read = (body, headers = {}) => fetch(base + '/api/read', { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers },
     body: typeof body === 'string' ? body : JSON.stringify(body) });
@@ -212,4 +212,20 @@ test('logs carry counts and the intent, never the words, names or the key', asyn
       assert.doesNotMatch(l, /रमेश|Ramesh|Imran|चावल|कितने/);
     }
   } finally { r.close(); }
+});
+
+test('Decisions settle the closed choices: a confident kind wins; a missed bare yes or no becomes confirm or cancel', async () => {
+  const { settleWithDecisions, readDecisionRequest } = await import('../server.js');
+  const ch = (choice, p = 0.9) => ({ type: 'choice', choice, probabilities: { [choice]: p } });
+  const deal = { intent: 'deal', kind: 'credit', whoId: 'c3', newName: null, amount: 500, items: [], lines: [], correct: null, confidence: 0.9 };
+  assert.equal(settleWithDecisions(deal, { act: ch('deal'), kind: ch('payment') }).kind, 'payment');
+  assert.equal(settleWithDecisions(deal, { act: ch('deal'), kind: ch('payment', 0.5) }).kind, 'credit', 'unsure: the reading stands');
+  assert.equal(settleWithDecisions(deal, { kind: ch('none') }).kind, 'credit');
+  const none = { intent: 'none', kind: null, whoId: null, newName: null, amount: null, items: [], lines: [], correct: null, confidence: 0.3 };
+  assert.equal(settleWithDecisions(none, { act: ch('confirm') }).intent, 'confirm');
+  assert.equal(settleWithDecisions(none, { act: ch('cancel') }).intent, 'cancel');
+  assert.equal(settleWithDecisions(none, null), none);
+  const req = readDecisionRequest({ text: 'imran ne paanch sau diye', context: { state: { open: { who: 'c3' }, asked: { slot: 'amount' } } } });
+  assert.equal(req.model, 'gemini-decision-1'); assert.ok(req.questions.act && req.questions.kind);
+  assert.match(req.input.text, /asked about: amount/);
 });
