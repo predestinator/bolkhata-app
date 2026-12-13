@@ -68,13 +68,15 @@ enum TopFace: Hashable, Sendable {
         var restaurant = false
         /// A printed card waits below with its undo.
         var savedJustNow = false
+        /// v9k: the board has choices to tap; a ready ticket keeps them on top so a wrong value can still be changed.
+        var hasOptions = false
     }
 
     static func choose(_ i: Inputs) -> TopFace {
         if let id = i.askAgain { return .askAgain(id) }
         if i.asking { return .asking }
         if let r = i.reply, i.dealState == "answer" { return .answer(r) }
-        if i.ready { return .idle }
+        if i.ready { return i.hasOptions ? .ticket : .idle }
         if i.hasDeal { return .ticket }
         if i.busy { return i.restaurant ? .hearing : .ticket }
         if i.savedJustNow { return .saved }
@@ -628,5 +630,222 @@ private struct BuildItems: View {
             }
             categories = found
         }
+    }
+}
+
+// MARK: - v9k: the board's choices (tap to set a slot)
+
+/// One choice on the board, as the slot and value sent to sessionTap.
+enum DealPick: Equatable, Sendable {
+    case who(String)
+    case kind(String)
+    case amount(Double)
+
+    var slot: String {
+        switch self {
+        case .who: "who"
+        case .kind: "kind"
+        case .amount: "amount"
+        }
+    }
+
+    /// Whether this choice is the value the slot holds now.
+    func chosen(in snap: DealSnapshot) -> Bool {
+        switch self {
+        case .who(let id): snap.isChosen(who: id)
+        case .kind(let k): snap.isChosen(kind: k)
+        case .amount(let a): snap.isChosen(amount: a)
+        }
+    }
+
+    /// The rows of choices, most useful first: the slot being asked, then slots not locked yet, then locked ones (they
+    /// can still be changed by a tap). Only slots that have something to offer.
+    static func rows(_ snap: DealSnapshot, _ o: DealSnapshot.Options) -> [String] {
+        let s = snap.slots
+        let has: [String: Bool] = ["who": !o.faces.isEmpty, "kind": !o.kinds.isEmpty, "amount": !o.amounts.isEmpty]
+        let locked: [String: Bool] = ["who": s?.who?.locked == true, "kind": s?.kind?.locked == true,
+                                      "amount": s?.amount?.locked == true]
+        let base = ["who", "kind", "amount"].filter { has[$0] == true }
+        let asking = snap.asking
+        return base.sorted { a, b in
+            let ra = a == asking ? 0 : (locked[a] == true ? 2 : 1)
+            let rb = b == asking ? 0 : (locked[b] == true ? 2 : 1)
+            if ra != rb { return ra < rb }
+            return (base.firstIndex(of: a) ?? 0) < (base.firstIndex(of: b) ?? 0)
+        }
+    }
+
+    /// The pictogram for a kind on the board, from the shop's side: goods on credit go out, a payment comes in.
+    static func symbol(_ kind: DealKind?) -> String {
+        switch kind {
+        case .credit: "arrow.up.right"
+        case .payment: "arrow.down.left"
+        case .order: "fork.knife"
+        default: "arrow.left.arrow.right"
+        }
+    }
+}
+
+/// The choices under the forming ticket: faces, the kinds as two big pictograms, the amounts as big numbers. The value
+/// the slot holds is filled; the others are outlined. A tap sets the slot. As many rows as fit, most useful first.
+struct DealChoices: View {
+    @Environment(AppModel.self) private var model
+    let snap: DealSnapshot
+    let options: DealSnapshot.Options
+    @State private var taps = 0
+
+    var body: some View {
+        let rows = DealPick.rows(snap, options)
+        let hapticsOn = model.profile.haptics
+        ViewThatFits(in: .vertical) {
+            stack(Array(rows.prefix(3)))
+            stack(Array(rows.prefix(2)))
+            stack(Array(rows.prefix(1)))
+        }
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .sensoryFeedback(.selection, trigger: taps) { _, _ in hapticsOn }
+    }
+
+    private func stack(_ rows: [String]) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            ForEach(rows, id: \.self) { row($0) }
+        }
+    }
+
+    @ViewBuilder
+    private func row(_ slot: String) -> some View {
+        switch slot {
+        case "who":
+            HStack(alignment: .top, spacing: 8) {
+                ForEach(options.faces) { f in
+                    FaceChoice(face: f, chosen: DealPick.who(f.id).chosen(in: snap)) { pick(.who(f.id)) }
+                }
+            }
+        case "kind":
+            HStack(spacing: 12) {
+                ForEach(options.kinds, id: \.self) { k in
+                    KindChoice(kind: k, chosen: DealPick.kind(k).chosen(in: snap)) { pick(.kind(k)) }
+                }
+            }
+        default:
+            HStack(spacing: 10) {
+                ForEach(options.amounts, id: \.self) { a in
+                    AmountChoice(amount: a, chosen: DealPick.amount(a).chosen(in: snap)) { pick(.amount(a)) }
+                }
+            }
+        }
+    }
+
+    private func pick(_ p: DealPick) {
+        taps += 1
+        let m = model
+        Task {
+            switch p {
+            case .who(let id): await m.dealTap(p.slot, id)
+            case .kind(let k): await m.dealTap(p.slot, k)
+            case .amount(let a): await m.dealTap(p.slot, a)
+            }
+        }
+    }
+}
+
+/// A face to pick: the round face with its first letter (or photo) and the name under it.
+private struct FaceChoice: View {
+    @Environment(AppModel.self) private var model
+    let face: DealSnapshot.Options.Face
+    let chosen: Bool
+    let action: () -> Void
+
+    static let size: CGFloat = 60
+
+    var body: some View {
+        let lang = model.lang
+        let c = model.ledger.customer(id: face.id)
+        let name = c?.firstName(lang) ?? face.name ?? "?"
+        Button(action: action) {
+            VStack(spacing: 4) {
+                Group {
+                    if let c {
+                        FaceView(customer: c, lang: lang, size: Self.size)
+                    } else {
+                        FaceView(name: name, no: face.no, size: Self.size)
+                    }
+                }
+                .padding(4)
+                .overlay {
+                    Circle().strokeBorder(chosen ? Theme.accent : Theme.line, lineWidth: chosen ? 4 : 2)
+                }
+                Text(verbatim: name)
+                    .font(.system(size: 18, weight: chosen ? .heavy : .semibold))
+                    .foregroundStyle(chosen ? Theme.accent : Theme.ink)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+            }
+            .frame(maxWidth: .infinity)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(PressStyle())
+        .accessibilityLabel(Text(verbatim: c?.displayName(lang) ?? name))
+        .accessibilityAddTraits(chosen ? .isSelected : [])
+    }
+}
+
+/// A kind to pick: a big pictogram in the kind's colour, its one word under it.
+private struct KindChoice: View {
+    @Environment(AppModel.self) private var model
+    let kind: String
+    let chosen: Bool
+    let action: () -> Void
+
+    var body: some View {
+        let lang = model.lang
+        let k = DealKind(rawValue: kind)
+        let tint = k == .order ? Theme.accent : ActionTint.color(k)
+        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+        Button(action: action) {
+            HStack(spacing: 10) {
+                Image(systemName: DealPick.symbol(k))
+                    .font(.system(size: 34, weight: .bold))
+                Text(verbatim: KindChip.word(k, lang))
+                    .font(.system(size: 22, weight: .bold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+            }
+            .foregroundStyle(chosen ? Theme.onAccent : tint)
+            .frame(maxWidth: .infinity, minHeight: 64)
+            .background { shape.fill(chosen ? tint : Color.clear) }
+            .overlay { shape.strokeBorder(tint, lineWidth: chosen ? 0 : 2.5) }
+            .contentShape(shape)
+        }
+        .buttonStyle(PressStyle())
+        .accessibilityLabel(Text(verbatim: KindChip.word(k, lang)))
+        .accessibilityAddTraits(chosen ? .isSelected : [])
+    }
+}
+
+/// An amount to pick, as a big rupee number.
+private struct AmountChoice: View {
+    let amount: Double
+    let chosen: Bool
+    let action: () -> Void
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+        Button(action: action) {
+            Text(verbatim: Money.inr(amount))
+                .font(.system(size: 36, weight: .heavy, design: .rounded))
+                .monospacedDigit()
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
+                .foregroundStyle(chosen ? Theme.onAccent : Theme.accent)
+                .padding(.horizontal, 10)
+                .frame(maxWidth: .infinity, minHeight: 64)
+                .background { shape.fill(chosen ? Theme.accent : Color.clear) }
+                .overlay { shape.strokeBorder(Theme.accent, lineWidth: chosen ? 0 : 2.5) }
+                .contentShape(shape)
+        }
+        .buttonStyle(PressStyle())
+        .accessibilityLabel(Text(verbatim: Money.inr(amount)))
+        .accessibilityAddTraits(chosen ? .isSelected : [])
     }
 }
