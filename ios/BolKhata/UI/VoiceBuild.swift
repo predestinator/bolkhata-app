@@ -1,0 +1,585 @@
+import SwiftUI
+
+// v9 home: "your voice builds the ticket". Everything here is drawn from the app model's listening state, the deal
+// snapshot and its slots only; no deal rule lives in a view.
+
+// MARK: - The microphone's level
+
+/// The live microphone level, 0...1, when the app model publishes one as `micLevel`. A stored `micLevel: Double` on
+/// AppModel satisfies the requirement and wins over the default here; until it exists the default says "not known"
+/// (-1) and the voice line follows the listening state alone.
+@MainActor
+protocol MicLevelReading {
+    var micLevel: Double { get }
+}
+
+extension MicLevelReading {
+    var micLevel: Double { -1 }
+}
+
+extension AppModel: MicLevelReading {}
+
+enum VoiceState {
+    /// Listening, or (screenshots, which never open the microphone) drawn as it looks when listening.
+    @MainActor
+    static func listening(_ model: AppModel) -> Bool { model.handsFree == .on || model.quiet }
+
+    /// The microphone level, or -1 while the model does not publish one. Read through the protocol so the model's own
+    /// property is used once it exists.
+    @MainActor
+    static func level(_ reader: some MicLevelReading) -> Double { reader.micLevel }
+
+    /// What the top half says to VoiceOver about listening.
+    @MainActor
+    static func spoken(_ model: AppModel) -> String {
+        if model.capturing { return model.t(.listening) }
+        if model.working || model.asking { return model.t(.thinking) }
+        return model.t(listening(model) ? .hfListening : .hfPaused)
+    }
+}
+
+// MARK: - The voice line (the one status on the screen)
+
+/// A line along the top edge that moves with the voice: it follows the microphone while the owner speaks and rests as a
+/// faint, slow ripple in silence. Paused, it lies flat and dashed after a crossed-out microphone and the words to resume.
+/// Today's count sits at its end.
+struct VoiceLine: View {
+    @Environment(AppModel.self) private var model
+    let todayCount: Int
+
+    var body: some View {
+        let live = VoiceState.listening(model)
+        HStack(spacing: 10) {
+            if !live {
+                Image(systemName: "mic.slash")
+                    .font(.headline)
+                Text(verbatim: model.t(.hfPaused))
+                    .font(.subheadline.weight(.semibold))
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .layoutPriority(1)
+            }
+            VoiceWave(live: live)
+                .frame(maxWidth: .infinity)
+                .frame(height: 30)
+            LangNoteView(note: model.live.note)
+            TodayCounter(count: todayCount)
+        }
+        .foregroundStyle(live ? Theme.accent : Theme.inkSoft)
+        .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+        .padding(.horizontal, 18)
+        .frame(minHeight: 48)
+        .allowsHitTesting(false)
+    }
+}
+
+private struct VoiceWave: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let live: Bool
+
+    var body: some View {
+        let level = VoiceState.level(model)
+        let hearing = model.capturing
+        let busy = model.working || model.asking
+        if live {
+            TimelineView(.animation(minimumInterval: 1.0 / 60, paused: reduceMotion)) { context in
+                let t = reduceMotion ? 0 : context.date.timeIntervalSinceReferenceDate
+                let amp = Self.amplitude(level: level, hearing: hearing, busy: busy, t: t)
+                WaveShape(phase: t * 2.6, amplitude: amp)
+                    .stroke(Theme.accent, style: StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round))
+                    .animation(.easeOut(duration: 0.09), value: amp)
+            }
+            .accessibilityHidden(true)
+        } else {
+            WaveShape(phase: 0, amplitude: 0)
+                .stroke(Theme.inkSoft.opacity(0.5), style: StrokeStyle(lineWidth: 2, lineCap: .round, dash: [4, 6]))
+                .accessibilityHidden(true)
+        }
+    }
+
+    /// The real level when known (never quite flat, so a listening line still breathes); otherwise a steady sway
+    /// while a sentence comes in, a slower one while it is read, and a faint ripple in silence.
+    nonisolated static func amplitude(level: Double, hearing: Bool, busy: Bool, t: Double) -> Double {
+        if level >= 0 { return max(0.06, min(1, level)) }
+        if hearing { return 0.34 + 0.18 * sin(t * 6.5) }
+        if busy { return 0.14 + 0.06 * sin(t * 2.2) }
+        return 0.06
+    }
+}
+
+/// Two sine waves under an envelope that is zero at both ends, so the line always meets its edges calmly.
+private struct WaveShape: Shape {
+    var phase: Double
+    var amplitude: Double
+
+    nonisolated var animatableData: Double {
+        get { amplitude }
+        set { amplitude = newValue }
+    }
+
+    nonisolated func path(in rect: CGRect) -> Path {
+        var p = Path()
+        let w = max(1, rect.width), mid = rect.midY, half = rect.height / 2
+        p.move(to: CGPoint(x: rect.minX, y: mid))
+        var x: CGFloat = 0
+        while x <= w {
+            let u = Double(x / w)
+            let envelope = sin(.pi * u)
+            let wave = 0.62 * sin(u * 2 * .pi * 3 + phase) + 0.38 * sin(u * 2 * .pi * 5.3 - phase * 1.4)
+            p.addLine(to: CGPoint(x: rect.minX + x, y: mid - CGFloat(amplitude * envelope * wave) * half))
+            x += 2
+        }
+        return p
+    }
+}
+
+/// Entries saved today; it ticks up as a saved ticket slides into it.
+struct TodayCounter: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let count: Int
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Image(systemName: "ticket.fill")
+                .font(.subheadline)
+            Text(verbatim: "\(count)")
+                .font(.headline.weight(.heavy))
+                .monospacedDigit()
+                .contentTransition(.numericText(value: Double(count)))
+        }
+        .foregroundStyle(Theme.ink)
+        .modifier(PulseOnce(trigger: count, to: 1.25))
+        .animation(.snappy(duration: reduceMotion ? 0.1 : 0.3), value: count)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(verbatim: "\(model.t(.today)) \(count)"))
+    }
+}
+
+// MARK: - Motion pieces
+
+/// A soft light passing over something still being worked out. No spinner, no words; with Reduce Motion it is only
+/// dimmed.
+struct Shimmer: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    var active: Bool
+
+    func body(content: Content) -> some View {
+        if !active {
+            content
+        } else if reduceMotion {
+            content.opacity(0.55)
+        } else {
+            content
+                .opacity(0.7)
+                .overlay {
+                    TimelineView(.animation(minimumInterval: 1.0 / 30)) { context in
+                        GeometryReader { geo in
+                            let band = max(36, geo.size.width * 0.6)
+                            let cycle = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.3) / 1.3
+                            LinearGradient(colors: [.clear, Theme.paper.opacity(0.9), .clear], startPoint: .leading, endPoint: .trailing)
+                                .frame(width: band, height: geo.size.height)
+                                .offset(x: -band + (geo.size.width + band) * cycle)
+                        }
+                    }
+                    .allowsHitTesting(false)
+                }
+                .mask(content)
+        }
+    }
+}
+
+/// Slow breathing for the slot the app needs; still with Reduce Motion.
+struct Breathing: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    var active: Bool
+
+    func body(content: Content) -> some View {
+        if active && !reduceMotion {
+            content.phaseAnimator([0.4, 1.0]) { view, phase in view.opacity(phase) } animation: { _ in .easeInOut(duration: 1.5) }
+        } else {
+            content
+        }
+    }
+}
+
+/// One quick swell and settle each time `trigger` changes: a slot locking, a question asked, the count going up.
+struct PulseOnce<T: Equatable>: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    var trigger: T
+    var to: Double = 1.14
+
+    func body(content: Content) -> some View {
+        if reduceMotion {
+            content
+        } else {
+            content.keyframeAnimator(initialValue: 1.0, trigger: trigger) { view, scale in
+                view.scaleEffect(scale)
+            } keyframes: { _ in
+                KeyframeTrack(\.self) {
+                    SpringKeyframe(to, duration: 0.12, spring: .snappy)
+                    SpringKeyframe(1.0, duration: 0.24, spring: .bouncy)
+                }
+            }
+        }
+    }
+}
+
+/// The ticket travels from the top half to the bottom when it is ready (one quick move); with Reduce Motion it fades.
+struct TicketTravel: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let space: Namespace.ID
+
+    static let id = "deal-ticket"
+
+    func body(content: Content) -> some View {
+        if reduceMotion {
+            content
+        } else {
+            content.matchedGeometryEffect(id: Self.id, in: space)
+        }
+    }
+}
+
+// MARK: - The ticket being built
+
+/// How a slot looks right now.
+enum SlotLook: Equatable {
+    /// Nothing yet, nothing in flight: a faint outline.
+    case empty
+    /// Being worked out with nothing to show yet: a shimmer in place.
+    case forming
+    /// The slot the app needs: a dashed outline with its picture, breathing.
+    case missing
+    /// A value read but not locked while the sentence is still being read: shown under the shimmer.
+    case guess
+    /// Shown plainly (locked, or the reading has finished).
+    case shown
+
+    static func of(has: Bool, locked: Bool, slot: String, asking: String?, busy: Bool) -> SlotLook {
+        if has { return locked || !busy ? .shown : .guess }
+        if asking == slot { return .missing }
+        return busy ? .forming : .empty
+    }
+}
+
+enum KindArrow {
+    /// The face is on the left of the ticket: goods on credit go to it, a payment comes from it.
+    static func symbol(_ kind: DealKind?) -> String {
+        switch kind {
+        case .credit: "arrow.left"
+        case .payment: "arrow.right"
+        case .order: "fork.knife"
+        default: "arrow.left.arrow.right"
+        }
+    }
+
+    static func symbol(_ kind: EntryKind?) -> String {
+        switch kind {
+        case .credit: "arrow.left"
+        case .payment: "arrow.right"
+        case nil: "fork.knife"
+        }
+    }
+}
+
+/// The deal as a paper ticket that fills in while the owner speaks: the face pops in, the arrow slides, the notes stack
+/// one by one, the items appear as pictures. A missing slot is a dashed outline that breathes; the one asked about
+/// swells once when the question comes.
+struct TicketBuild: View {
+    @Environment(AppModel.self) private var model
+    let snap: DealSnapshot?
+
+    var body: some View {
+        let s = snap?.slots
+        let busy = model.capturing || model.working
+        let asking = snap?.asking
+        let askKey = snap?.prompt.map { "\($0.slot)|\($0.text ?? "")" } ?? ""
+        let kind = s?.kind?.value.flatMap(DealKind.init(rawValue:))
+        let tint = ActionTint.color(kind)
+        let w = s?.who
+        let hasWho = w?.id != nil || !(w?.newName ?? w?.guess ?? "").isEmpty
+        let amount = s?.amount?.value ?? 0
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .top, spacing: 14) {
+                WhoPiece(who: w, look: SlotLook.of(has: hasWho, locked: w?.locked == true, slot: "who", asking: asking, busy: busy),
+                         locked: w?.locked == true, askKey: askKey)
+                KindPiece(kind: kind, look: SlotLook.of(has: kind != nil, locked: s?.kind?.locked == true, slot: "kind", asking: asking,
+                                                        busy: busy),
+                          locked: s?.kind?.locked == true, askKey: askKey)
+                AmountPiece(amount: amount, tint: tint,
+                            look: SlotLook.of(has: amount > 0, locked: s?.amount?.locked == true, slot: "amount", asking: asking, busy: busy),
+                            locked: s?.amount?.locked == true, askKey: askKey)
+                Spacer(minLength: 0)
+            }
+            if !(s?.items ?? []).isEmpty || !(s?.lines ?? []).isEmpty {
+                BuildItems(items: s?.items ?? [], lines: s?.lines ?? [], kind: kind)
+            }
+        }
+        .padding(.leading, 30)
+        .padding(.trailing, 14)
+        .padding(.vertical, 14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background {
+            TicketShape().fill(Theme.paper).shadow(color: .black.opacity(0.10), radius: 6, y: 2)
+        }
+        .overlay(alignment: .leading) {
+            RoundedRectangle(cornerRadius: 3, style: .continuous)
+                .fill(kind == nil ? Theme.line : tint)
+                .frame(width: 6)
+                .padding(.vertical, 20)
+                .padding(.leading, 14)
+                .accessibilityHidden(true)
+        }
+        .animation(.snappy(duration: 0.22), value: snap)
+        .accessibilityElement(children: .contain)
+    }
+}
+
+/// An outline in a slot's place: dashed, with the slot's picture.
+private struct SlotOutline<S: InsettableShape>: View {
+    let shape: S
+    let symbol: String
+    let width: CGFloat
+    let height: CGFloat
+    var strong = false
+
+    var body: some View {
+        shape
+            .strokeBorder(strong ? Theme.accent : Theme.inkSoft.opacity(0.45), style: StrokeStyle(lineWidth: 2, dash: [6, 5]))
+            .overlay {
+                Image(systemName: symbol)
+                    .font(.title3.weight(.semibold))
+                    .foregroundStyle(strong ? Theme.accent : Theme.inkSoft.opacity(0.6))
+            }
+            .frame(width: width, height: height)
+    }
+}
+
+private struct WhoPiece: View {
+    @Environment(AppModel.self) private var model
+    let who: DealSnapshot.Who?
+    let look: SlotLook
+    let locked: Bool
+    let askKey: String
+
+    var body: some View {
+        let lang = model.lang
+        let c = who?.id.flatMap { model.ledger.customer(id: $0) }
+        let name = c?.firstName(lang) ?? who?.newName ?? who?.guess
+        VStack(spacing: 4) {
+            switch look {
+            case .shown, .guess:
+                Group {
+                    if let c {
+                        FaceView(customer: c, lang: lang, size: 56)
+                    } else {
+                        FaceView(name: name ?? "?", no: model.ledger.nextNumber(), size: 56, ghost: true)
+                    }
+                }
+                .modifier(Shimmer(active: look == .guess))
+                .modifier(PulseOnce(trigger: locked))
+                .transition(.scale(scale: 0.4).combined(with: .opacity))
+                if let name, !name.isEmpty {
+                    Text(verbatim: name)
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(Theme.ink)
+                        .multilineTextAlignment(.center)
+                        .lineLimit(2)
+                        .lineSpacing(lang.extraLineSpacing)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            case .missing:
+                SlotOutline(shape: Circle(), symbol: "person.fill", width: 56, height: 56, strong: true)
+                    .modifier(Breathing(active: true))
+                    .modifier(PulseOnce(trigger: askKey, to: 1.18))
+                    .transition(.opacity)
+            case .forming:
+                Circle().fill(Theme.line).frame(width: 56, height: 56)
+                    .modifier(Shimmer(active: true))
+                    .transition(.opacity)
+            case .empty:
+                SlotOutline(shape: Circle(), symbol: "person.fill", width: 56, height: 56)
+                    .transition(.opacity)
+            }
+        }
+        .frame(width: 84)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(verbatim: c?.displayName(lang) ?? name ?? model.t(.cardWho)))
+    }
+}
+
+private struct KindPiece: View {
+    @Environment(AppModel.self) private var model
+    let kind: DealKind?
+    let look: SlotLook
+    let locked: Bool
+    let askKey: String
+
+    var body: some View {
+        let lang = model.lang
+        let tint = ActionTint.color(kind)
+        VStack(spacing: 4) {
+            switch look {
+            case .shown, .guess:
+                Image(systemName: KindArrow.symbol(kind))
+                    .font(.system(size: 30, weight: .bold))
+                    .foregroundStyle(tint)
+                    .frame(width: 44, height: 56)
+                    .modifier(Shimmer(active: look == .guess))
+                    .modifier(PulseOnce(trigger: locked))
+                    .id(kind)
+                    .transition(.push(from: kind == .payment ? .leading : .trailing))
+                Text(verbatim: KindChip.word(kind, lang))
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(tint)
+                    .lineLimit(1)
+                    .fixedSize()
+            case .missing:
+                SlotOutline(shape: Capsule(), symbol: "arrow.left.arrow.right", width: 44, height: 56, strong: true)
+                    .modifier(Breathing(active: true))
+                    .modifier(PulseOnce(trigger: askKey, to: 1.18))
+                    .transition(.opacity)
+            case .forming:
+                Capsule().fill(Theme.line).frame(width: 44, height: 56)
+                    .modifier(Shimmer(active: true))
+                    .transition(.opacity)
+            case .empty:
+                SlotOutline(shape: Capsule(), symbol: "arrow.left.arrow.right", width: 44, height: 56)
+                    .transition(.opacity)
+            }
+        }
+        .clipped()
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(verbatim: kind.map { KindChip.word($0, lang) } ?? "?"))
+    }
+}
+
+private struct AmountPiece: View {
+    @Environment(AppModel.self) private var model
+    let amount: Double
+    let tint: Color
+    let look: SlotLook
+    let locked: Bool
+    let askKey: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            switch look {
+            case .shown, .guess:
+                Text(verbatim: Money.inr(amount))
+                    .font(.system(size: 34, weight: .heavy, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundStyle(tint)
+                    .contentTransition(.numericText(value: amount))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+                    .frame(height: 40)
+                    .modifier(Shimmer(active: look == .guess))
+                    .modifier(PulseOnce(trigger: locked, to: 1.08))
+                    .transition(.opacity)
+                NotesStacking(amount: amount, scale: 0.5)
+            case .missing:
+                SlotOutline(shape: RoundedRectangle(cornerRadius: 12, style: .continuous), symbol: "indianrupeesign", width: 120,
+                            height: 56, strong: true)
+                    .modifier(Breathing(active: true))
+                    .modifier(PulseOnce(trigger: askKey, to: 1.1))
+                    .transition(.opacity)
+            case .forming:
+                RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Theme.line).frame(width: 120, height: 56)
+                    .modifier(Shimmer(active: true))
+                    .transition(.opacity)
+            case .empty:
+                SlotOutline(shape: RoundedRectangle(cornerRadius: 12, style: .continuous), symbol: "indianrupeesign", width: 120,
+                            height: 56)
+                    .transition(.opacity)
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(verbatim: amount > 0 ? Money.inr(amount) : model.t(.cardHowMuch)))
+    }
+}
+
+/// An amount as its notes and coins, laid down one at a time whenever the amount changes.
+struct NotesStacking: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let amount: Double
+    var scale: CGFloat = 0.5
+    @State private var laid: [CashStack] = []
+
+    var body: some View {
+        HStack(spacing: 4) {
+            ForEach(laid) { stack in
+                MoneyPiece(stack: stack, scale: scale)
+                    .transition(.offset(y: -12).combined(with: .opacity))
+            }
+        }
+        .frame(minHeight: 36 * scale + 4, alignment: .leading)
+        .accessibilityHidden(true)
+        .task(id: amount) {
+            let all = amount > 0 ? Array(model.engine.split(amount).stacks.prefix(4)) : []
+            if reduceMotion {
+                laid = all
+                return
+            }
+            laid = []
+            for stack in all {
+                withAnimation(.spring(duration: 0.22, bounce: 0.3)) { laid.append(stack) }
+                try? await Task.sleep(for: .milliseconds(80))
+                if Task.isCancelled { return }
+            }
+        }
+    }
+}
+
+/// The things in the deal as pictures: a shop's items with their category's picture, a restaurant's dishes with the
+/// veg mark; a short count and name beside each.
+private struct BuildItems: View {
+    @Environment(AppModel.self) private var model
+    let items: [DealSnapshot.Item]
+    let lines: [DealSnapshot.Line]
+    let kind: DealKind?
+    @State private var categories: [String: CategoryDef] = [:]
+
+    var body: some View {
+        let lang = model.lang
+        FlowLayout(spacing: 10) {
+            ForEach(Array(lines.prefix(4).enumerated()), id: \.offset) { _, line in
+                HStack(spacing: 6) {
+                    VegMark(veg: model.menuItem(line.itemId)?.isVeg ?? true, size: 14)
+                    Text(verbatim: "\(Money.plain(line.qty)) \(model.dishName(line.itemId))")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(Theme.ink)
+                        .lineLimit(1)
+                }
+                .transition(.scale(scale: 0.5).combined(with: .opacity))
+            }
+            ForEach(Array(items.prefix(4).enumerated()), id: \.offset) { _, item in
+                HStack(spacing: 6) {
+                    CategoryBadge(category: categories[item.name], size: 26)
+                    Text(verbatim: [item.qty.map(Money.plain), item.unit, item.name].compactMap { $0 }.joined(separator: " "))
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(Theme.ink)
+                        .lineLimit(1)
+                }
+                .transition(.scale(scale: 0.5).combined(with: .opacity))
+            }
+        }
+        .lineSpacing(lang.extraLineSpacing)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(verbatim: (lines.map { "\(Money.plain($0.qty)) \(model.dishName($0.itemId))" } + items.map(\.name))
+            .joined(separator: ", ")))
+        .task(id: items.map(\.name)) {
+            var found: [String: CategoryDef] = [:]
+            let type: EntryKind = kind == .payment ? .payment : .credit
+            for item in items.prefix(4) {
+                let one = Item(key: item.name.lowercased(), name: item.name, qty: item.qty, unit: item.unit)
+                let id = model.engine.categorize(type: type, items: [one], note: item.name, raw: item.name)
+                if let c = model.engine.category(id) { found[item.name] = c }
+            }
+            categories = found
+        }
+    }
+}
