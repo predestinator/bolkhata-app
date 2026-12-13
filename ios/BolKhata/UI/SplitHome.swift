@@ -173,7 +173,7 @@ private struct AskAgainTop: View {
     let text: String
 
     var body: some View {
-        VStack(spacing: 14) {
+        VStack(spacing: 16) {
             Image(systemName: "ear.trianglebadge.exclamationmark")
                 .font(.system(size: 84, weight: .semibold))
                 .symbolRenderingMode(.hierarchical)
@@ -225,7 +225,7 @@ private struct IdleTop: View {
     let todayLine: String
 
     var body: some View {
-        VStack(spacing: 6) {
+        VStack(spacing: 8) {
             Spacer(minLength: 0)
             Text(verbatim: todayLine)
                 .font(.headline)
@@ -243,7 +243,7 @@ private struct IdleTop: View {
             }
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, 20)
+        .padding(.horizontal, 16)
         .padding(.bottom, 10)
         .dynamicTypeSize(...DynamicTypeSize.xxLarge)
         .allowsHitTesting(false)
@@ -272,17 +272,17 @@ private struct HearingTop: View {
         let order = model.liveOrder
         let kind: DealKind? = order != nil ? .order : sense?.kind
         let heard = order?.total ?? sense?.amount
-        VStack(spacing: 12) {
-            HStack(spacing: 12) {
+        VStack(spacing: 8) {
+            HStack(spacing: 16) {
                 KindChip(kind: kind, firm: order != nil || (sense?.firm ?? false), lang: lang)
                     .fixedSize()
                 Spacer(minLength: 8)
                 who(sense, lang: lang)
             }
             .frame(height: 52)
-            .padding(.horizontal, 18)
+            .padding(.horizontal, 16)
 
-            HStack(spacing: 10) {
+            HStack(spacing: 8) {
                 if let amount = shownAmount, amount > 0 {
                     Text(verbatim: Money.inr(amount))
                         .font(.system(size: 34, weight: .heavy, design: .rounded))
@@ -303,7 +303,7 @@ private struct HearingTop: View {
                 Spacer(minLength: 0)
             }
             .frame(height: 52)
-            .padding(.horizontal, 18)
+            .padding(.horizontal, 16)
 
             SuggestionRail()
             Spacer(minLength: 0)
@@ -347,7 +347,7 @@ private struct AnswerTop: View {
         let who = model.deal?.answer?.whoId.flatMap { model.ledger.customer(id: $0) }
         VStack(alignment: .leading, spacing: 8) {
             if let who {
-                HStack(spacing: 12) {
+                HStack(spacing: 16) {
                     FaceView(customer: who, lang: reply.lang, size: 52)
                     if who.balance > 0 { NotesRow(amount: who.balance, scale: 0.55) }
                     Spacer(minLength: 0)
@@ -374,7 +374,7 @@ private struct AnswerTop: View {
                 answer(.body)
             }
         }
-        .padding(.horizontal, 22)
+        .padding(.horizontal, 24)
         .padding(.bottom, 56)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .allowsHitTesting(false)
@@ -409,7 +409,7 @@ private struct AskingTop: View {
 
     var body: some View {
         // The question is with the server: the answer's lines shimmer in place, no spinner and no words.
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 16) {
             ForEach([0.0, 70.0, 150.0], id: \.self) { short in
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
                     .fill(Theme.line)
@@ -419,7 +419,7 @@ private struct AskingTop: View {
             }
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, 22)
+        .padding(.horizontal, 24)
         .padding(.top, 8)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .allowsHitTesting(false)
@@ -532,9 +532,9 @@ private struct WaitingStrip: View {
         let lang = model.lang
         let look = Self.look(slot.card, model: model, lang: lang)
         let waitingWord = more > 0 ? "\(L10n.t(.hfWaiting, lang)) +\(more)" : L10n.t(.hfWaiting, lang)
-        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: Theme.radius, style: .continuous)
         Button { model.bringBack(slot.id) } label: {
-            HStack(spacing: 10) {
+            HStack(spacing: 8) {
                 RoundedRectangle(cornerRadius: 2, style: .continuous)
                     .fill(look.tint)
                     .frame(width: 4, height: 26)
@@ -557,7 +557,7 @@ private struct WaitingStrip: View {
                     .lineLimit(1)
                     .fixedSize()
             }
-            .padding(.horizontal, 14)
+            .padding(.horizontal, 16)
             .frame(maxWidth: .infinity, minHeight: 48)
             .background(shape.fill(Theme.paper))
             .overlay(shape.strokeBorder(Theme.line, style: StrokeStyle(lineWidth: 1.5, dash: [6, 4])))
@@ -606,7 +606,7 @@ private struct IdleBottom: View {
         } else {
             // The voice line at the top is the only status; this half only suggests what to say, and only when quiet.
             let quietNow = VoiceState.listening(model) && !(model.capturing || model.working)
-            VStack(spacing: 14) {
+            VStack(spacing: 16) {
                 if quietNow {
                     Text(verbatim: model.t(.hfSpeakCue))
                         .font(.title3.weight(.semibold))
@@ -618,7 +618,7 @@ private struct IdleBottom: View {
                 }
             }
             .animation(.easeInOut(duration: reduceMotion ? 0.12 : 0.25), value: quietNow)
-            .padding(.horizontal, 28)
+            .padding(.horizontal, 24)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .contentShape(Rectangle())
             .onTapGesture { if model.handsFree != .on { model.toggleHandsFree() } }
@@ -646,12 +646,12 @@ private struct CardFrame<Content: View>: View {
 
     var body: some View {
         content
-            .padding(.leading, 34)
+            .padding(.leading, 32)
             .padding(.trailing, 16)
             .padding(.vertical, 16)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .background {
-                TicketShape().fill(Theme.paper).shadow(color: .black.opacity(0.14), radius: 8, y: 3)
+                TicketShape().fill(Theme.paper).cardShadow()
             }
             .overlay(alignment: .leading) {
                 RoundedRectangle(cornerRadius: 3, style: .continuous)
@@ -696,7 +696,7 @@ private struct WhoLine: View {
     var body: some View {
         let lang = model.lang
         let c = customerId.flatMap { model.ledger.customer(id: $0) }
-        HStack(spacing: 12) {
+        HStack(spacing: 16) {
             if let c {
                 FaceView(customer: c, lang: lang, size: 52)
             } else if let newName, !newName.isEmpty {
@@ -744,7 +744,7 @@ private struct AmountLine: View {
     var ring = false
 
     var body: some View {
-        HStack(alignment: .center, spacing: 10) {
+        HStack(alignment: .center, spacing: 8) {
             if let amount, amount > 0 {
                 // v9e, big and proper: the amount is the card (64 pt; it shrinks only to fit the width).
                 Text(verbatim: Money.inr(amount))
@@ -887,10 +887,10 @@ private struct RegisterActionCard: View {
         let number = String(format: L10n.t(.willGetNumber, lang), model.ledger.nextNumber().map(String.init) ?? "-")
         Button { Task { await model.confirmCard() } } label: {
             CardFrame(tint: Theme.accent) {
-                VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: 8) {
                     KindLine(symbol: "person.badge.plus", word: L10n.t(.newCustomer, lang), tint: Theme.accent)
                         .padding(.trailing, 52)
-                    HStack(spacing: 10) {
+                    HStack(spacing: 8) {
                         WhoLine(customerId: nil, newName: name.isEmpty ? nil : name, subline: number)
                         if !name.isEmpty && model.autoSave.isFirm { CountdownRing(tint: Theme.accent) }
                     }
@@ -969,7 +969,7 @@ private struct UndoButton: View {
             }
             .font(.headline)
             .foregroundStyle(Theme.ink)
-            .padding(.horizontal, 18)
+            .padding(.horizontal, 16)
             .frame(minHeight: 56)
             .background(Capsule().fill(Theme.surface))
             .overlay(Capsule().strokeBorder(Theme.line, lineWidth: 1.5))
@@ -1004,7 +1004,7 @@ private struct PrintedCard: View {
                         subline: ticket.isNewCustomer ? L10n.t(.newCustomer, lang) : nil)
                 AmountLine(amount: ticket.amount, tint: tint)
                 Spacer(minLength: 0)
-                HStack(alignment: .center, spacing: 10) {
+                HStack(alignment: .center, spacing: 8) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(verbatim: L10n.t(.nowDue, lang)).font(.subheadline).foregroundStyle(Theme.inkSoft).lineLimit(1)
                         Text(verbatim: Money.inr(ticket.dueAfter)).font(.title3.weight(.bold)).monospacedDigit().foregroundStyle(Theme.ink)
@@ -1029,7 +1029,7 @@ private struct PrintedOrderCard: View {
     let order: Order
 
     var body: some View {
-        VStack(spacing: 12) {
+        VStack(spacing: 16) {
             OrderRow(order: order)
             HStack {
                 Spacer(minLength: 0)
@@ -1133,8 +1133,8 @@ private struct DealCard: View {
         let guardLine = snap.guarded ? snap.say(lang.rawValue) : nil
         Button { Task { await model.dealConfirm() } } label: {
             CardFrame(tint: tint, dashed: snap.guarded) {
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack(alignment: .center, spacing: 12) {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(alignment: .center, spacing: 16) {
                         if let c {
                             FaceView(customer: c, lang: lang, size: 60)
                         } else {
@@ -1195,18 +1195,18 @@ private struct DealWaitingRows: View {
     let deals: [DealSnapshot.Waiting]
 
     var body: some View {
-        VStack(spacing: 6) {
+        VStack(spacing: 8) {
             ForEach(deals.suffix(3)) { w in
                 Button { Task { await model.dealBringBack(w.id) } } label: {
-                    HStack(spacing: 10) {
+                    HStack(spacing: 8) {
                         Text(verbatim: w.who?.name ?? w.who?.newName ?? "?").font(.subheadline.weight(.bold)).lineLimit(1)
                         Spacer(minLength: 8)
                         if let a = w.amount, a > 0 { Text(verbatim: Money.inr(a)).font(.subheadline.weight(.heavy)).monospacedDigit() }
                     }
                     .foregroundStyle(ActionTint.color(w.kind.flatMap(DealKind.init(rawValue:))))
-                    .padding(.horizontal, 12)
+                    .padding(.horizontal, 16)
                     .frame(minHeight: 44)
-                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Theme.paper))
+                    .background(RoundedRectangle(cornerRadius: Theme.radius, style: .continuous).fill(Theme.paper))
                 }
                 .buttonStyle(.plain)
             }

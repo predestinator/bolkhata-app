@@ -400,7 +400,7 @@ struct ReceiptOfferButton: View {
             Button {
                 Task { await model.takeReceiptOffer() }
             } label: {
-                HStack(spacing: 12) {
+                HStack(spacing: 8) {
                     if state == .sending {
                         ProgressView().tint(Theme.onAccent)
                     } else {
@@ -411,8 +411,8 @@ struct ReceiptOfferButton: View {
                 .font(.system(size: 28, weight: .bold, design: .rounded))
                 .foregroundStyle(Theme.onAccent)
                 .frame(maxWidth: .infinity, minHeight: 72)
-                .background(RoundedRectangle(cornerRadius: 20).fill(state == .notSent ? Theme.credit : Theme.payment))
-                .contentShape(RoundedRectangle(cornerRadius: 20))
+                .background(RoundedRectangle(cornerRadius: Theme.radius).fill(state == .notSent ? Theme.credit : Theme.payment))
+                .contentShape(RoundedRectangle(cornerRadius: Theme.radius))
             }
             .buttonStyle(PunchStyle())
             .disabled(state != nil)

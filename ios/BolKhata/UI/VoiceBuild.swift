@@ -96,7 +96,7 @@ struct VoiceLine: View {
 
     var body: some View {
         let live = VoiceState.listening(model)
-        HStack(spacing: 10) {
+        HStack(spacing: 8) {
             if !live {
                 Image(systemName: "mic.slash")
                     .font(.headline)
@@ -114,7 +114,7 @@ struct VoiceLine: View {
         }
         .foregroundStyle(live ? Theme.accent : Theme.inkSoft)
         .dynamicTypeSize(...DynamicTypeSize.xxLarge)
-        .padding(.horizontal, 18)
+        .padding(.horizontal, 16)
         .frame(height: 52)
         .allowsHitTesting(false)
     }
@@ -350,7 +350,7 @@ struct TicketBuild: View {
         let amount = s?.amount?.value ?? 0
         VStack(alignment: .leading, spacing: 8) {
             // v9i: big and plain. The face with the name, the kind's arrow; the amount on its own line below.
-            HStack(alignment: .center, spacing: 12) {
+            HStack(alignment: .center, spacing: 16) {
                 WhoPiece(who: w, look: SlotLook.of(has: hasWho, locked: w?.locked == true, slot: "who", asking: asking, busy: busy),
                          locked: w?.locked == true, askKey: askKey)
                 KindPiece(kind: kind, look: SlotLook.of(has: kind != nil, locked: s?.kind?.locked == true, slot: "kind", asking: asking,
@@ -416,7 +416,7 @@ private struct WhoPiece: View {
         let lang = model.lang
         let c = who?.id.flatMap { model.ledger.customer(id: $0) }
         let name = c?.firstName(lang) ?? who?.newName ?? who?.guess
-        HStack(spacing: 10) {
+        HStack(spacing: 8) {
             switch look {
             case .shown, .guess:
                 Group {
@@ -513,7 +513,7 @@ private struct AmountPiece: View {
     let askKey: String
 
     var body: some View {
-        HStack(alignment: .center, spacing: 10) {
+        HStack(alignment: .center, spacing: 8) {
             switch look {
             case .shown, .guess:
                 Text(verbatim: Money.inr(amount))
@@ -529,17 +529,17 @@ private struct AmountPiece: View {
                     .transition(.opacity)
                 NotesStacking(amount: amount, scale: 0.5)
             case .missing:
-                SlotOutline(shape: RoundedRectangle(cornerRadius: 12, style: .continuous), symbol: "indianrupeesign", width: 160,
+                SlotOutline(shape: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous), symbol: "indianrupeesign", width: 160,
                             height: 64, strong: true)
                     .modifier(Breathing(active: true))
                     .modifier(PulseOnce(trigger: askKey, to: 1.1))
                     .transition(.opacity)
             case .forming:
-                RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Theme.line).frame(width: 160, height: 64)
+                RoundedRectangle(cornerRadius: Theme.radius, style: .continuous).fill(Theme.line).frame(width: 160, height: 64)
                     .modifier(Shimmer(active: true))
                     .transition(.opacity)
             case .empty:
-                SlotOutline(shape: RoundedRectangle(cornerRadius: 12, style: .continuous), symbol: "indianrupeesign", width: 160,
+                SlotOutline(shape: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous), symbol: "indianrupeesign", width: 160,
                             height: 64)
                     .transition(.opacity)
             }
@@ -595,7 +595,7 @@ private struct BuildItems: View {
 
     var body: some View {
         let lang = model.lang
-        FlowLayout(spacing: 10) {
+        FlowLayout(spacing: 8) {
             ForEach(Array(lines.prefix(4).enumerated()), id: \.offset) { _, line in
                 HStack(spacing: 6) {
                     VegMark(veg: model.menuItem(line.itemId)?.isVeg ?? true, size: 14)
@@ -708,7 +708,7 @@ struct DealChoices: View {
     }
 
     private func stack(_ rows: [String]) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 16) {
             ForEach(rows, id: \.self) { row($0) }
         }
     }
@@ -730,13 +730,13 @@ struct DealChoices: View {
             .scrollBounceBehavior(.basedOnSize)
             .frame(height: FaceChoice.rowHeight)
         case "kind":
-            HStack(spacing: 12) {
+            HStack(spacing: 16) {
                 ForEach(options.kinds, id: \.self) { k in
                     KindChoice(kind: k, chosen: DealPick.kind(k).chosen(in: snap)) { pick(.kind(k)) }
                 }
             }
         default:
-            HStack(spacing: 10) {
+            HStack(spacing: 8) {
                 ForEach(options.amounts, id: \.self) { a in
                     AmountChoice(amount: a, chosen: DealPick.amount(a).chosen(in: snap)) { pick(.amount(a)) }
                 }
@@ -815,9 +815,9 @@ private struct KindChoice: View {
         let lang = model.lang
         let k = DealKind(rawValue: kind)
         let tint = k == .order ? Theme.accent : ActionTint.color(k)
-        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: Theme.radius, style: .continuous)
         Button(action: action) {
-            HStack(spacing: 10) {
+            HStack(spacing: 8) {
                 Image(systemName: DealPick.symbol(k))
                     .font(.system(size: 34, weight: .bold))
                 Text(verbatim: KindChip.word(k, lang))
@@ -844,7 +844,7 @@ private struct AmountChoice: View {
     let action: () -> Void
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: Theme.radius, style: .continuous)
         Button(action: action) {
             Text(verbatim: Money.inr(amount))
                 .font(.system(size: 36, weight: .heavy, design: .rounded))
@@ -852,7 +852,7 @@ private struct AmountChoice: View {
                 .lineLimit(1)
                 .minimumScaleFactor(0.6)
                 .foregroundStyle(chosen ? Theme.onAccent : Theme.accent)
-                .padding(.horizontal, 10)
+                .padding(.horizontal, 8)
                 .frame(maxWidth: .infinity, minHeight: 64)
                 .background { shape.fill(chosen ? Theme.accent : Color.clear) }
                 .overlay { shape.strokeBorder(Theme.accent, lineWidth: chosen ? 0 : 2.5) }
