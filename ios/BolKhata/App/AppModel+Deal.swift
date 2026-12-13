@@ -141,7 +141,9 @@ extension AppModel {
             guard let s = openDeal() else { return }
             let held = wasHeld || heldByWindow(at)
             // Words nobody held: context in the top half, or applied, as "Card from" says (v9e).
-            if !held, TalkPolicy.ambient(cardFrom: cardFrom, intent: TalkPolicy.intent(of: data), cardAge: cardAge) == .preview {
+            // The app just asked something ("Credit or paid?", "How much?"): the answer is meant for it, held or not.
+            let replying = deal?.state == "asking" && deal?.prompt != nil
+            if !held, !replying, TalkPolicy.ambient(cardFrom: cardFrom, intent: TalkPolicy.intent(of: data), cardAge: cardAge) == .preview {
                 applyInterim(data, text: text, at: at)
                 return
             }
