@@ -214,6 +214,8 @@ extension L10n {
         .autoSaveSetting: "కొంచెం ఆగి దానంతట అదే సేవ్",
         .autoSaveHint: "ఆఫ్ లో ఉంటే, మీరు “అవును” అనే వరకు లేదా నొక్కే వరకు కార్డ్ ఆగుతుంది.",
         .holdToSpeak: "నొక్కి పట్టి మాట్లాడండి",
+        .errOffline: "ఇంటర్నెట్ లేదు",
+        .errTrouble: "మళ్ళీ ప్రయత్నించండి",
         .cardFrom: "కార్డ్ దేని నుండి",
         .cardFromHeld: "నొక్కి చెప్పినది",
         .cardFromAny: "ఏ మాటైనా",

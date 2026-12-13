@@ -214,6 +214,8 @@ extension L10n {
         .autoSaveSetting: "थोडं थांबून आपोआप सेव्ह करा",
         .autoSaveHint: "बंद असेल तर तुम्ही “हो” म्हणेपर्यंत किंवा कार्ड दाबेपर्यंत कार्ड थांबते.",
         .holdToSpeak: "दाबून बोला",
+        .errOffline: "इंटरनेट नाही",
+        .errTrouble: "पुन्हा प्रयत्न करा",
         .cardFrom: "कार्ड कशावरून",
         .cardFromHeld: "दाबून बोललेले",
         .cardFromAny: "कोणतंही बोलणं",

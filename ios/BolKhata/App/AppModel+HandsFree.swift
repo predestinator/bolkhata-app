@@ -792,12 +792,15 @@ extension AppModel {
         } catch {
             asking = false
             handsFreeLog.info("no answer: \(error.localizedDescription, privacy: .public)")
-            await sayAnswer(L10n.t(network.isOnline ? .askFailed : .askOffline, l), l)
+            blog("error.ask", .warn, ["error": "\(error)", "online": network.isOnline])
+            // v9i: one calm line of a few words with its icon; the details are in the log only.
+            let problem: CalmProblem = network.isOnline ? .trouble : .offline
+            await sayAnswer(L10n.t(problem.key, l), l, icon: problem.symbol)
         }
     }
 
-    private func sayAnswer(_ text: String, _ l: Lang) async {
-        post(Reply(text: text, lang: l, sticky: true))
+    private func sayAnswer(_ text: String, _ l: Lang, icon: String? = nil) async {
+        post(Reply(text: text, lang: l, sticky: true, icon: icon))
         if profile.speak && !quiet { await speakOut(text, l) }
     }
 }

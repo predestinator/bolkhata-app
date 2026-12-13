@@ -226,6 +226,7 @@ extension AppModel {
     /// effects before them, without holding up the next reading or the next sentence (v9c).
     func show(_ snap: DealSnapshot, final: Bool) {
         deal = snap
+        if let line = snap.repeatLine { askToRepeat(line) }
         if final { cardReadyAt = snap.isReady ? (cardReadyAt ?? .now) : nil }
         if DealFeedback.cue(snap.allEvents) == .tick { play(.tick) }
         streamSnapshotChanged(snap)
@@ -241,6 +242,24 @@ extension AppModel {
             }
         }
         afterwards { [weak self] in await self?.effects(snap) }
+    }
+
+    /// v9i: the words were not clear. The ear and the short line replace the top half for AskAgain.seconds, and the line
+    /// is said once in the app's language.
+    func askToRepeat(_ line: String) {
+        let ask = AskAgain(text: line)
+        askAgain = ask
+        askAgainTask?.cancel()
+        askAgainTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(AskAgain.seconds))
+            guard !Task.isCancelled, let self, self.askAgain?.id == ask.id else { return }
+            self.askAgain = nil
+        }
+        blog("deal.repeat", .info, ["text": line])
+        promptTask?.cancel()
+        guard profile.speak, !quiet else { return }
+        let voice = lang
+        Task { [weak self] in await self?.speakOut(line, voice) }
     }
 
     /// Work that must follow the work before it (saves, speech), chained; nothing that reads a sentence waits on it.

@@ -87,6 +87,34 @@ struct Reply: Identifiable, Equatable {
     var note: String? = nil
     /// An answer to a question: it stays longer.
     var sticky = false
+    /// v9i: a calm problem line (offline, server trouble) shows this SF Symbol before its few words.
+    var icon: String? = nil
+}
+
+/// v9i: what the owner sees when something fails: no internet, or anything else ("Please try again").
+enum CalmProblem: Equatable, Sendable {
+    case offline, trouble
+
+    var symbol: String {
+        switch self {
+        case .offline: "wifi.slash"
+        case .trouble: "exclamationmark.triangle"
+        }
+    }
+
+    var key: S {
+        switch self {
+        case .offline: .errOffline
+        case .trouble: .errTrouble
+        }
+    }
+}
+
+/// v9i: "Say that again?" on screen: the big ear and the short line, for AskAgain.seconds.
+struct AskAgain: Identifiable, Equatable, Sendable {
+    static let seconds: Double = 3
+    let id = UUID()
+    let text: String
 }
 
 /// One answer heard during set-up: the words, and the language they were spoken in when AI listening was sure of it.
@@ -245,6 +273,9 @@ final class AppModel {
     @ObservationIgnored var dealSession: DealSession?
     /// The last snapshot: the top half and the final card are drawn from it only.
     var deal: DealSnapshot?
+    /// v9i: shown in the top half (replacing what was there) while set; cleared after AskAgain.seconds.
+    var askAgain: AskAgain?
+    @ObservationIgnored var askAgainTask: Task<Void, Never>?
     /// Sentences heard while the server could not read them, read when back online.
     var voiceNotes = VoiceNoteQueue()
     @ObservationIgnored var readThrottle = ReadThrottle()
@@ -812,6 +843,12 @@ final class AppModel {
         }
     }
 
+    /// v9i: a problem as one calm line of a few words with its icon, never the raw error (that goes to blog only).
+    func showProblem(_ problem: CalmProblem, _ l: Lang) {
+        if listening == .thinking { listening = .idle }
+        post(Reply(text: L10n.t(problem.key, l), lang: l, icon: problem.symbol))
+    }
+
     func say(_ text: String, _ l: Lang) async {
         guard !text.isEmpty else { return }
         if listening == .thinking { listening = .idle }
@@ -1093,7 +1130,7 @@ final class AppModel {
                 createdCustomer = c?.id
             } catch {
                 blog("error.command", .error, ["error": "\(error)"])
-                return show(error.localizedDescription, l, speak: false)
+                return showProblem(.trouble, l)
             }
         }
         guard let customer = c else { return }
@@ -1127,7 +1164,7 @@ final class AppModel {
                                               phone: d.phone, lang: d.lang, photo: d.photo)
         } catch {
             blog("error.command", .error, ["error": "\(error)"])
-            return show(error.localizedDescription, l, speak: false)
+            return showProblem(.trouble, l)
         }
         var ids: [String] = []
         var extra = ""

@@ -214,6 +214,8 @@ extension L10n {
         .autoSaveSetting: "ଟିକେ ରହି ନିଜେ ସେଭ କର",
         .autoSaveHint: "ବନ୍ଦ ଥିଲେ, ଆପଣ “ହଁ” ନ କହିବା କିମ୍ବା ନ ଦବାଇବା ପର୍ଯ୍ୟନ୍ତ କାର୍ଡ ଅପେକ୍ଷା କରେ।",
         .holdToSpeak: "ଚାପି ଧରି କୁହନ୍ତୁ",
+        .errOffline: "ଇଣ୍ଟରନେଟ ନାହିଁ",
+        .errTrouble: "ପୁଣି ଚେଷ୍ଟା କରନ୍ତୁ",
         .cardFrom: "କାର୍ଡ କେଉଁଥିରୁ",
         .cardFromHeld: "ଚାପି କହିଥିବା",
         .cardFromAny: "ଯେକୌଣସି କଥା",

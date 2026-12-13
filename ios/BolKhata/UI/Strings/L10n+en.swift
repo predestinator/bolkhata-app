@@ -214,6 +214,8 @@ extension L10n {
         .autoSaveSetting: "Save by itself after a pause",
         .autoSaveHint: "Off: a card waits until you say “yes” or tap it.",
         .holdToSpeak: "Hold to speak",
+        .errOffline: "No internet",
+        .errTrouble: "Please try again",
         .cardFrom: "Card from",
         .cardFromHeld: "Held speech",
         .cardFromAny: "Any speech",

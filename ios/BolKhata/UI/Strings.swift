@@ -41,6 +41,8 @@ enum S: String, CaseIterable {
     case hfSayOrTap, hfWaiting, autoSaveSetting, autoSaveHint
     // v9e: press and hold to speak; what may build a card
     case holdToSpeak, cardFrom, cardFromHeld, cardFromAny
+    // v9i: a problem in a few calm words
+    case errOffline, errTrouble
     case obHeardShop, obHeardOwner, obHeardUpi, obHeardPhone, obLater, obRedoHint, obUpiAsk
     // onboarding
     case obLang, obShop, obOwner, obUpi, obUpiBad, obDone, obSkip, obSkipAll, obAgain, obOk, obTapToAnswer, obType, obWelcome

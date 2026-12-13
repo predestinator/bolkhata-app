@@ -64,6 +64,10 @@ struct DealSnapshot: Decodable, Equatable, Sendable {
         var intent: String
         var key: String?
     }
+    /// v9i: the words meant for the app were not clear; the app asks once to repeat (src/session.js `repeat`).
+    struct Repeat: Decodable, Equatable, Sendable {
+        var text: String?
+    }
     struct NewCustomer: Decodable, Equatable, Sendable {
         var name: String?
         var phone: String?
@@ -107,10 +111,13 @@ struct DealSnapshot: Decodable, Equatable, Sendable {
     var waiting: [Waiting]?
     var lang: String?
     var events: [String]?
+    /// `repeat` is a Swift keyword, so the field is decoded under this name.
+    var askAgain: Repeat?
 
     enum CodingKeys: String, CodingKey {
         case state, slots, missing, prompt, ready, firm, entry, saved, question, answer, command, endHint, waiting, lang, events
         case guardKind = "guard"
+        case askAgain = "repeat"
     }
 
     var isReady: Bool { ready == true }
@@ -126,6 +133,12 @@ struct DealSnapshot: Decodable, Equatable, Sendable {
     var asking: String? { prompt?.slot ?? missing?.first }
     /// A guard that stops a save by itself: shown plainly, never auto-saved.
     var guarded: Bool { guardKind != nil }
+    /// The line to say when the snapshot asks to repeat (the 'repeat' event with its text); nil otherwise.
+    var repeatLine: String? {
+        guard allEvents.contains("repeat"), let t = askAgain?.text?.trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty
+        else { return nil }
+        return t
+    }
     /// The line to speak for the prompt, in `lang` (else the prompt's own language, else English).
     func say(_ lang: String) -> String? {
         guard let p = prompt else { return nil }
