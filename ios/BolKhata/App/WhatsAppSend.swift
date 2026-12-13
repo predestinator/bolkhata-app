@@ -294,7 +294,7 @@ enum SendWords: CaseIterable {
     func t(_ lang: Lang) -> String {
         switch self {
         case .receipt:
-            switch lang {
+            return switch lang {
             case .hi: "रसीद"
             case .bn: "রসিদ"
             case .mr: "पावती"
@@ -308,9 +308,9 @@ enum SendWords: CaseIterable {
             case .en: "Receipt"
             }
         case .receiptAsk:
-            SendWords.receipt.t(lang) + "?"
+            return SendWords.receipt.t(lang) + "?"
         case .sending:
-            switch lang {
+            return switch lang {
             case .hi: "भेज रहे हैं"
             case .bn: "পাঠাচ্ছি"
             case .mr: "पाठवत आहे"
@@ -324,7 +324,7 @@ enum SendWords: CaseIterable {
             case .en: "Sending"
             }
         case .sent:
-            switch lang {
+            return switch lang {
             case .hi: "भेज दिया"
             case .bn: "পাঠানো হয়েছে"
             case .mr: "पाठवले"
@@ -338,7 +338,7 @@ enum SendWords: CaseIterable {
             case .en: "Sent"
             }
         case .notSent:
-            switch lang {
+            return switch lang {
             case .hi: "नहीं गया"
             case .bn: "যায়নি"
             case .mr: "गेले नाही"
@@ -352,7 +352,7 @@ enum SendWords: CaseIterable {
             case .en: "Not sent"
             }
         case .autoReceipt:
-            switch lang {
+            return switch lang {
             case .hi: "रसीद अपने-आप भेजें"
             case .bn: "রসিদ নিজে থেকে পাঠান"
             case .mr: "पावती आपोआप पाठवा"
@@ -366,7 +366,7 @@ enum SendWords: CaseIterable {
             case .en: "Send receipts automatically"
             }
         case .autoReceiptHint:
-            switch lang {
+            return switch lang {
             case .hi: "बंद हो तो सेव के बाद कुछ सेकंड “रसीद” बटन दिखता है।"
             case .bn: "বন্ধ থাকলে সেভের পর কয়েক সেকেন্ড “রসিদ” বোতাম দেখায়।"
             case .mr: "बंद असल्यास सेव्ह झाल्यावर काही सेकंद “पावती” बटण दिसते."
@@ -380,7 +380,7 @@ enum SendWords: CaseIterable {
             case .en: "Off: after a save, a Receipt button shows for a few seconds."
             }
         case .thisWeek:
-            switch lang {
+            return switch lang {
             case .hi: "इस हफ़्ते"
             case .bn: "এই সপ্তাহে"
             case .mr: "या आठवड्यात"
@@ -394,7 +394,7 @@ enum SendWords: CaseIterable {
             case .en: "This week"
             }
         case .thisMonth:
-            switch lang {
+            return switch lang {
             case .hi: "इस महीने"
             case .bn: "এই মাসে"
             case .mr: "या महिन्यात"
@@ -414,7 +414,7 @@ enum SendWords: CaseIterable {
     static func sentLine(_ kind: SendKind, name n: String, _ lang: Lang) -> String {
         switch kind {
         case .reminder:
-            switch lang {
+            return switch lang {
             case .hi: "\(n) को रिमाइंडर भेज दिया।"
             case .bn: "\(n)-কে রিমাইন্ডার পাঠানো হয়েছে।"
             case .mr: "\(n) यांना रिमाइंडर पाठवला."
@@ -428,7 +428,7 @@ enum SendWords: CaseIterable {
             case .en: "Reminder sent to \(n)."
             }
         case .receipt:
-            switch lang {
+            return switch lang {
             case .hi: "\(n) को रसीद भेज दी।"
             case .bn: "\(n)-কে রসিদ পাঠানো হয়েছে।"
             case .mr: "\(n) यांना पावती पाठवली."
