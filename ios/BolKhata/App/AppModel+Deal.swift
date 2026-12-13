@@ -140,6 +140,8 @@ extension AppModel {
         case .reading(let data, let text, let words, let at, let wasHeld):
             guard let s = openDeal() else { return }
             let held = wasHeld || heldByWindow(at)
+            // v9n: the answer to the shop detail the counter is asking about is not a deal.
+            if takeSetupAnswer(text, reading: data, held: held) { return }
             // Words nobody held: context in the top half, or applied, as "Card from" says (v9e).
             // The app just asked something ("Credit or paid?", "How much?"): the answer is meant for it, held or not.
             let replying = deal?.state == "asking" && deal?.prompt != nil
@@ -228,6 +230,8 @@ extension AppModel {
     /// effects before them, without holding up the next reading or the next sentence (v9c).
     func show(_ snap: DealSnapshot, final: Bool) {
         deal = snap
+        // v9n: the session heard the owner speak another language, surely and at length: the app follows (with the switch).
+        if let l = SessionLang.switched(snap.allEvents) { _ = confirmLanguage(l, midSentence: false) }
         if let line = snap.repeatLine { askToRepeat(line) }
         if final { cardReadyAt = snap.isReady ? (cardReadyAt ?? .now) : nil }
         if DealFeedback.cue(snap.allEvents) == .tick { play(.tick) }

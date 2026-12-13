@@ -326,6 +326,15 @@ final class AppModel {
     @ObservationIgnored var turnWatch: Task<Void, Never>?
     @ObservationIgnored var streamAudioTask: Task<Void, Never>?
 
+    // Set-up in context and the language switch (v9n: App/SetupAsks.swift, UI/LangSpectacle.swift).
+    /// The language speech just switched to, shown for a moment in its own letters.
+    var langSpectacle: LangSpectacleMoment?
+    /// The shop's details the home screen asks about, each once.
+    var setupAsks = SetupAsks()
+    /// Set-up was opened on purpose (Settings, or the screenshot argument): only then is it a screen of its own.
+    @ObservationIgnored var setupScreen = false
+    @ObservationIgnored var setupAskTask: Task<Void, Never>?
+
     @ObservationIgnored var owner: Owner = .counter
     @ObservationIgnored private var undoStack: [UndoRecord] = []
     @ObservationIgnored private var silenceTask: Task<Void, Never>?
@@ -772,6 +781,7 @@ final class AppModel {
         log.info("switched language to \(l.rawValue, privacy: .public)")
         pendingNote = note
         post(Reply(text: note, lang: l))
+        langSpectacle = LangSpectacleMoment(lang: l)
     }
 
     func cancelListening() async {
@@ -1307,8 +1317,8 @@ final class AppModel {
         if announce { show(t(.demoLoaded), lang, speak: false) }
     }
 
-    /// "Start fresh": every customer and entry, the shop's details and the settings are erased, and the app opens on
-    /// set-up again, in the language on screen now.
+    /// "Start fresh": every customer and entry, the shop's details and the settings are erased, and the counter opens
+    /// as on a new install (v9n: listening, asking the shop's details in context), in the language on screen now.
     func startFresh() {
         clearScreens()
         ledger.eraseAll()
@@ -1316,6 +1326,7 @@ final class AppModel {
         ledger.save()
         reloadRestaurant()
         revision += 1
+        openAtHome()
     }
 
     /// The menu and orders as stored (after a demo, a restore or start fresh).
@@ -1381,6 +1392,8 @@ final class AppModel {
         handsFreeNotBefore = Date.now.addingTimeInterval(1.2)
         profile.onboarded = true
         ledger.save()
+        setupScreen = false
+        setupAnsweredOnScreen()
     }
 
     nonisolated static func periodRange(_ kind: String, now: Date = .now) -> (from: Date, to: Date) {

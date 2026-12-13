@@ -35,6 +35,8 @@ struct RootView: View {
         .sheet(item: $model.reminder) { r in ReminderSheet(share: r) }
         .onChange(of: scenePhase) { _, phase in
             if phase != .active && model.listening == .listening { Task { await model.cancelListening() } }
+            // v9n: a pause never outlives a trip to the background; back in front, the counter listens at once.
+            if phase == .background { model.sceneChanged(to: .background) }
         }
         // The counter listens all the time while it is on screen and the app is in front; screenshots never open the mic.
         .onChange(of: handsFreeWanted, initial: true) { _, want in model.setHomeVisible(want) }

@@ -50,7 +50,9 @@ extension AppModel {
         reconcileHandsFree()
     }
 
-    private var wantsHandsFree: Bool { homeVisible && !userPaused && !quiet && profile.onboarded && listening == .idle }
+    private var wantsHandsFree: Bool {
+        profile.onboarded && LaunchListening.listens(onScreen: homeVisible, idle: listening == .idle, paused: userPaused, quiet: quiet)
+    }
 
     /// Brings listening in line with what is wanted; one change at a time.
     func reconcileHandsFree() {
@@ -110,6 +112,7 @@ extension AppModel {
         handsFreeLog.info("listening hands-free")
         startPolling()
         resumeCountdownIfQuiet()
+        scheduleSetupAsk()
     }
 
     /// Closes the microphone; the card on screen stays, its countdown held.

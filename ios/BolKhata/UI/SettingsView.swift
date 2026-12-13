@@ -126,10 +126,7 @@ struct SettingsView: View {
                 }
 
                 Section {
-                    Button(L10n.t(.setupAgain, lang)) {
-                        model.profile.onboarded = false
-                        model.path = []
-                    }
+                    Button(L10n.t(.setupAgain, lang)) { model.openSetupScreen() }
                     LabeledContent {
                         Text(verbatim: "\(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "") · engine \(model.engine.version)")
                     } label: { Text(verbatim: "BolKhata") }

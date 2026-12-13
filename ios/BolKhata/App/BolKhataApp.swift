@@ -31,6 +31,9 @@ struct BolKhataApp: App {
             // Screenshot launch arguments (-BKScreen, -BKLang, -BKDemo, -BKReset); none in normal use.
             let options = LaunchOptions(arguments: ProcessInfo.processInfo.arguments)
             model.apply(options)
+            // v9n: the counter opens at once, listening; set-up is a screen only when asked for (-BKScreen onboarding).
+            model.setupScreen = options.screen == .onboarding
+            model.openAtHome()
             RemoteLog.launch(business: model.profile.businessKind.rawValue, lang: model.lang.rawValue, demo: options.demo)
             #if DEBUG
             TestHooks.install(model)
@@ -52,6 +55,7 @@ struct BolKhataApp: App {
             Group {
                 if let model {
                     RootView()
+                        .langSpectacle(model)
                         .environment(model)
                         .modelContainer(container)
                 } else {
