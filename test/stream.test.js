@@ -607,7 +607,7 @@ test('hold: no language heard -> the session language; REST failure -> the final
     await sendAll(c, frames(2, 3));
     c.send({ type: 'hold', state: 'end' });
     await c.wait((m) => m.type === 'held', 3000, 'held');
-    assert.equal(a.gemini.stt[0].language, 'gu-IN', 'auto with nothing heard: the app language');
+    assert.equal(a.gemini.stt[0].language, 'unknown', 'auto with no confident language: Sarvam detects it, never the app language');
   } finally { a.close(); }
 });
 
@@ -635,7 +635,7 @@ test('hold: capped at the limit (memory only), capped: true; empty holds and bad
     c.send({ type: 'hold', state: 'start' });
     c.send({ type: 'hold', state: 'end' });
     const held = await c.wait((m) => m.type === 'held', 3000, 'held');
-    assert.deepEqual(held, { type: 'held', seq: 0, text: '', lang: 'hi', langConfidence: null, reading: null, fallback: true });
+    assert.deepEqual(held, { type: 'held', seq: 0, text: '', lang: null, langConfidence: null, reading: null, fallback: true });
     assert.equal(e.gemini.stt.length, 0, 'no audio: no REST call');
     const cfg = await (await fetch(e.httpBase + '/api/config')).json();
     assert.equal(cfg.hold, true);
