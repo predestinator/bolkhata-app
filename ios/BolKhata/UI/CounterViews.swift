@@ -1,8 +1,9 @@
 import SwiftData
 import SwiftUI
 
-/// Everything on top of everything: onboarding or the counter, then the live stage, the confirm halves,
-/// the printed ticket and the reply in large type.
+/// Everything on top of everything: onboarding or the counter, then (on pages other than the counter) the live stage,
+/// the confirm halves, the printed ticket and the reply in large type. On the counter itself the two halves show all of
+/// that (HomeView), and the counter listens hands-free while it is on screen.
 struct RootView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.scenePhase) private var scenePhase
@@ -35,6 +36,8 @@ struct RootView: View {
         .onChange(of: scenePhase) { _, phase in
             if phase != .active && model.listening == .listening { Task { await model.cancelListening() } }
         }
+        // The counter listens all the time while it is on screen and the app is in front; screenshots never open the mic.
+        .onChange(of: handsFreeWanted, initial: true) { _, want in model.setHomeVisible(want) }
         .fontDesign(.rounded)
         // Indian scripts reach above and below the Latin line; a little more leading everywhere keeps two lines of
         // Kannada or Malayalam from touching. Text that sets its own spacing keeps it.
@@ -42,23 +45,27 @@ struct RootView: View {
         .environment(\.locale, model.lang.locale)
     }
 
+    private var handsFreeWanted: Bool {
+        model.profile.onboarded && model.path.isEmpty && scenePhase == .active && model.reminder == nil && model.listening == .idle && !model.quiet
+    }
+
     /// The layers over the page. Their comings and goings animate here and only here: an animation on the whole
     /// tree would also move the page underneath every time listening starts or a reply arrives.
     private var overlays: some View {
         ZStack(alignment: .bottom) {
-            if model.confirmation == nil && model.listening != .idle && model.profile.onboarded {
+            if model.confirmation == nil && model.listening != .idle && model.profile.onboarded && !model.onSplitHome {
                 // In and out at once, with the punch: a cross-fade would show the counter's words through the
                 // stage's for a moment.
                 StageView()
                     .transition(.identity)
                     .zIndex(1)
             }
-            if let c = model.confirmation {
+            if let c = model.confirmation, !model.onSplitHome {
                 ConfirmView(confirmation: c)
                     .transition(.move(edge: .bottom))
                     .zIndex(2)
             }
-            if let ticket = model.ticket {
+            if let ticket = model.ticket, !model.onSplitHome {
                 TicketView(ticket: ticket)
                     .transition(.opacity)
                     .zIndex(3)
@@ -72,122 +79,9 @@ struct RootView: View {
             }
         }
         .animation(.snappy(duration: 0.28), value: model.listening)
-        .animation(.snappy(duration: 0.3), value: model.confirmation != nil)
-        .animation(.snappy(duration: 0.3), value: model.ticket?.id)
+        .animation(.snappy(duration: 0.3), value: model.confirmation != nil && !model.onSplitHome)
+        .animation(.snappy(duration: 0.3), value: model.onSplitHome ? nil : model.ticket?.id)
         .animation(.snappy(duration: 0.25), value: model.reply?.id)
-    }
-}
-
-// MARK: - Home: the whole screen is one button
-
-struct HomeView: View {
-    @Environment(AppModel.self) private var model
-    @Query(sort: \LedgerEntry.at, order: .reverse) private var entries: [LedgerEntry]
-
-    var body: some View {
-        let lang = model.lang
-        let start = Calendar.current.startOfDay(for: .now)
-        let today = entries.filter { $0.at >= start }
-        let credit = today.filter { $0.entryKind == .credit }.reduce(0) { $0 + $1.amount }
-        let paid = today.filter { $0.entryKind == .payment }.reduce(0) { $0 + $1.amount }
-        let restaurant = model.isRestaurant
-        let todayLine = restaurant ? ordersLine(lang) : String(format: L10n.t(.todayLine, lang), Money.inr(credit), Money.inr(paid))
-        VStack(spacing: 0) {
-            Button { model.punch() } label: {
-                VStack(spacing: 0) {
-                    VStack(spacing: 6) {
-                        Text(verbatim: model.profile.shop.isEmpty ? "BolKhata" : model.profile.shop)
-                            .font(.title2.weight(.bold))
-                            .foregroundStyle(Theme.ink)
-                        Text(verbatim: todayLine)
-                            .font(.headline)
-                            .foregroundStyle(Theme.inkSoft)
-                            .multilineTextAlignment(.center)
-                    }
-                    .padding(.top, restaurant ? 18 : 28)
-                    .padding(.horizontal, 20)
-                    MorphGreeting(startLang: lang.rawValue, paused: covered)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .opacity(model.reply == nil ? 1 : 0)
-                        // Gone at once when a reply arrives, back only after the reply has faded: the two never show
-                        // one through the other.
-                        .animation(model.reply == nil ? .easeIn(duration: 0.2).delay(0.3) : nil, value: model.reply == nil)
-                    VStack(spacing: 12) {
-                        Image(systemName: "waveform")
-                            .font(.system(size: 44, weight: .bold))
-                            .foregroundStyle(Theme.accent)
-                        Text(verbatim: L10n.t(.tapToSpeak, lang))
-                            .font(.title2.weight(.bold))
-                            .foregroundStyle(Theme.accent)
-                            .multilineTextAlignment(.center)
-                    }
-                    .padding(.bottom, restaurant ? 20 : 36)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(Theme.background)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(PressStyle())
-            .accessibilityLabel(Text(verbatim: L10n.t(.tapToSpeak, lang)))
-            .accessibilityHint(Text(verbatim: todayLine))
-            // The last reply, where the greeting was; a tap on it plays it again, a tap anywhere else listens.
-            .overlay {
-                ZStack {
-                    if model.listening == .idle && model.confirmation == nil && model.ticket == nil {
-                        ReplyBanner(edge: nil)
-                    }
-                }
-                .animation(.snappy(duration: 0.25), value: model.reply?.id)
-            }
-
-            // A restaurant sees today's orders under the button, and keeps its menu one tap away (a kirana its calendar).
-            if restaurant {
-                TodayOrders()
-                    .containerRelativeFrame(.vertical) { h, _ in h * 0.42 }
-            }
-
-            HStack(spacing: 0) {
-                navButton(.customers(byDue: false), symbol: "person.2.fill", label: L10n.t(.customers, lang))
-                if restaurant {
-                    navButton(.menu, symbol: "menucard.fill", label: L10n.t(.menu, lang))
-                } else {
-                    navButton(.calendar, symbol: "calendar", label: L10n.t(.calendar, lang))
-                }
-                navButton(.settings, symbol: "gearshape.fill", label: L10n.t(.settings, lang))
-            }
-            .padding(.vertical, 6)
-            .background(Theme.surface.ignoresSafeArea(edges: .bottom))
-            .overlay(alignment: .top) { Rectangle().fill(Theme.line).frame(height: 1) }
-        }
-        .toolbar(.hidden, for: .navigationBar)
-    }
-
-    /// "Today's orders 8 · Paid today ₹1,560".
-    private func ordersLine(_ lang: Lang) -> String {
-        let list = model.todaysOrders()
-        let took = list.filter { $0.status == .paid }.reduce(0) { $0 + $1.total }
-        return "\(L10n.t(.todayOrders, lang)) \(list.count) · \(L10n.t(.paidToday, lang)) \(Money.inr(took))"
-    }
-
-    /// Something is over the greeting: the live stage, the check card, a ticket, a reply or another page.
-    private var covered: Bool {
-        model.listening != .idle || model.confirmation != nil || model.ticket != nil || model.reply != nil || !model.path.isEmpty
-    }
-
-    private func navButton(_ route: Route, symbol: String, label: String) -> some View {
-        Button {
-            model.play(.tick)
-            model.path.append(route)
-        } label: {
-            VStack(spacing: 4) {
-                Image(systemName: symbol).font(.title2)
-                FitLabel(text: label, font: .footnote.weight(.semibold), smaller: .caption2.weight(.semibold))
-            }
-            .foregroundStyle(Theme.ink)
-            .frame(maxWidth: .infinity, minHeight: 58)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(PunchStyle())
     }
 }
 

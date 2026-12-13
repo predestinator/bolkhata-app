@@ -9,9 +9,14 @@ import Foundation
 /// in word by word as speech recognition does, `check` shows it on the card waiting for "yes". `live-rail` is `live` with
 /// the first suggestion pinned, `live-lang` with the language probe unsure whether it heard Bengali; `live-order` streams a spoken order (restaurant demo); `order` shows that order on its
 /// ticket with the card for its vague ask; `menu` opens the menu.
+/// v7, the two halves of the counter: `home` is idle (totals and the greeting on top, the speak cue below), `mid` is
+/// part way through the sample sentence (the understanding and chips on top, the card building below), `card` is the
+/// sample deal on the card with its countdown ring held part way round (it never saves), and `answer` is the answer to
+/// "how much was sold today" in the top half.
 struct LaunchOptions: Equatable {
     enum Screen: String, CaseIterable, Sendable {
         case onboarding, home, live, check, customer, settings, dayend, menu, order
+        case mid, card, answer
         case liveRail = "live-rail"
         case liveOrder = "live-order"
         case liveLang = "live-lang"
@@ -149,6 +154,9 @@ extension AppModel {
         case .liveOrder: showSampleOrder(live: true)
         case .order: showSampleOrder(live: false)
         case .menu: path = [.menu]
+        case .mid: showSample(onCard: false, upTo: 0.65)
+        case .card: showSampleCard()
+        case .answer: showSampleAnswer()
         }
         if o.reply { showSampleReply() }
         if o.ticket { showSampleTicket() }
@@ -173,9 +181,10 @@ extension AppModel {
 
     /// The sample sentence on screen as if just spoken: on the live stage, streaming in a word at a time, or on the
     /// check card with the deal filled in. The microphone is never opened.
-    private func showSample(onCard: Bool, pin: Bool = false, probe: Lang? = nil) {
+    private func showSample(onCard: Bool, pin: Bool = false, probe: Lang? = nil, upTo share: Double = 1) {
         let said = SampleSentence.text(lang)
         let words = said.split(separator: " ").map(String.init)
+        let spoken = max(1, min(words.count, Int((Double(words.count) * share).rounded())))
         if onCard {
             let cmd = readable(said)
             let c = cmd.customer.flatMap { ledger.customer(id: $0.id) } ?? ledger.customer(id: "c1")
@@ -199,7 +208,7 @@ extension AppModel {
             guard !onCard else { return }
             self.syncBook()
             self.live.begin()
-            for n in 1...words.count {
+            for n in 1...spoken {
                 try? await Task.sleep(for: .milliseconds(320))
                 guard self.listening == .listening else { return }
                 let heard = words.prefix(n).joined(separator: " ")
@@ -220,6 +229,30 @@ extension AppModel {
             // The language probe answers, unsure: the language being confirmed shows by the kind, nothing switches.
             if let probe, self.listening == .listening { self.live.langHeard(probe, prob: 0.6, ms: 2500) }
         }
+    }
+
+    /// The sample deal on the action card, read back in the top half, its countdown held part way round. Nothing is
+    /// saved: the ring never runs while the app takes screenshots.
+    private func showSampleCard() {
+        let said = SampleSentence.text(lang)
+        let cmd = readable(said)
+        let c = cmd.customer.flatMap { ledger.customer(id: $0.id) } ?? ledger.customer(id: "c1")
+        var draft = EntryDraft(type: cmd.type ?? .credit, amount: cmd.amount ?? 250, customerId: c?.id, newName: c == nil ? "Ramesh" : nil,
+                               items: cmd.items ?? [], raw: said)
+        draft.note = draft.items.map(\.label).joined(separator: ", ")
+        draft.cat = engine.categorize(type: draft.type, items: draft.items, note: draft.note, raw: said)
+        draft.firm = true
+        confirmation = .entry(draft)
+        autoSave.hold(remaining: AutoSave.seconds * 0.4)
+        let who = c.map { DraftPerson(name: $0.name, nameDev: $0.nameDev, no: $0.no) } ?? DraftPerson(name: "Ramesh", nameDev: nil, no: nil)
+        show(engine.entryQuestion(type: draft.type, amount: draft.amount ?? 250, who: who, isNew: c == nil, lang), lang, speak: false)
+    }
+
+    /// "Aaj kitni bikri hui?" answered from the book, large in the top half.
+    private func showSampleAnswer() {
+        let r = Self.periodRange("today")
+        let tot = ledger.totals(from: r.from, to: r.to)
+        post(Reply(text: engine.periodReply("today", credit: tot.credit, payment: tot.payment, count: tot.count, lang), lang: lang, sticky: true))
     }
 
     /// A spoken order in the restaurant demo: on the live stage word by word (`live`), or taken onto its ticket with the

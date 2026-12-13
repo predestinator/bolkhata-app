@@ -33,6 +33,11 @@ struct Utterance: Sendable {
 /// model on the phone, and falls back to SFSpeechRecognizer (on-device when it can). Interim (volatile) text is
 /// delivered as it changes, for the live deal stage. When asked, the same microphone feed is also recorded for AI
 /// listening on the server; for a language nothing on the phone can transcribe, it then records only.
+///
+/// Two ways to listen: one sentence at a time (`start` / `stop`, set-up and the pages other than home), or continuously
+/// (`startContinuous`, the home screen): the microphone stays open across sentences, `cut` ends one sentence at an
+/// endpoint and starts the next recognizer on the audio held meanwhile, and a recognizer that stops by itself (end,
+/// error, time limit) is started again silently with the words heard so far kept in front.
 @MainActor
 final class SpeechService {
     typealias TextHandler = @MainActor (_ text: String) -> Void
@@ -61,6 +66,16 @@ final class SpeechService {
     private var finalized = ""
     private var volatile = ""
     private var restartTask: Task<Bool, Never>?
+    /// Continuous listening: the microphone stays open and recognizers are restarted under it.
+    private(set) var isContinuous = false
+    private var contLang: Lang = .hi
+    private var contContextual: [String] = []
+    /// Bumped per recognizer session, so results and endings from an old one are ignored.
+    private var sessionGen = 0
+    /// A deliberate end (a cut, a restart) is in progress: a recognizer ending now is not restarted.
+    private var ending = false
+    private var rearmTask: Task<Void, Never>?
+    private var restarts: [Date] = []
     private var onText: TextHandler?
     private var recorder: UtteranceRecorder?
     private(set) var isListening = false
@@ -110,6 +125,7 @@ final class SpeechService {
     /// Starts listening in `lang`. `contextual` are words to favour, such as customer names. `record` keeps the
     /// sentence for AI listening too, and lets listening go on with no recognizer on the phone for `lang`.
     func start(lang: Lang, contextual: [String], record: Bool, onText: @escaping TextHandler) async throws {
+        if isContinuous { await stopContinuous() }
         await cancel()
         carry = ""
         finalized = ""
@@ -129,13 +145,15 @@ final class SpeechService {
             // Nothing on this phone transcribes the language: record for the server alone.
             log.info("no recognizer for \(lang.rawValue, privacy: .public) (\(error.localizedDescription, privacy: .public)); recording only")
             lastEngine = "AI listening (server)"
-            try capture.start(target: nil, recorder: recorder, onBuffer: nil)
+            try connect(target: nil, recorder: recorder, onBuffer: nil)
             hasLiveText = false
         }
         isListening = true
     }
 
     private func startRecognizer(lang: Lang, contextual: [String], recorder: UtteranceRecorder?) async throws {
+        sessionGen &+= 1
+        let gen = sessionGen
         let backend = await pickBackend(for: lang)
         switch backend {
         case .transcriber(let locale):
@@ -144,11 +162,12 @@ final class SpeechService {
             resultsTask = Task { [weak self] in
                 do {
                     for try await result in module.results {
-                        self?.receive(String(result.text.characters), isFinal: result.isFinal)
+                        self?.receive(String(result.text.characters), isFinal: result.isFinal, gen: gen)
                     }
                 } catch {
                     self?.log.error("transcriber results ended: \(error.localizedDescription, privacy: .public)")
                 }
+                self?.recognizerEnded(gen: gen)
             }
             try await startAnalyzer(modules: [module], contextual: contextual, recorder: recorder)
         case .dictation(let locale):
@@ -157,15 +176,16 @@ final class SpeechService {
             resultsTask = Task { [weak self] in
                 do {
                     for try await result in module.results {
-                        self?.receive(String(result.text.characters), isFinal: result.isFinal)
+                        self?.receive(String(result.text.characters), isFinal: result.isFinal, gen: gen)
                     }
                 } catch {
                     self?.log.error("dictation results ended: \(error.localizedDescription, privacy: .public)")
                 }
+                self?.recognizerEnded(gen: gen)
             }
             try await startAnalyzer(modules: [module], contextual: contextual, recorder: recorder)
         case .legacy:
-            try startLegacy(lang: lang, contextual: contextual, recorder: recorder)
+            try startLegacy(lang: lang, contextual: contextual, recorder: recorder, gen: gen)
         }
     }
 
@@ -174,7 +194,8 @@ final class SpeechService {
     /// is listening, or no recognizer on the phone knows `lang` (recording then goes on alone).
     @discardableResult
     func restart(in lang: Lang, contextual: [String]) async -> Bool {
-        guard isListening, restartTask == nil else { return false }
+        if isContinuous { contLang = lang }
+        guard isListening, restartTask == nil, rearmTask == nil else { return false }
         let task = Task { [weak self] () -> Bool in
             guard let self else { return false }
             return await self.performRestart(lang: lang, contextual: contextual)
@@ -187,7 +208,9 @@ final class SpeechService {
 
     private func performRestart(lang: Lang, contextual: [String]) async -> Bool {
         let heard = transcript
+        ending = true
         await teardown()
+        ending = false
         carry = heard
         finalized = ""
         volatile = ""
@@ -204,7 +227,7 @@ final class SpeechService {
             hasLiveText = false
             if isListening, let recorder {
                 log.info("no recognizer for \(lang.rawValue, privacy: .public) mid-sentence; recording only")
-                try? capture.start(target: nil, recorder: recorder, onBuffer: nil)
+                try? connect(target: nil, recorder: recorder, onBuffer: nil)
             }
             return false
         }
@@ -212,12 +235,29 @@ final class SpeechService {
 
     /// Stops listening and returns the whole sentence once the recognizer has finished it, with the recording.
     func stop() async -> Utterance {
+        if isContinuous { return await stopContinuousSentence() }
         if let restartTask { _ = await restartTask.value }
         guard isListening else { return Utterance(text: transcript, audio: nil) }
         isListening = false
         capture.stop()
         let audio = recorder?.wav()
         recorder = nil
+        ending = true
+        await finishRecognizer()
+        ending = false
+        onText = nil
+        return Utterance(text: transcript, audio: audio)
+    }
+
+    /// `stop` while listening continuously: the sentence so far, then the microphone closes.
+    private func stopContinuousSentence() async -> Utterance {
+        let u = await cut(record: false)
+        await stopContinuous()
+        return u
+    }
+
+    /// Lets the recognizer finish the words it has (finalize, or end of audio for SFSpeechRecognizer) and lets it go.
+    private func finishRecognizer() async {
         if let analyzer {
             inputContinuation?.finish()
             inputContinuation = nil
@@ -229,11 +269,13 @@ final class SpeechService {
         } else if let legacyRequest {
             legacyRequest.request.endAudio()
             if !legacyDone {
+                let gen = sessionGen
                 await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
                     legacyFinal = c
                     Task { [weak self] in
                         try? await Task.sleep(for: .milliseconds(1500))
-                        self?.resumeLegacyFinal()
+                        guard let self, self.sessionGen == gen else { return }
+                        self.resumeLegacyFinal()
                     }
                 }
             }
@@ -243,8 +285,6 @@ final class SpeechService {
             legacyRecognizer = nil
         }
         resultsTask = nil
-        onText = nil
-        return Utterance(text: transcript, audio: audio)
     }
 
     /// Stops at once and throws the words away.
@@ -258,9 +298,12 @@ final class SpeechService {
         if wasListening { carry = ""; finalized = ""; volatile = "" }
     }
 
-    /// Stops the microphone and every recognizer, keeping the handler and the recorder.
+    /// Stops every recognizer, keeping the handler and the recorder. The microphone stops too, except while listening
+    /// continuously: then its audio is held for the next recognizer.
     private func teardown() async {
-        capture.stop()
+        // Whatever the old recognizer still sends (results, its end) no longer counts.
+        sessionGen &+= 1
+        if isContinuous { capture.park() } else { capture.stop() }
         inputContinuation?.finish()
         inputContinuation = nil
         if let analyzer {
@@ -276,7 +319,8 @@ final class SpeechService {
         resumeLegacyFinal()
     }
 
-    private func receive(_ text: String, isFinal: Bool) {
+    private func receive(_ text: String, isFinal: Bool, gen: Int) {
+        guard gen == sessionGen else { return }
         if isFinal {
             finalized += text
             volatile = ""
@@ -302,12 +346,24 @@ final class SpeechService {
         self.analyzer = analyzer
         self.inputContinuation = continuation
         try await analyzer.start(inputSequence: stream)
-        try capture.start(target: format, recorder: recorder) { buffer in
+        try connect(target: format, recorder: recorder) { buffer in
             continuation.yield(AnalyzerInput(buffer: buffer))
         }
     }
 
-    private func startLegacy(lang: Lang, contextual: [String], recorder: UtteranceRecorder?) throws {
+    /// Gives the microphone to the recognizer being started: opened for this one sentence, or (continuous) the open
+    /// microphone with the audio held since the last recognizer replayed first.
+    private func connect(target: AVAudioFormat?, recorder: UtteranceRecorder?, onBuffer: (@Sendable (AVAudioPCMBuffer) -> Void)?) throws {
+        if isContinuous {
+            try capture.startEngine(metering: true)
+            capture.setRecorder(recorder)
+            try capture.attach(target: target, onBuffer: onBuffer)
+        } else {
+            try capture.start(target: target, recorder: recorder, onBuffer: onBuffer)
+        }
+    }
+
+    private func startLegacy(lang: Lang, contextual: [String], recorder: UtteranceRecorder?, gen: Int) throws {
         guard let recognizer = Self.legacyRecognizer(for: lang), recognizer.isAvailable else {
             throw SpeechError.unavailable
         }
@@ -325,12 +381,15 @@ final class SpeechService {
             let text = result?.bestTranscription.formattedString
             let done = (result?.isFinal ?? false) || error != nil
             Task { @MainActor [weak self] in
-                guard let self else { return }
+                guard let self, gen == self.sessionGen else { return }
                 if let text { self.finalized = ""; self.volatile = text; self.onText?(self.transcript) }
-                if done { self.resumeLegacyFinal() }
+                if done {
+                    self.resumeLegacyFinal()
+                    self.recognizerEnded(gen: gen)
+                }
             }
         }
-        try capture.start(target: nil, recorder: recorder) { buffer in box.request.append(buffer) }
+        try connect(target: nil, recorder: recorder) { buffer in box.request.append(buffer) }
     }
 
     /// SFSpeechRecognizer for the language; Marathi may use Hindi's (both are Devanagari). Never the phone's own
@@ -356,6 +415,151 @@ final class SpeechService {
             _ = await group.next()
             group.cancelAll()
         }
+    }
+
+    // MARK: - Continuous listening (the home screen)
+
+    /// Opens the microphone and keeps it open across sentences, with the energy meter on for endpointing. `record`: each
+    /// sentence is also recorded for AI listening (and listening goes on with no recognizer on the phone for `lang`).
+    func startContinuous(lang: Lang, contextual: [String], record: Bool, onText: @escaping TextHandler) async throws {
+        await cancel()
+        isContinuous = true
+        contLang = lang
+        contContextual = contextual
+        restarts = []
+        carry = ""
+        finalized = ""
+        volatile = ""
+        self.onText = onText
+        let recorder = record ? UtteranceRecorder(rolling: true) : nil
+        self.recorder = recorder
+        do {
+            try capture.startEngine(metering: true)
+        } catch {
+            isContinuous = false
+            self.recorder = nil
+            self.onText = nil
+            throw error
+        }
+        isListening = true
+        do {
+            try await startRecognizer(lang: lang, contextual: contextual, recorder: recorder)
+            hasLiveText = true
+        } catch {
+            ending = true
+            await teardown()
+            ending = false
+            guard recorder != nil, isContinuous else {
+                isContinuous = false
+                isListening = false
+                capture.stop()
+                self.recorder = nil
+                self.onText = nil
+                throw error
+            }
+            log.info("no recognizer for \(lang.rawValue, privacy: .public) (\(error.localizedDescription, privacy: .public)); recording only")
+            lastEngine = "AI listening (server)"
+            capture.setRecorder(recorder)
+            try? capture.attach(target: nil, onBuffer: nil)
+            hasLiveText = false
+        }
+    }
+
+    /// Closes the microphone and lets every recognizer go; the words in progress are dropped.
+    func stopContinuous() async {
+        guard isContinuous else { return }
+        isContinuous = false
+        if let rearmTask { await rearmTask.value }
+        await cancel()
+    }
+
+    /// The sentence is over (an endpoint): returns its words and recording, and starts the next sentence's recognizer on
+    /// the audio held since this moment, so nothing said meanwhile is lost. `record`: record the next sentence too.
+    func cut(record: Bool) async -> Utterance {
+        if let restartTask { _ = await restartTask.value }
+        if let rearmTask { await rearmTask.value }
+        guard isContinuous, isListening else { return Utterance(text: transcript, audio: nil) }
+        ending = true
+        capture.park()
+        let old = recorder
+        let fresh = record ? UtteranceRecorder(rolling: true) : nil
+        recorder = fresh
+        capture.setRecorder(fresh)
+        let audio = old?.wav()
+        await finishRecognizer()
+        let text = transcript
+        carry = ""
+        finalized = ""
+        volatile = ""
+        ending = false
+        rearm(keepWords: false)
+        return Utterance(text: text, audio: audio)
+    }
+
+    /// While the app speaks, the microphone's audio is dropped.
+    func setMuted(_ on: Bool) { capture.setMuted(on) }
+
+    /// The microphone's energy since the last call, for the endpoint detector.
+    func drainEnergy() -> [EnergyFrame] { capture.drainEnergy() }
+
+    /// The language for the next recognizer (the app switched language between sentences).
+    func setContinuousLanguage(_ lang: Lang) { contLang = lang }
+
+    /// Words to favour from the next recognizer on, such as customer names.
+    func setContextual(_ words: [String]) { contContextual = words }
+
+    /// A recognizer stopped by itself (end of its stream, an error, a time limit): start another, keeping the words.
+    private func recognizerEnded(gen: Int) {
+        guard isContinuous, isListening, !ending, gen == sessionGen, rearmTask == nil, restartTask == nil else { return }
+        log.info("recognizer ended by itself; starting another")
+        rearm(keepWords: true)
+    }
+
+    private func rearm(keepWords: Bool) {
+        guard rearmTask == nil else { return }
+        rearmTask = Task { [weak self] in
+            guard let self else { return }
+            await self.performRearm(keepWords: keepWords)
+            self.rearmTask = nil
+        }
+    }
+
+    private func performRearm(keepWords: Bool) async {
+        let heard = keepWords ? transcript : ""
+        ending = true
+        await teardown()
+        ending = false
+        carry = heard
+        finalized = ""
+        volatile = ""
+        guard isContinuous, isListening else { return }
+        // A recognizer that keeps stopping by itself rests a moment; past that, the microphone records alone until the
+        // next sentence (the endpoint detector works on the sound either way). Restarts at a sentence's end do not count.
+        var stops = 0
+        if keepWords {
+            let now = Date.now
+            restarts = restarts.filter { now.timeIntervalSince($0) < 10 } + [now]
+            stops = restarts.count
+        }
+        if stops > 3 {
+            try? await Task.sleep(for: .seconds(1))
+            guard isContinuous, isListening else { return }
+        }
+        if stops <= 6 {
+            do {
+                try await startRecognizer(lang: contLang, contextual: contContextual, recorder: recorder)
+                hasLiveText = true
+                if !isContinuous || !isListening { await teardown() }
+                return
+            } catch {
+                log.info("recognizer did not restart: \(error.localizedDescription, privacy: .public)")
+                await teardown()
+            }
+        }
+        hasLiveText = false
+        guard isContinuous, isListening else { return }
+        capture.setRecorder(recorder)
+        try? capture.attach(target: nil, onBuffer: nil)
     }
 
     // MARK: - Choosing an engine

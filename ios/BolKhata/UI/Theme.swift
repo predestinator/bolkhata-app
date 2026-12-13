@@ -93,6 +93,7 @@ enum Symbols {
         case .confirm: "checkmark"
         case .cancel: "xmark"
         case .order: "fork.knife"
+        case .question: "questionmark.bubble.fill"
         case nil: "waveform"
         }
     }

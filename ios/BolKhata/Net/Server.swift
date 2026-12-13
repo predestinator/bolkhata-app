@@ -29,7 +29,7 @@ final class NetworkMonitor {
 }
 
 /// The BolKhata server: the AI voice (/api/tts), AI listening (/api/listen), early picks while speaking
-/// (/api/understand), the language probe (/api/lang) and what it offers (/api/config). Every request carries an
+/// (/api/understand), the language probe (/api/lang), answers to questions (/api/ask) and what it offers (/api/config). Every request carries an
 /// X-Request-ID that the server logs, so one sentence can be followed end to end. No text or audio is logged here.
 @MainActor
 @Observable
@@ -121,6 +121,12 @@ final class Server {
         }
     }
 
+    /// POST /api/ask: the answer, plain text in the asked language.
+    struct Answer: Decodable, Equatable, Sendable {
+        var answer: String
+        var lang: String?
+    }
+
     enum Failure: LocalizedError {
         /// 503: the server has no AI voice or AI listening configured.
         case notConfigured
@@ -161,6 +167,8 @@ final class Server {
     @ObservationIgnored private var langDownUntil = Date.distantPast
     /// After a 429 to a partial, partials rest (the final request of a sentence is still sent).
     @ObservationIgnored private var partialDownUntil = Date.distantPast
+    /// After a 503 (no AI key) or a 429, questions rest.
+    @ObservationIgnored private var askDownUntil = Date.distantPast
     @ObservationIgnored private var refreshing: Task<Void, Never>?
     private let session: URLSession
     private let log = Logger(subsystem: "com.sahilbhalerao.bolkhata", category: "server")
@@ -188,6 +196,9 @@ final class Server {
 
     /// Progressive AI listening (partials while the owner speaks) can be sent now.
     var partialReady: Bool { aiAvailable == true && Date.now >= partialDownUntil }
+
+    /// A question can be sent now: the server has not said its AI is off, nor asked to slow down.
+    var askReady: Bool { Date.now >= askDownUntil }
 
     // MARK: - Config
 
@@ -344,6 +355,41 @@ final class Server {
             langDownUntil = Date.now.addingTimeInterval(60)
             throw error
         }
+    }
+
+    // MARK: - Answers
+
+    /// The longest question sent.
+    static let maxQuestionChars = 500
+
+    /// Asks one question with the shop's numbers (`context`: the JSON object from the engine's askContext). Throws
+    /// `notConfigured` on a 503 (no AI key on the server), and on any other failure; the caller says it plainly.
+    func ask(question: String, lang: Lang, context: Data) async throws -> Answer {
+        guard askReady else { throw Failure.notConfigured }
+        let q = String(question.split(whereSeparator: \.isWhitespace).joined(separator: " ").prefix(Self.maxQuestionChars))
+        let ctx = (try? JSONSerialization.jsonObject(with: context)) as? [String: Any] ?? [:]
+        var request = URLRequest(url: Self.base.appending(path: "api/ask"), timeoutInterval: 12)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        let body: [String: Any] = ["question": q, "lang": lang.rawValue, "context": ctx]
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        let (data, http) = try await send(request)
+        switch http.statusCode {
+        case 200: break
+        case 503:
+            askDownUntil = Date.now.addingTimeInterval(Self.rest(after: http, otherwise: 600))
+            throw Failure.notConfigured
+        case 429:
+            askDownUntil = Date.now.addingTimeInterval(Self.rest(after: http, otherwise: 60))
+            throw Failure.http(429)
+        default:
+            throw Failure.http(http.statusCode)
+        }
+        guard let reply = try? JSONDecoder().decode(Answer.self, from: data),
+              !reply.answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        else { throw Failure.badResponse }
+        return reply
     }
 
     /// Non-empty, trimmed, first spelling kept.

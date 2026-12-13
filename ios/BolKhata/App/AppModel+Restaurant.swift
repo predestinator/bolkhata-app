@@ -64,8 +64,9 @@ extension AppModel {
 
     /// A spoken sentence that is about an order: dishes, a vague ask, a table, or "bas". Returns false when it is not
     /// one, so it is read as a khata command instead. Hands-free: while the order is not closed with "bas", the app
-    /// listens again for the next dish (when "listen again" is on).
-    func takeOrder(_ text: String, reading: ParsedOrder, heardAs: String?, lang l: Lang) async -> Bool {
+    /// listens again for the next dish (when "listen again" is on). `stayHome`: taken from the home screen's card, which
+    /// already read it back; the order is stored without opening its page (unless a vague ask needs the page's cards).
+    func takeOrder(_ text: String, reading: ParsedOrder, heardAs: String?, lang l: Lang, stayHome: Bool = false) async -> Bool {
         let lines = reading.lines.filter { menuItem($0.itemId) != nil }
         var target = targetOrder()
         if lines.isEmpty && reading.vague.isEmpty && !(target != nil && (reading.done || reading.table != nil)) { return false }
@@ -91,13 +92,15 @@ extension AppModel {
         liveOrder = nil
         liveText = heardAs ?? text
         if listening == .thinking { listening = .idle }
+        if stayHome && reading.vague.isEmpty { return true }
         if path.last != .order(o.id) { path = [.order(o.id)] }
+        if stayHome { return true }
         var said: [String] = []
         if !lines.isEmpty { said.append(lines.map { "\(Money.plain($0.qty)) \(dishName($0.itemId))" }.joined(separator: ", ")) }
         if let first = vague.first, !reading.vague.isEmpty { said.append(first.suggestions.prefix(3).map { dishName($0) }.joined(separator: ", ") + "?") }
         else if reading.table != nil, let t = o.table { said.append("\(L10n.t(.table, l)) \(t)") }
         if o.total > 0 && (!lines.isEmpty || reading.done) { said.append("\(L10n.t(.total, l)) \(Money.inr(o.total))") }
-        if !said.isEmpty && profile.speak && !quiet { await speaker.say(said.joined(separator: ". "), lang: l) }
+        if !said.isEmpty && profile.speak && !quiet { await speakOut(said.joined(separator: ". "), l) }
         var stillOnIt = false
         if case .order(let id)? = path.last, id == o.id { stillOnIt = true }
         if !reading.done && stillOnIt && profile.autoListen && !quiet && listening == .idle && confirmation == nil {
@@ -213,7 +216,7 @@ extension AppModel {
 
 extension AppModel: LiveHost {
     var fallbackLang: Lang { profile.fallbackLanguage }
-    var isListeningNow: Bool { listening == .listening }
+    var isListeningNow: Bool { capturing }
     /// Online, and not taking screenshots (CI stays offline and silent).
     var isOnline: Bool { network.isOnline && !quiet }
 
@@ -223,7 +226,7 @@ extension AppModel: LiveHost {
     func confirmLanguage(_ l: Lang, midSentence: Bool) -> Bool {
         guard l != lang else { return false }
         switchLanguage(to: l)
-        if midSentence && listening == .listening {
+        if midSentence && capturing {
             let names = customerNames()
             Task { await speech.restart(in: l, contextual: names) }
         }
@@ -232,6 +235,6 @@ extension AppModel: LiveHost {
 
     func hintsChanged() {
         play(.tick)
-        if listening == .listening { readLive(liveText) }
+        if capturing { readLive(liveText) }
     }
 }

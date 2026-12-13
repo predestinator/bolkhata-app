@@ -194,5 +194,19 @@ extension L10n {
         .restaurant: "હોટલ / રેસ્ટોરન્ટ",
         .demoRestaurant: "હોટલ ડેમો",
         .loadDemoRestaurantAsk: "હાલની બધી એન્ટ્રી જતી રહેશે. ડેમો ડેટા લોડ કરવો છે?",
+        // hands-free home, the action card, answers (v7)
+        .hfListening: "સાંભળું છું. બસ બોલો.",
+        .hfPaused: "અટકાવેલું છે. સાંભળવા માટે અહીં દબાવો.",
+        .hfSpeakCue: "હિસાબ, ઓર્ડર કે કોઈ સવાલ બોલો",
+        .hfTapToSave: "સેવ કરવા કાર્ડ દબાવો",
+        .hfAutoSave: "જાતે સેવ થશે. રોકવા “ના” બોલો.",
+        .hfToggleHint: "સાંભળવાનું રોકો કે ફરી શરૂ કરો",
+        .undoLast: "પાછું લો",
+        .cardWho: "કોણ?",
+        .cardHowMuch: "કેટલા?",
+        .kQuestion: "સવાલ",
+        .askOffline: "ઇન્ટરનેટ આવે ત્યારે આનો જવાબ આપી શકીશ.",
+        .askUnavailable: "હમણાં જવાબ મળી શકે તેમ નથી.",
+        .askFailed: "જવાબ ન મળ્યો. ફરી પૂછો.",
     ]
 }

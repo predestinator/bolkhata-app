@@ -100,6 +100,17 @@ for l in hi en; do
   shot "live-lang-$l" 8 $(args_for live-lang "$l")
 done
 
+# v7, the counter's two halves (docs/CONTRACTS-v7.md): idle (totals and the greeting on top, the speak cue below),
+# mid-sentence (the understanding and chips on top, the card building below), the card with its countdown ring (held
+# part way round; nothing is saved), and the answer to a question in the top half.
+for l in hi ta en; do
+  for s in home mid card answer; do
+    wait=4; [ "$s" = mid ] && wait=5
+    # shellcheck disable=SC2046
+    shot "split-$s-$l" "$wait" $(args_for "$s" "$l")
+  done
+done
+
 # A spoken order on the live stage (restaurant demo): dishes on the rail and the ticket.
 for l in hi ta ml en; do
   # shellcheck disable=SC2046
@@ -109,8 +120,8 @@ done
 # The largest standard text size (the last stop of the slider in Settings > Display & Brightness > Text Size).
 xcrun simctl ui "$UDID" content_size extra-extra-extra-large >/dev/null 2>&1 || true
 for l in hi ta; do
-  for s in home check onboarding live-rail order; do
-    wait=4; [ "$s" = live-rail ] && wait=7
+  for s in home check onboarding live-rail order mid card answer; do
+    wait=4; [ "$s" = live-rail ] && wait=7; [ "$s" = mid ] && wait=5
     # shellcheck disable=SC2046
     shot "xxxl-$s-$l" "$wait" $(args_for "$s" "$l")
   done
@@ -144,12 +155,17 @@ burst check-ml 4 $(args_for check ml)
 burst live-rail-hi 4 $(args_for live-rail hi)
 # shellcheck disable=SC2046
 burst live-order-ta 4 $(args_for live-order ta)
+# The two halves while the sentence comes in, and the card with its ring: nothing may jump between frames.
+# shellcheck disable=SC2046
+burst split-mid-hi 3 $(args_for mid hi)
+# shellcheck disable=SC2046
+burst split-card-ta 4 $(args_for card ta)
 
 xcrun simctl terminate "$UDID" "$BUNDLE" >/dev/null 2>&1 || true
 
 # Where consecutive burst frames differ, in points (ios/scripts/shotdiff.swift).
 if xcrun swiftc -O -o "$OUT/shotdiff" "$HERE/shotdiff.swift" >/dev/null 2>&1; then
-  for name in home-hi onboarding-hi onboarding-ta live-ta check-ml live-rail-hi live-order-ta; do
+  for name in home-hi onboarding-hi onboarding-ta live-ta check-ml live-rail-hi live-order-ta split-mid-hi split-card-ta; do
     files=()
     for i in 1 2 3 4 5 6; do [ -f "$OUT/burst/$name-$i.png" ] && files+=("$OUT/burst/$name-$i.png"); done
     [ "${#files[@]}" -ge 2 ] && { echo "== $name"; "$OUT/shotdiff" "${files[@]}"; }

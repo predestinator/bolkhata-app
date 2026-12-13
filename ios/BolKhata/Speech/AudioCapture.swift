@@ -1,8 +1,11 @@
 import AVFAudio
 import Foundation
 
-/// Microphone capture with AVAudioEngine. Buffers are handed out on the audio thread, already converted to the
-/// format the recognizer asked for. Not actor-isolated on purpose: the tap block runs on a real-time thread.
+/// Microphone capture with AVAudioEngine. One tap stays installed while the microphone is open and hands each buffer
+/// to whatever is listening now: a recognizer (converted to the format it asked for), the recorder for AI listening, and
+/// the energy meter for endpointing. Recognizers can come and go while the microphone stays open: between them the audio
+/// is held and replayed to the next one, so no words are lost. Not actor-isolated on purpose: the tap block runs on a
+/// real-time thread.
 final class AudioCapture: @unchecked Sendable {
     enum CaptureError: LocalizedError {
         case noMicrophone
@@ -18,6 +21,8 @@ final class AudioCapture: @unchecked Sendable {
     private let engine = AVAudioEngine()
     private let lock = NSLock()
     private var running = false
+    private var hardware: AVAudioFormat?
+    private let router = TapRouter()
 
     var isRunning: Bool { lock.withLock { running } }
 
@@ -35,20 +40,32 @@ final class AudioCapture: @unchecked Sendable {
         try AVAudioSession.sharedInstance().setActive(true)
     }
 
-    /// Starts the microphone. `target` nil means the hardware format. `recorder`, if given, keeps the sentence for
-    /// AI listening; `onBuffer` nil means only the recorder is fed (no recognizer on the phone for this language).
+    /// Starts the microphone for one recognizer (one sentence, the punch flow). `target` nil means the hardware format.
+    /// `recorder`, if given, keeps the sentence for AI listening; `onBuffer` nil means only the recorder is fed (no
+    /// recognizer on the phone for this language).
     func start(target: AVAudioFormat?, recorder: UtteranceRecorder? = nil, onBuffer: (@Sendable (AVAudioPCMBuffer) -> Void)?) throws {
         stop()
+        try startEngine(metering: false)
+        router.set(recorder: recorder)
+        do { try attach(target: target, onBuffer: onBuffer) } catch {
+            stop()
+            throw error
+        }
+    }
+
+    /// Opens the microphone and keeps it open (hands-free listening); listeners come and go with `attach` and `park`.
+    /// `metering` keeps the energy of every buffer for `drainEnergy`.
+    func startEngine(metering: Bool) throws {
+        if isRunning {
+            router.setMetering(metering)
+            return
+        }
         try Self.configureSession()
         let input = engine.inputNode
-        let hardware = input.outputFormat(forBus: 0)
-        guard hardware.sampleRate > 0, hardware.channelCount > 0 else { throw CaptureError.noMicrophone }
-        var conversion: Conversion?
-        if onBuffer != nil, let target, target != hardware {
-            guard let converter = AVAudioConverter(from: hardware, to: target) else { throw CaptureError.converter }
-            conversion = Conversion(converter: converter, format: target)
-        }
-        Self.installTap(on: input, format: hardware, conversion: conversion, recorder: recorder, onBuffer: onBuffer)
+        let format = input.outputFormat(forBus: 0)
+        guard format.sampleRate > 0, format.channelCount > 0 else { throw CaptureError.noMicrophone }
+        router.reset(metering: metering)
+        Self.installTap(on: input, format: format, router: router)
         engine.prepare()
         do {
             try engine.start()
@@ -56,31 +73,218 @@ final class AudioCapture: @unchecked Sendable {
             input.removeTap(onBus: 0)
             throw error
         }
-        lock.withLock { running = true }
+        lock.withLock {
+            running = true
+            hardware = format
+        }
     }
+
+    /// The recognizer that gets the microphone from now on, after any audio held since `park`. nil: none (recording or
+    /// metering only).
+    func attach(target: AVAudioFormat?, onBuffer: (@Sendable (AVAudioPCMBuffer) -> Void)?) throws {
+        guard let onBuffer else {
+            router.set(consumer: nil)
+            return
+        }
+        let hw = lock.withLock { hardware }
+        var conversion: Conversion?
+        if let target, let hw, target != hw {
+            guard let converter = AVAudioConverter(from: hw, to: target) else { throw CaptureError.converter }
+            conversion = Conversion(converter: converter, format: target)
+        }
+        router.set(consumer: TapRouter.Consumer(conversion: conversion, onBuffer: onBuffer))
+    }
+
+    /// The recognizer is being changed: the microphone stays open and its audio is held (up to a few seconds) for the
+    /// next `attach`.
+    func park() { router.park() }
+
+    /// The recorder for AI listening from now on (a new one per sentence).
+    func setRecorder(_ recorder: UtteranceRecorder?) { router.set(recorder: recorder) }
+
+    /// While the app speaks, the microphone's audio is dropped, so the app never hears itself.
+    func setMuted(_ on: Bool) { router.setMuted(on) }
+
+    /// The energy frames measured since the last call, oldest first.
+    func drainEnergy() -> [EnergyFrame] { router.drain() }
 
     func stop() {
         let wasRunning = lock.withLock { () -> Bool in
-            defer { running = false }
+            defer {
+                running = false
+                hardware = nil
+            }
             return running
         }
+        router.reset(metering: false)
         guard wasRunning else { return }
         engine.inputNode.removeTap(onBus: 0)
         engine.stop()
     }
 
     // Static and nonisolated so the closure is not tied to any actor; it runs on the audio thread.
-    private static func installTap(on input: AVAudioInputNode, format: AVAudioFormat, conversion: Conversion?, recorder: UtteranceRecorder?,
-                                   onBuffer: (@Sendable (AVAudioPCMBuffer) -> Void)?) {
+    private static func installTap(on input: AVAudioInputNode, format: AVAudioFormat, router: TapRouter) {
         input.installTap(onBus: 0, bufferSize: 2048, format: format) { buffer, _ in
-            recorder?.append(buffer)
-            guard let onBuffer else { return }
-            if let conversion {
-                if let out = conversion.convert(buffer) { onBuffer(out) }
-            } else {
-                onBuffer(buffer)
+            router.handle(buffer)
+        }
+    }
+}
+
+/// Hands each microphone buffer to the listeners of the moment. Changed on the main actor, read on the audio thread;
+/// a lock guards the state. Held audio is replayed on the audio thread, so a converter is only ever used from there.
+private final class TapRouter: @unchecked Sendable {
+    struct Consumer {
+        let conversion: Conversion?
+        let onBuffer: @Sendable (AVAudioPCMBuffer) -> Void
+    }
+
+    /// Audio held while the recognizer is changed, at most this long.
+    static let maxHeldMs = 4000.0
+    /// Energy frames kept when nobody drains them (about half a minute).
+    static let maxFrames = 600
+
+    private let lock = NSLock()
+    private var consumer: Consumer?
+    private var parking = false
+    private var held: [(buffer: AVAudioPCMBuffer, ms: Double)] = []
+    private var heldMs = 0.0
+    private var replay: [AVAudioPCMBuffer] = []
+    private var recorder: UtteranceRecorder?
+    private var muted = false
+    private var metering = false
+    private var frames: [EnergyFrame] = []
+
+    func reset(metering on: Bool) {
+        lock.withLock {
+            consumer = nil
+            parking = false
+            held = []
+            heldMs = 0
+            replay = []
+            recorder = nil
+            muted = false
+            metering = on
+            frames = []
+        }
+    }
+
+    func setMetering(_ on: Bool) {
+        lock.withLock {
+            metering = on
+            if !on { frames = [] }
+        }
+    }
+
+    func set(recorder r: UtteranceRecorder?) { lock.withLock { recorder = r } }
+
+    func set(consumer c: Consumer?) {
+        lock.withLock {
+            consumer = c
+            if parking {
+                replay = c == nil ? [] : held.map { $0.buffer }
+                held = []
+                heldMs = 0
+                parking = false
             }
         }
+    }
+
+    func park() {
+        lock.withLock {
+            consumer = nil
+            replay = []
+            if !parking {
+                parking = true
+                held = []
+                heldMs = 0
+            }
+        }
+    }
+
+    func setMuted(_ on: Bool) {
+        lock.withLock {
+            muted = on
+            if on {
+                held = []
+                heldMs = 0
+                frames = []
+            }
+        }
+    }
+
+    func drain() -> [EnergyFrame] {
+        lock.withLock { () -> [EnergyFrame] in
+            defer { frames = [] }
+            return frames
+        }
+    }
+
+    /// Audio thread.
+    func handle(_ buffer: AVAudioPCMBuffer) {
+        let rate = buffer.format.sampleRate
+        let ms = rate > 0 ? Double(buffer.frameLength) / rate * 1000 : 0
+        let level = Self.rms(buffer)
+        lock.lock()
+        if muted {
+            lock.unlock()
+            return
+        }
+        if metering {
+            frames.append(EnergyFrame(rms: level, ms: ms))
+            if frames.count > Self.maxFrames { frames.removeFirst(frames.count - Self.maxFrames) }
+        }
+        let rec = recorder
+        let cons = consumer
+        let holding = parking
+        var flush: [AVAudioPCMBuffer] = []
+        if holding {
+            held.append((buffer: buffer, ms: ms))
+            heldMs += ms
+            while heldMs > Self.maxHeldMs, held.count > 1 {
+                heldMs -= held.removeFirst().ms
+            }
+        } else if cons != nil, !replay.isEmpty {
+            flush = replay
+            replay = []
+        }
+        lock.unlock()
+        rec?.append(buffer)
+        guard !holding, let cons else { return }
+        for b in flush { Self.deliver(b, to: cons) }
+        Self.deliver(buffer, to: cons)
+    }
+
+    private static func deliver(_ buffer: AVAudioPCMBuffer, to c: Consumer) {
+        if let conversion = c.conversion {
+            if let out = conversion.convert(buffer) { c.onBuffer(out) }
+        } else {
+            c.onBuffer(buffer)
+        }
+    }
+
+    /// Loudness of the first channel as a fraction of full scale.
+    static func rms(_ b: AVAudioPCMBuffer) -> Float {
+        let n = Int(b.frameLength)
+        guard n > 0 else { return 0 }
+        let step = max(1, b.stride)
+        var sum: Float = 0
+        if let data = b.floatChannelData {
+            let p = data[0]
+            for i in 0..<n {
+                let v = p[i * step]
+                sum += v * v
+            }
+        } else if let data = b.int16ChannelData {
+            let p = data[0]
+            for i in 0..<n {
+                let v = Float(p[i * step]) / 32768
+                sum += v * v
+            }
+        } else {
+            return 0
+        }
+        let r = (sum / Float(n)).squareRoot()
+        return r.isFinite ? r : 0
     }
 }
 
@@ -118,12 +322,20 @@ final class UtteranceRecorder: @unchecked Sendable {
     /// Follows the quietest level quickly and rises slowly (about 2% a second), so it tracks the room, not the voice.
     private var noiseFloor: Float = 0.005
 
-    init?(maxSeconds: Double = 28) {
+    /// Hands-free: until speech is heard only the last half second is kept, so a recorder that waits through a long
+    /// quiet still has room for the sentence (and its first syllable).
+    private let rolling: Bool
+    /// Frames dropped from the front while rolling.
+    private var base = 0
+    static let preRollSeconds = 0.5
+
+    init?(maxSeconds: Double = 28, rolling: Bool = false) {
         guard let target = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: Double(Self.sampleRate), channels: 1, interleaved: true) else {
             return nil
         }
         self.target = target
         self.maxSeconds = maxSeconds
+        self.rolling = rolling
     }
 
     private var maxBytes: Int { Int(maxSeconds * Double(Self.sampleRate)) * 2 }
@@ -156,6 +368,14 @@ final class UtteranceRecorder: @unchecked Sendable {
         samples.withMemoryRebound(to: UInt8.self, capacity: n * 2) { raw in
             pcm.append(raw, count: bytes)
         }
+        if rolling && firstSpeechFrame == nil {
+            let keep = Int(Self.preRollSeconds * Double(Self.sampleRate)) * 2
+            if pcm.count > keep * 4 {
+                let drop = pcm.count - keep
+                pcm = pcm.subdata(in: drop..<pcm.count)
+                base += drop / 2
+            }
+        }
     }
 
     var activity: Activity {
@@ -179,7 +399,7 @@ final class UtteranceRecorder: @unchecked Sendable {
     func snapshot(maxSeconds: Double = 6) -> Data? {
         lock.withLock {
             guard let first = firstSpeechFrame else { return nil }
-            let from = max(0, first - Self.sampleRate / 4) * 2
+            let from = max(0, first - base - Self.sampleRate / 4) * 2
             let to = min(pcm.count, from + Int(maxSeconds * Double(Self.sampleRate)) * 2)
             guard to - from >= Self.minBytes else { return nil }
             return Self.wav(pcm: pcm.subdata(in: from..<to), sampleRate: Self.sampleRate)

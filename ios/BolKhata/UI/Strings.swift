@@ -34,6 +34,9 @@ enum S: String, CaseIterable {
     case menu, todayOrders, noOrders, table, pickTable, total, payCash, payUpi, onKhata, notPaid, cancelOrder
     case addItem, dishName, price, course, veg, nonveg, menuEmpty, cStarter, cSnack, cMain, cBread, cRice, cDessert, cDrink
     case business, kirana, restaurant, demoRestaurant, loadDemoRestaurantAsk
+    // hands-free home: the two halves, the action card, answers to questions (v7)
+    case hfListening, hfPaused, hfSpeakCue, hfTapToSave, hfAutoSave, hfToggleHint, undoLast, cardWho, cardHowMuch, kQuestion
+    case askOffline, askUnavailable, askFailed
     // onboarding
     case obLang, obShop, obOwner, obUpi, obUpiBad, obDone, obSkip, obSkipAll, obAgain, obOk, obTapToAnswer, obType, obWelcome
 }

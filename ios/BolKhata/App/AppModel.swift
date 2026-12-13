@@ -16,11 +16,14 @@ enum Route: Hashable {
     case order(String)
 }
 
-/// What one undo takes back: entries written, a customer added, an order put on khata (back to open).
+/// What one undo takes back: entries written, a customer added, an order put on khata (back to open), an order taken
+/// by voice on the home screen (a new one goes, one that had dishes added goes back to how it was).
 struct UndoRecord {
     var entryIds: [String]
     var customerId: String?
     var orderId: String? = nil
+    var createdOrderId: String? = nil
+    var previousOrder: Order? = nil
 }
 
 /// An order taking shape while it is spoken (restaurant): the dishes heard so far at menu prices, and their total.
@@ -41,6 +44,9 @@ struct EntryDraft {
     var cat = "other"
     var catManual = false
     var raw = ""
+    /// The kind was said in so many words (or pinned), not guessed: with a known customer and an amount, the card
+    /// saves by itself after its countdown.
+    var firm = false
 }
 
 struct RegisterDraft {
@@ -79,6 +85,8 @@ struct Reply: Identifiable, Equatable {
     let lang: Lang
     /// A short line shown above the reply and not spoken, such as "Switched to தமிழ்".
     var note: String? = nil
+    /// An answer to a question: it stays longer.
+    var sticky = false
 }
 
 /// One answer heard during set-up: the words, and the language they were spoken in when AI listening was sure of it.
@@ -102,7 +110,7 @@ enum ListenState { case idle, listening, thinking }
 @Observable
 final class AppModel {
     enum Via { case voice, typed, ai }
-    private enum Owner { case counter, onboarding }
+    enum Owner { case counter, onboarding }
 
     let engine: Engine
     let ledger: Ledger
@@ -145,8 +153,8 @@ final class AppModel {
     @ObservationIgnored var customerIds = Set<String>()
     @ObservationIgnored var customerChoices: [Server.UnderstandRequest.Choice] = []
     /// The language probe for this sentence: how many samples were sent, and whether to send more.
-    @ObservationIgnored private var probeStage = 0
-    @ObservationIgnored private var probeDone = false
+    @ObservationIgnored var probeStage = 0
+    @ObservationIgnored var probeDone = false
     @ObservationIgnored private var probeBusy = false
     /// Bumped per sentence, so an answer that arrives late never counts for the next one.
     @ObservationIgnored private var probeSeq = 0
@@ -155,7 +163,7 @@ final class AppModel {
     /// there are AI words they drive the live reading, as they are better than the phone's own for Indian languages.
     @ObservationIgnored private var partialTask: Task<Void, Never>?
     @ObservationIgnored private var partialStarted: Date?
-    @ObservationIgnored private var aiWords: String?
+    @ObservationIgnored var aiWords: String?
     /// The language probe goes at these seconds of speech while the language is not settled.
     nonisolated static let probeAt: [Double] = [1.2, 2.5, 4.0]
     /// Progressive AI listening sends the sentence so far this often.
@@ -168,11 +176,40 @@ final class AppModel {
     /// A row of Settings to scroll to, from the screenshot launch arguments.
     @ObservationIgnored var scrollAnchor: String?
 
-    @ObservationIgnored private var owner: Owner = .counter
+    // MARK: Hands-free on the home screen (v7, AppModel+HandsFree.swift)
+
+    /// Whether the home screen is listening.
+    var handsFree: HandsFree = .off
+    /// A sentence is coming in now (the endpoint detector heard voice).
+    var hearing = false
+    /// A finished sentence is being read.
+    var working = false
+    /// Waiting for the server's answer to a question.
+    var asking = false
+    /// The action card's countdown, and the undo after a save.
+    var autoSave = AutoSave()
+    /// Restaurant: the order on the action card, not yet on a ticket.
+    var pendingOrder: PendingOrder?
+    /// Restaurant: the order just taken from the card, shown printed with its undo.
+    var printedOrderId: String?
+    @ObservationIgnored var homeVisible = false
+    @ObservationIgnored var userPaused = false
+    @ObservationIgnored var detector = EndpointDetector()
+    @ObservationIgnored var pollTask: Task<Void, Never>?
+    @ObservationIgnored var reconcileTask: Task<Void, Never>?
+    @ObservationIgnored var reconcileAgain = false
+    @ObservationIgnored var countdownTask: Task<Void, Never>?
+    @ObservationIgnored var printTask: Task<Void, Never>?
+    @ObservationIgnored var sentenceTask: Task<Void, Never>?
+    @ObservationIgnored var queuedEnd: SentenceEnd?
+    /// How many replies are being spoken now; the microphone's audio is dropped while it is above zero.
+    @ObservationIgnored var muteDepth = 0
+
+    @ObservationIgnored var owner: Owner = .counter
     @ObservationIgnored private var undoStack: [UndoRecord] = []
     @ObservationIgnored private var silenceTask: Task<Void, Never>?
     @ObservationIgnored private var watchTask: Task<Void, Never>?
-    @ObservationIgnored private var replyTask: Task<Void, Never>?
+    @ObservationIgnored var replyTask: Task<Void, Never>?
     @ObservationIgnored private var onceContinuation: CheckedContinuation<Spoken, Never>?
     /// Shown with the next reply (a language switch), then dropped.
     @ObservationIgnored private var pendingNote: String?
@@ -223,6 +260,7 @@ final class AppModel {
         engine.setCustomers(all.map(\.engine))
         customerIds = Set(all.map(\.id))
         customerChoices = all.prefix(100).map { .init(id: $0.id, name: $0.name) }
+        speech.setContextual(all.flatMap { [$0.name, $0.nameDev].compactMap { $0 } })
         revision += 1
     }
 
@@ -258,6 +296,8 @@ final class AppModel {
 
     private func startListening(owner: Owner = .counter) async {
         guard listening != .listening else { return }
+        // One microphone: the home screen's hands-free listening gives way to this sentence.
+        if handsFree == .on || speech.isContinuous { await stopHandsFree() }
         speaker.stop()
         play(.punch)
         self.owner = owner
@@ -328,10 +368,11 @@ final class AppModel {
     }
 
     /// The language the words read as, by their words (senseDeal(...).lang in src/app.js).
-    private func wordLang(_ text: String) -> Lang? { Lang(tag: engine.sense(text, uiLang: lang).lang) }
+    func wordLang(_ text: String) -> Lang? { Lang(tag: engine.sense(text, uiLang: lang).lang) }
 
     /// The live ticket was tapped: take what it shows now, without waiting for AI listening (acceptEarly in src/app.js).
     func acceptEarly() async {
+        if handsFree == .on && hearing { return endpointNow() }
         guard listening == .listening, owner == .counter else { return }
         let shown = (aiWords ?? liveText).trimmingCharacters(in: .whitespacesAndNewlines)
         guard shown.range(of: "^[.…\\s]*$", options: .regularExpression) == nil else { return await finishListening() }
@@ -386,7 +427,7 @@ final class AppModel {
     /// The language probe: at 1.2, 2.5 and 4 s of speech the start of the recording goes to /api/lang, until one answer
     /// is sure (0.85) or the language is settled. Each answer is evidence for the language decision, so the app follows
     /// the owner within the first seconds.
-    private func probeLanguageIfDue(_ activity: UtteranceRecorder.Activity) {
+    func probeLanguageIfDue(_ activity: UtteranceRecorder.Activity) {
         guard owner == .counter, !probeDone, !probeBusy, !live.switchedThisSentence, probeStage < Self.probeAt.count,
               network.isOnline, server.langProbeReady, let since = activity.speechSeconds,
               since >= Self.probeAt[probeStage], let wav = speech.languageSample() else { return }
@@ -400,7 +441,7 @@ final class AppModel {
             self.probeBusy = false
             guard let heard else { self.probeDone = true; return }
             if heard.prob >= LiveSession.sureProb || stage >= Self.probeAt.count { self.probeDone = true }
-            guard !Task.isCancelled, self.listening == .listening else { return }
+            guard !Task.isCancelled, self.capturing else { return }
             self.live.langHeard(heard.lang, prob: heard.prob, ms: ms)
         }
     }
@@ -408,7 +449,7 @@ final class AppModel {
     /// Progressive AI listening: every 1.5 s while the owner speaks, the sentence so far goes to /api/listen as a partial.
     /// Its words fill the ticket while the owner is still talking and its language is evidence. One request at a time;
     /// an answer that arrives after its sentence ended is dropped.
-    private func partialIfDue(_ activity: UtteranceRecorder.Activity) {
+    func partialIfDue(_ activity: UtteranceRecorder.Activity) {
         guard owner == .counter, partialTask == nil, network.isOnline, server.partialReady, let since = activity.speechSeconds, since >= 1 else { return }
         if let started = partialStarted, Date.now.timeIntervalSince(started) < Self.partialEvery { return }
         guard let wav = speech.recordingSoFar(), wav.count <= Server.maxUploadBytes else { return }
@@ -419,7 +460,7 @@ final class AppModel {
             let heard = try? await server.listen(wav: wav, lang: "auto", keyterms: terms, english: false, partial: true)
             guard let self, self.probeSeq == seq else { return }
             self.partialTask = nil
-            guard let heard, !Task.isCancelled, self.listening == .listening else { return }
+            guard let heard, !Task.isCancelled, self.capturing else { return }
             self.partialHeard(heard, ms: ms)
         }
     }
@@ -427,7 +468,7 @@ final class AppModel {
     private func partialHeard(_ heard: Server.Heard, ms: Double) {
         if let l = Lang(tag: heard.lang) ?? Lang(tag: heard.aiLang), let p = heard.prob { live.langHeard(l, prob: p, ms: ms) }
         let words = heard.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !words.isEmpty, listening == .listening else { return }
+        guard !words.isEmpty, capturing else { return }
         aiWords = words
         if confirmation == nil {
             live.interim(words)
@@ -436,7 +477,7 @@ final class AppModel {
     }
 
     /// Stops the probe and progressive AI listening for this sentence; answers still on their way are dropped.
-    private func stopEarlyWork() {
+    func stopEarlyWork() {
         probeTask?.cancel()
         probeTask = nil
         partialTask?.cancel()
@@ -507,7 +548,7 @@ final class AppModel {
 
     /// The sentence as AI listening heard it, or nil (offline, not configured, too slow, any error): the phone's own
     /// transcript then stands.
-    private func aiListen(_ audio: Data, keyterms: [String]) async -> Server.Heard? {
+    func aiListen(_ audio: Data, keyterms: [String]) async -> Server.Heard? {
         do {
             return try await server.listen(wav: audio, lang: "auto", keyterms: keyterms, english: true)
         } catch {
@@ -518,7 +559,7 @@ final class AppModel {
 
     /// AI listening's words, or its English version when only that one makes sense to the engine (then the entry
     /// keeps the words as spoken, and the reply stays in the shop's language).
-    private func transcript(from heard: Server.Heard, onDevice: String) -> (text: String, heardAs: String?, replyIn: Lang?) {
+    func transcript(from heard: Server.Heard, onDevice: String) -> (text: String, heardAs: String?, replyIn: Lang?) {
         let native = heard.text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !native.isEmpty else { return (onDevice, nil, nil) }
         let english = (heard.english ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -537,6 +578,7 @@ final class AppModel {
         guard l != lang else { return }
         profile.language = l
         ledger.save()
+        speech.setContinuousLanguage(l)
         let note = String(format: L10n.t(.langSwitched, l), l.nativeName)
         log.info("switched language to \(l.rawValue, privacy: .public)")
         pendingNote = note
@@ -573,23 +615,24 @@ final class AppModel {
         if listening == .thinking { listening = .idle }
         post(Reply(text: text, lang: l, note: takeNote()))
         if speak && profile.speak && !quiet {
-            Task { await speaker.say(text, lang: l) }
+            Task { await self.speakOut(text, l) }
         }
     }
 
-    private func say(_ text: String, _ l: Lang) async {
+    func say(_ text: String, _ l: Lang) async {
         guard !text.isEmpty else { return }
         if listening == .thinking { listening = .idle }
         post(Reply(text: text, lang: l, note: takeNote()))
-        if profile.speak && !quiet { await speaker.say(text, lang: l) }
+        if profile.speak && !quiet { await speakOut(text, l) }
     }
 
-    /// Shows a reply for nine seconds.
-    private func post(_ r: Reply) {
+    /// Shows a reply for nine seconds; on the home screen (where it fills the top half) for twenty, an answer for thirty.
+    func post(_ r: Reply) {
         reply = r
         replyTask?.cancel()
+        let seconds: Double = r.sticky ? 30 : (onSplitHome ? 20 : 9)
         replyTask = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(9))
+            try? await Task.sleep(for: .seconds(seconds))
             guard !Task.isCancelled else { return }
             self?.reply = nil
         }
@@ -603,13 +646,14 @@ final class AppModel {
     /// A Play button or a tap on the reply: always spoken, in a real voice even when replies are text only.
     func hear(_ text: String, _ l: Lang) {
         let mode: VoiceMode? = profile.voice == .text ? .auto : nil
-        Task { await speaker.say(text, lang: l, mode: mode) }
+        Task { await self.speakOut(text, l, mode: mode) }
     }
 
     /// A question that wants a spoken answer: say it, then listen again if that setting is on.
     private func ask(_ text: String, _ l: Lang) async {
         await say(text, l)
-        if profile.autoListen && confirmation != nil && listening != .listening {
+        // The home screen listens by itself; elsewhere, listen again for the answer.
+        if !onSplitHome && profile.autoListen && confirmation != nil && listening != .listening {
             await startListening()
         }
     }
@@ -670,6 +714,7 @@ final class AppModel {
         case .entry:
             var draft = EntryDraft(type: cmd.type ?? .credit, amount: cmd.amount, customerId: c?.id, newName: c == nil ? cmd.guessName : nil,
                                    items: cmd.items ?? [], raw: heard)
+            draft.firm = engine.sense(text, uiLang: lang, hints: hints, restaurant: restaurant).firm || hints.kind != nil
             draft.note = draft.items.map(\.label).joined(separator: ", ")
             draft.cat = engine.categorize(type: draft.type, items: draft.items, note: draft.note, raw: text)
             confirmation = .entry(draft)
@@ -677,17 +722,21 @@ final class AppModel {
         case .register:
             let draft = RegisterDraft(name: cmd.name ?? "", nameDev: cmd.nameDev, phone: cmd.phone ?? "", lang: l, entry: cmd.entry)
             confirmation = .register(draft)
+            if onSplitHome {
+                let named = !(cmd.name ?? "").isEmpty || !(cmd.nameDev ?? "").isEmpty
+                proposeCard(complete: named, firm: named)
+            }
             if (cmd.name ?? "").isEmpty { await say(L10n.t(.name, l) + "?", l) }
             else { await ask(engine.registerQuestion(name: cmd.nameDev ?? cmd.name ?? "", no: ledger.nextNumber(), l), l) }
         case .balance:
-            if let c { path = [.customer(c.id)]; await say(engine.balanceReply(c.engine, c.balance, l), l) }
+            if let c { go([.customer(c.id)]); await say(engine.balanceReply(c.engine, c.balance, l), l) }
             else { await offerRegister(cmd, l) }
         case .open:
             if let c { path = [.customer(c.id)]; await say(engine.openReply(c.engine, c.balance, l), l) }
             else { await offerRegister(cmd, l) }
         case .remind:
             if let c {
-                path = [.customer(c.id)]
+                go([.customer(c.id)])
                 let bal = c.balance
                 if bal <= 0 { await say(engine.balanceReply(c.engine, bal, l), l) }
                 else { openReminder(c); await say(engine.remindReply(c.engine, bal, l), l) }
@@ -698,14 +747,14 @@ final class AppModel {
             let period = cmd.period ?? "today"
             let r = Self.periodRange(period)
             let tot = ledger.totals(from: r.from, to: r.to)
-            path = period == "today" ? [] : [.calendar]
+            go(period == "today" ? [] : [.calendar])
             await say(engine.periodReply(period, credit: tot.credit, payment: tot.payment, count: tot.count, l), l)
         case .close:
             await closeDay(l)
         case .calendar:
             path = [.calendar]
         case .dues:
-            path = [.customers(byDue: true)]
+            go([.customers(byDue: true)])
             await say(engine.duesReply(ledger.dues().map { ($0.0.engine, $0.1) }, l), l)
         case .home:
             path = []
@@ -715,7 +764,11 @@ final class AppModel {
             await say(engine.notFoundReply(Int(cmd.no ?? 0), l), l)
         case .order:
             await say(engine.notUnderstood(l), l)
+        case .question:
+            await answer(cmd.text ?? heard, lang: l)
         case .unknown:
+            // Until the engine says `question` itself: a sentence that asks something is answered, not rewritten.
+            if SentenceRouting.isQuestion(heard) { return await answer(heard, lang: l) }
             // Hard sentence: let Apple Intelligence rewrite it into command form, then read that the usual way.
             let words = text.split(whereSeparator: \.isWhitespace).count
             if via != .ai && profile.ai && words >= 2 && rewriter.isAvailable {
@@ -734,6 +787,7 @@ final class AppModel {
         guard let guess = cmd.guessName, !guess.isEmpty else { return await say(engine.askCustomer(l), l) }
         let dev = cmd.guessDev
         confirmation = .register(RegisterDraft(name: dev.map(engine.latinName) ?? guess, nameDev: dev, phone: "", lang: l))
+        if onSplitHome { proposeCard(complete: true, firm: false) }
         await ask(engine.unknownNameReply(dev ?? guess, no: ledger.nextNumber(), l), l)
     }
 
@@ -741,12 +795,25 @@ final class AppModel {
         DraftPerson(name: name, nameDev: engine.hasDevanagari(name) ? name : nil, no: ledger.nextNumber())
     }
 
+    /// The card for a deal: what is missing is asked for (one short question; the next sentence fills it), and a complete
+    /// one is read back. On the home screen a complete card with a known customer and a firm kind counts down and saves
+    /// by itself; anything else waits for "haan" or a tap.
     func review(_ draft: EntryDraft, _ l: Lang) async {
         let c = draft.customerId.flatMap { ledger.customer(id: $0) }
-        guard c != nil || draft.newName != nil else { return await ask(engine.askCustomer(l), l) }
-        guard let amount = draft.amount, amount > 0 else { return await ask(engine.askAmount(l), l) }
+        let onCard = onSplitHome
+        guard c != nil || draft.newName != nil else {
+            if onCard { proposeCard(complete: false, firm: false) }
+            return await ask(engine.askCustomer(l), l)
+        }
+        guard let amount = draft.amount, amount > 0 else {
+            if onCard { proposeCard(complete: false, firm: false) }
+            return await ask(engine.askAmount(l), l)
+        }
         let who = c.map { DraftPerson(name: $0.name, nameDev: $0.nameDev, no: $0.no) } ?? newPerson(draft.newName ?? "")
-        await ask(engine.entryQuestion(type: draft.type, amount: amount, who: who, isNew: c == nil, l), l)
+        let question = engine.entryQuestion(type: draft.type, amount: amount, who: who, isNew: c == nil, l)
+        guard onCard else { return await ask(question, l) }
+        proposeCard(complete: true, firm: draft.firm && c != nil)
+        await say(question, l)
     }
 
     // MARK: - Confirm screen
@@ -789,7 +856,12 @@ final class AppModel {
         confirmation = nil
         sense = nil
         play(.no)
-        await say(engine.cancelledReply(l), l)
+        if onSplitHome {
+            dropCard()
+            show(engine.cancelledReply(l), l, speak: false)
+        } else {
+            await say(engine.cancelledReply(l), l)
+        }
     }
 
     private func commitEntry(_ d: EntryDraft, _ l: Lang) async {
@@ -816,7 +888,15 @@ final class AppModel {
         let due = customer.balance
         ticket = Ticket(serial: ledger.entries().count, kind: d.type, amount: e.amount, note: d.note, cat: d.cat, at: e.at,
                         customerId: customer.id, dueAfter: due, shop: profile.shop, isNewCustomer: createdCustomer != nil)
-        await say(engine.savedReply(type: d.type, amount: e.amount, customer.engine, l) + " " + engine.nowDueReply(due, l), l)
+        let saved = engine.savedReply(type: d.type, amount: e.amount, customer.engine, l) + " " + engine.nowDueReply(due, l)
+        if onSplitHome {
+            // The card prints in the bottom half with its undo; the reading back was before the countdown, so the
+            // microphone is not shut for a second speech.
+            printed()
+            show(saved, l, speak: false)
+        } else {
+            await say(saved, l)
+        }
     }
 
     private func commitRegister(_ d: RegisterDraft, _ l: Lang) async {
@@ -845,17 +925,29 @@ final class AppModel {
         sense = nil
         revision += 1
         play(.ok)
-        path = [.customer(customer.id)]
+        go([.customer(customer.id)])
         await say(engine.registeredReply(customer.engine, l) + extra, l)
     }
 
     // MARK: - Undo, reminders
 
-    private func undo(_ l: Lang) async {
+    func undo(_ l: Lang) async {
+        printTask?.cancel()
+        ticket = nil
+        printedOrderId = nil
+        if autoSave.showsUndo { autoSave.clear() }
         let record = undoStack.popLast() ?? lastEntryToday()
         guard let record else { return await say(engine.undoReply(false, l), l) }
         ledger.delete(entryIds: record.entryIds)
         if let id = record.customerId, let c = ledger.customer(id: id) { ledger.delete(customer: c) }
+        // An order taken by voice: a new one goes, one that had dishes added goes back to how it was.
+        if let id = record.createdOrderId, order(id)?.status == .open {
+            orders.removeAll { $0.id == id }
+            ledger.delete(orderId: id)
+            if capture == id { capture = nil }
+        } else if let before = record.previousOrder, order(before.id)?.status == .open {
+            store(before)
+        }
         // An order put on khata goes back to being an open order.
         if let id = record.orderId, var o = order(id) {
             o.status = .open
@@ -904,7 +996,7 @@ final class AppModel {
         play(.punch)
         path = [.dayEnd(l)]
         guard profile.speak, !quiet, let s = dayEndSummary() else { return }
-        await speaker.say(engine.dayEndReply(s, l), lang: l)
+        await speakOut(engine.dayEndReply(s, l), l)
     }
 
     // MARK: - Photos
@@ -1011,6 +1103,12 @@ final class AppModel {
         capture = nil
         closedOrder = nil
         live.end()
+        countdownTask?.cancel()
+        printTask?.cancel()
+        autoSave.clear()
+        pendingOrder = nil
+        printedOrderId = nil
+        asking = false
     }
 
     func deleteEntry(_ e: LedgerEntry) {
@@ -1023,7 +1121,7 @@ final class AppModel {
         ledger.save()
     }
 
-    static func periodRange(_ kind: String, now: Date = .now) -> (from: Date, to: Date) {
+    nonisolated static func periodRange(_ kind: String, now: Date = .now) -> (from: Date, to: Date) {
         var cal = Calendar(identifier: .gregorian)
         cal.firstWeekday = 2 // Monday, the usual Indian shop week
         let today = cal.startOfDay(for: now)
