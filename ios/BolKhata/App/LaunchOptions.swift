@@ -10,13 +10,13 @@ import Foundation
 /// the first suggestion pinned, `live-lang` with the language probe unsure whether it heard Bengali; `live-order` streams a spoken order (restaurant demo); `order` shows that order on its
 /// ticket with the card for its vague ask; `menu` opens the menu.
 /// v7, the two halves of the counter: `home` is idle (totals and the greeting on top, the speak cue below), `mid` is
-/// part way through the sample sentence (the understanding and chips on top, the card building below), `card` is the
-/// sample deal on the card with its countdown ring held part way round (it never saves), and `answer` is the answer to
-/// "how much was sold today" in the top half.
+/// part way through the sample sentence (the understanding and chips on top, only a quiet "listening" below: v8), `card`
+/// is the sample deal on the card waiting for "haan" or a tap (it never saves), `waiting` is that card with a second deal
+/// put aside above it (v8), and `answer` is the answer to "how much was sold today" in the top half.
 struct LaunchOptions: Equatable {
     enum Screen: String, CaseIterable, Sendable {
         case onboarding, home, live, check, customer, settings, dayend, menu, order
-        case mid, card, answer
+        case mid, card, answer, waiting
         case liveRail = "live-rail"
         case liveOrder = "live-order"
         case liveLang = "live-lang"
@@ -156,6 +156,7 @@ extension AppModel {
         case .menu: path = [.menu]
         case .mid: showSample(onCard: false, upTo: 0.65)
         case .card: showSampleCard()
+        case .waiting: showSampleCard(withWaiting: true)
         case .answer: showSampleAnswer()
         }
         if o.reply { showSampleReply() }
@@ -231,9 +232,9 @@ extension AppModel {
         }
     }
 
-    /// The sample deal on the action card, read back in the top half, its countdown held part way round. Nothing is
-    /// saved: the ring never runs while the app takes screenshots.
-    private func showSampleCard() {
+    /// The sample deal on the action card, read back in the top half, waiting for "haan" or a tap (v8: no countdown).
+    /// `withWaiting`: a second deal, for another customer, put aside above it. Nothing is saved.
+    private func showSampleCard(withWaiting: Bool = false) {
         let said = SampleSentence.text(lang)
         let cmd = readable(said)
         let c = cmd.customer.flatMap { ledger.customer(id: $0.id) } ?? ledger.customer(id: "c1")
@@ -242,8 +243,11 @@ extension AppModel {
         draft.note = draft.items.map(\.label).joined(separator: ", ")
         draft.cat = engine.categorize(type: draft.type, items: draft.items, note: draft.note, raw: said)
         draft.firm = true
+        if withWaiting, let other = ledger.customers().first(where: { $0.id != c?.id }) {
+            waiting.park(.entry(EntryDraft(type: .payment, amount: 500, customerId: other.id, raw: "")))
+        }
         confirmation = .entry(draft)
-        autoSave.hold(remaining: AutoSave.seconds * 0.4)
+        autoSave.propose(complete: true, firm: true, now: .now)
         let who = c.map { DraftPerson(name: $0.name, nameDev: $0.nameDev, no: $0.no) } ?? DraftPerson(name: "Ramesh", nameDev: nil, no: nil)
         show(engine.entryQuestion(type: draft.type, amount: draft.amount ?? 250, who: who, isNew: c == nil, lang), lang, speak: false)
     }

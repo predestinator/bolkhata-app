@@ -28,7 +28,7 @@ struct RootView: View {
                 }
                 .tint(Theme.accent)
             } else {
-                OnboardingView(start: model.onboardingStart ?? .lang)
+                OnboardingView(start: model.onboardingStart ?? .shop, languageSettled: !model.profile.defaultLang.isEmpty)
             }
             overlays
         }

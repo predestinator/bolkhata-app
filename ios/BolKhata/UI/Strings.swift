@@ -37,6 +37,9 @@ enum S: String, CaseIterable {
     // hands-free home: the two halves, the action card, answers to questions (v7)
     case hfListening, hfPaused, hfSpeakCue, hfTapToSave, hfAutoSave, hfToggleHint, undoLast, cardWho, cardHowMuch, kQuestion
     case askOffline, askUnavailable, askFailed
+    // v8: the card waits for "haan" or a tap, cards put aside, voice-first set-up
+    case hfSayOrTap, hfWaiting, autoSaveSetting, autoSaveHint
+    case obHeardShop, obHeardOwner, obHeardUpi, obHeardPhone, obLater, obRedoHint, obUpiAsk
     // onboarding
     case obLang, obShop, obOwner, obUpi, obUpiBad, obDone, obSkip, obSkipAll, obAgain, obOk, obTapToAnswer, obType, obWelcome
 }

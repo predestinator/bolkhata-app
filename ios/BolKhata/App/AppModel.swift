@@ -93,6 +93,9 @@ struct Reply: Identifiable, Equatable {
 struct Spoken: Sendable {
     var text: String
     var lang: Lang?
+    /// The language AI listening heard, however sure, and how sure (v8: the first answer picks the app's language).
+    var heardLang: Lang? = nil
+    var prob: Double? = nil
 }
 
 struct ReminderShare: Identifiable {
@@ -204,6 +207,22 @@ final class AppModel {
     @ObservationIgnored var queuedEnd: SentenceEnd?
     /// How many replies are being spoken now; the microphone's audio is dropped while it is above zero.
     @ObservationIgnored var muteDepth = 0
+
+    // MARK: Calm and accurate (v8)
+
+    /// Cards put aside when a new deal was spoken while one waited (shown small above the card on screen).
+    var waiting = WaitingStack<ActiveCard>()
+    /// The customer and the amount in the top half stay at least 600 ms unless the words name others.
+    @ObservationIgnored var heldWho = Held<LiveWho>()
+    @ObservationIgnored var heldAmount = Held<Double>()
+    @ObservationIgnored var holdTask: Task<Void, Never>?
+    /// The words the live reading was last made from (read again when a held option's time is up).
+    @ObservationIgnored var liveWords = ""
+    /// Hears the owner talking over the app's voice; then the app stops speaking.
+    @ObservationIgnored var bargeIn = BargeInDetector()
+    @ObservationIgnored var bargedIn = false
+    /// The question last spoken about the card on screen: a question is spoken once, then only shown.
+    @ObservationIgnored var lastAsked: String?
 
     @ObservationIgnored var owner: Owner = .counter
     @ObservationIgnored private var undoStack: [UndoRecord] = []
@@ -356,15 +375,55 @@ final class AppModel {
     /// deal being spoken (liveSense in src/app.js).
     func readLive(_ text: String) {
         let hints = live.hints
+        liveWords = text
         if isRestaurant, let order = liveOrderReading(text, hints: hints) {
             liveOrder = order
             sense = nil
             return
         }
         liveOrder = nil
-        guard !text.isEmpty || !hints.isEmpty else { sense = nil; return }
+        guard !text.isEmpty || !hints.isEmpty else {
+            sense = nil
+            resetHolds()
+            return
+        }
         let next = engine.sense(text, uiLang: lang, hints: hints, restaurant: isRestaurant)
-        sense = next.kind == .order || sense?.kind == .order ? next : engine.settle(sense, next)
+        sense = holdOptions(next.kind == .order || sense?.kind == .order ? next : engine.settle(sense, next))
+    }
+
+    /// v8: the customer and the amount do not flicker. Another one replaces them at once; when the words stop naming
+    /// them they stay until they have been shown 600 ms, then the reading is made again.
+    private func holdOptions(_ reading: Sense) -> Sense {
+        var s = reading
+        let now = Date.now
+        let named = s.customer != nil || !(s.guessName ?? "").isEmpty
+        let whoUntil = heldWho.update(named ? LiveWho(customer: s.customer, guessName: s.guessName) : nil, now: now)
+        if !named, let kept = heldWho.value {
+            s.customer = kept.customer
+            s.guessName = kept.guessName
+        }
+        let amount = (s.amount ?? 0) > 0 ? s.amount : nil
+        let amountUntil = heldAmount.update(amount, now: now)
+        if amount == nil, let kept = heldAmount.value { s.amount = kept }
+        holdTask?.cancel()
+        holdTask = nil
+        if let until = [whoUntil, amountUntil].compactMap({ $0 }).min() {
+            holdTask = Task { [weak self] in
+                let wait = until.timeIntervalSinceNow
+                if wait > 0 { try? await Task.sleep(for: .seconds(wait)) }
+                guard !Task.isCancelled, let self, self.capturing else { return }
+                self.readLive(self.liveWords)
+            }
+        }
+        return s
+    }
+
+    /// A new sentence: nothing is held from the last one.
+    func resetHolds() {
+        holdTask?.cancel()
+        holdTask = nil
+        heldWho.reset()
+        heldAmount.reset()
     }
 
     /// The language the words read as, by their words (senseDeal(...).lang in src/app.js).
@@ -470,9 +529,11 @@ final class AppModel {
         let words = heard.text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !words.isEmpty, capturing else { return }
         aiWords = words
-        if confirmation == nil {
+        // Hands-free, the top half reads every sentence, card or no card (v8); elsewhere the confirm screen covers it.
+        if confirmation == nil || handsFree == .on {
             live.interim(words)
             readLive(words)
+            updatePause(words)
         }
     }
 
@@ -500,6 +561,8 @@ final class AppModel {
         var heardAs: String?
         var replyIn: Lang?
         var spokenIn: Lang?
+        var heardLang: Lang?
+        var heardProb: Double?
         var settled = false
         if let audio = utterance.audio {
             let heard = await aiListen(audio, keyterms: owner == .counter ? customerNames() : [])
@@ -507,6 +570,8 @@ final class AppModel {
             guard listening == .thinking else { return }
             if let heard {
                 spokenIn = LanguageSwitch.confident(lang: heard.lang, aiLang: heard.aiLang, prob: heard.prob)
+                heardLang = Lang(tag: heard.lang) ?? Lang(tag: heard.aiLang)
+                heardProb = heard.prob
                 if owner == .counter {
                     // The language first (script, words, the AI listener, the probe), so the ticket and the reply are
                     // in it; not confirmed by now while another language was heard: the owner's default language.
@@ -529,7 +594,7 @@ final class AppModel {
         liveText = heardAs ?? text
         if owner == .onboarding {
             listening = .idle
-            resumeOnce(Spoken(text: text, lang: spokenIn))
+            resumeOnce(Spoken(text: text, lang: spokenIn, heardLang: heardLang, prob: heardProb))
             return
         }
         guard !text.isEmpty else {
@@ -667,7 +732,9 @@ final class AppModel {
 
     /// `heardAs`: the words as spoken when `text` is a rewrite (English from AI listening, or Apple Intelligence's
     /// command form). `replyIn`: answer in this language rather than the one `text` is in.
-    func handle(_ text: String, via: Via, heardAs: String? = nil, replyIn: Lang? = nil, hints: Hints = Hints()) async {
+    /// `ai`: the server's reading (POST /api/parse) when it was surer than the rules' (v8); it stands in for the
+    /// engine's reading of `text`.
+    func handle(_ text: String, via: Via, heardAs: String? = nil, replyIn: Lang? = nil, hints: Hints = Hints(), ai: AIReading? = nil) async {
         let heard = heardAs ?? text
         syncBook()
         // A card that is missing a field accepts a bare answer ("120", "Ramesh", "7").
@@ -694,12 +761,13 @@ final class AppModel {
         }
 
         let restaurant = isRestaurant
-        let cmd = engine.interpret(text, uiLang: lang, hints: hints, restaurant: restaurant)
+        let cmd = ai?.command ?? engine.interpret(text, uiLang: lang, hints: hints, restaurant: restaurant)
         let l = replyIn ?? cmd.lang
         // A restaurant: dishes, a vague ask ("kuch meetha"), a table, or "bas" for an order being taken go onto the
         // order; khata commands read as usual (handleText in src/app.js).
         if restaurant && confirmation == nil {
-            let reading = orderReading(text, hints: hints)
+            var reading = orderReading(text, hints: hints)
+            if reading.lines.isEmpty, let lines = ai?.lines, !lines.isEmpty { reading.lines = lines }
             let here = targetOrder()
             let orderish = cmd.intent == .order || reading.lines.contains { menuItem($0.itemId) != nil } || !reading.vague.isEmpty
                 || (here != nil && (reading.done || reading.table != nil))
@@ -714,7 +782,7 @@ final class AppModel {
         case .entry:
             var draft = EntryDraft(type: cmd.type ?? .credit, amount: cmd.amount, customerId: c?.id, newName: c == nil ? cmd.guessName : nil,
                                    items: cmd.items ?? [], raw: heard)
-            draft.firm = engine.sense(text, uiLang: lang, hints: hints, restaurant: restaurant).firm || hints.kind != nil
+            draft.firm = ai != nil ? cmd.type != nil : engine.sense(text, uiLang: lang, hints: hints, restaurant: restaurant).firm || hints.kind != nil
             draft.note = draft.items.map(\.label).joined(separator: ", ")
             draft.cat = engine.categorize(type: draft.type, items: draft.items, note: draft.note, raw: text)
             confirmation = .entry(draft)
@@ -802,18 +870,27 @@ final class AppModel {
         let c = draft.customerId.flatMap { ledger.customer(id: $0) }
         let onCard = onSplitHome
         guard c != nil || draft.newName != nil else {
-            if onCard { proposeCard(complete: false, firm: false) }
-            return await ask(engine.askCustomer(l), l)
+            guard onCard else { return await ask(engine.askCustomer(l), l) }
+            proposeCard(complete: false, firm: false)
+            return await sayOnce(engine.askCustomer(l), l)
         }
         guard let amount = draft.amount, amount > 0 else {
-            if onCard { proposeCard(complete: false, firm: false) }
-            return await ask(engine.askAmount(l), l)
+            guard onCard else { return await ask(engine.askAmount(l), l) }
+            proposeCard(complete: false, firm: false)
+            return await sayOnce(engine.askAmount(l), l)
         }
         let who = c.map { DraftPerson(name: $0.name, nameDev: $0.nameDev, no: $0.no) } ?? newPerson(draft.newName ?? "")
         let question = engine.entryQuestion(type: draft.type, amount: amount, who: who, isNew: c == nil, l)
         guard onCard else { return await ask(question, l) }
         proposeCard(complete: true, firm: draft.firm && c != nil)
-        await say(question, l)
+        await sayOnce(question, l)
+    }
+
+    /// The home screen's questions are spoken once (v8): asked again, they are only shown.
+    func sayOnce(_ text: String, _ l: Lang) async {
+        guard text != lastAsked else { return post(Reply(text: text, lang: l, note: takeNote())) }
+        lastAsked = text
+        await say(text, l)
     }
 
     // MARK: - Confirm screen
@@ -1109,6 +1186,9 @@ final class AppModel {
         pendingOrder = nil
         printedOrderId = nil
         asking = false
+        waiting.removeAll()
+        lastAsked = nil
+        resetHolds()
     }
 
     func deleteEntry(_ e: LedgerEntry) {

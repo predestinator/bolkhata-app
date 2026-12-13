@@ -17,10 +17,11 @@ enum HandsFree: Equatable, Sendable {
 }
 
 /// The action card's countdown and the undo that follows a save (src/stage.js countdown). Time is passed in, so the
-/// states are tested without waiting.
+/// states are tested without waiting. v8: by default a card waits for "haan" or a tap and never saves by itself; only
+/// with Settings' "Save by itself after a pause" on does a complete and firm card count down (six seconds).
 struct AutoSave: Equatable, Sendable {
-    /// A complete and firm card saves by itself after this long.
-    static let seconds: TimeInterval = 3
+    /// A complete and firm card saves by itself after this long, when the owner turned that on.
+    static let seconds: TimeInterval = 6
     /// The visible undo after a save lasts this long.
     static let undoSeconds: TimeInterval = 5
     /// After a hold (the owner or the app spoke), at least this much is left to say "no".
@@ -67,11 +68,11 @@ struct AutoSave: Equatable, Sendable {
     }
     var showsUndo: Bool { if case .undoable = phase { true } else { false } }
 
-    /// A card was put up. Complete and firm: the countdown starts (held while `holding`). Otherwise it waits for an
-    /// answer or a "yes".
-    mutating func propose(complete: Bool, firm: Bool, now: Date, holding: Bool = false) {
+    /// A card was put up. Complete and firm, with `auto` (the Settings toggle) on: the countdown starts (held while
+    /// `holding`). Otherwise it waits for an answer, a "haan" or a tap.
+    mutating func propose(complete: Bool, firm: Bool, now: Date, holding: Bool = false, auto: Bool = false) {
         guard complete else { phase = .waiting(complete: false); return }
-        guard firm else { phase = .waiting(complete: true); return }
+        guard firm, auto else { phase = .waiting(complete: true); return }
         phase = holding ? .held(remaining: Self.seconds) : .counting(deadline: now.addingTimeInterval(Self.seconds))
     }
 

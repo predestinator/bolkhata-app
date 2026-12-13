@@ -111,6 +111,9 @@ final class ShopProfile {
     var defaultLang: String = ""
     /// "kirana" or "restaurant" (`settings.business` in the web app). Added in v6 with a default, like `phone`.
     var business: String = "kirana"
+    /// "Save by itself after a pause" (v8, off): a complete card counts down six seconds and saves itself. Off, a card
+    /// waits for "haan" or a tap. Added in v8 with a default, like `phone`.
+    var autoSave: Bool = false
     /// Settings from a web backup that this app doesn't use, kept so a backup round-trips unchanged.
     var extraSettings: Data?
 
@@ -154,6 +157,7 @@ final class ShopProfile {
         vpa = ""
         defaultLang = ""
         business = Business.kirana.rawValue
+        autoSave = false
         onboarded = false
         speak = true
         voiceMode = VoiceMode.auto.rawValue

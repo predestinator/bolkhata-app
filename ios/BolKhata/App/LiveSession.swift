@@ -120,7 +120,9 @@ struct LanguageConfirmer: Equatable, Sendable {
 }
 
 /// The listening session (src/live.js): while the owner speaks, the suggestion rail (people, things to do, amounts,
-/// dishes), the hints pinned by tapping a chip, the AI's early picks folded in, and the language being confirmed.
+/// dishes), the hints pinned by tapping a chip, the AI's early picks folded in, and the language being confirmed. v8: the
+/// rail follows every interim result and settles without flicker (a chip stays at least 600 ms unless a better one of
+/// its kind replaces it).
 @MainActor
 @Observable
 final class LiveSession {
@@ -147,6 +149,9 @@ final class LiveSession {
     @ObservationIgnored private var suggestTask: Task<Void, Never>?
     @ObservationIgnored private var aiTask: Task<Void, Never>?
     @ObservationIgnored private var noteTask: Task<Void, Never>?
+    @ObservationIgnored private var topSettler = RailSettler()
+    @ObservationIgnored private var bottomSettler = RailSettler()
+    @ObservationIgnored private var settleTask: Task<Void, Never>?
     private let log = Logger(subsystem: "com.sahilbhalerao.bolkhata", category: "live")
 
     init(engine: Engine, server: Server) {
@@ -207,6 +212,10 @@ final class LiveSession {
         suggestTask = nil
         aiTask?.cancel()
         aiTask = nil
+        settleTask?.cancel()
+        settleTask = nil
+        topSettler.reset()
+        bottomSettler.reset()
     }
 
     // MARK: - Suggestions
@@ -245,13 +254,32 @@ final class LiveSession {
 
     private func rebuild() {
         guard let host, host.isListeningNow || !hints.isEmpty else {
+            settleTask?.cancel()
+            settleTask = nil
+            topSettler.reset()
+            bottomSettler.reset()
             if !top.isEmpty { top = [] }
             if !bottom.isEmpty { bottom = [] }
             return
         }
         let rows = Rail.rows(merged, hints: hints, restaurant: host.isRestaurant, knows: { host.knowsCustomer($0) })
-        if rows.top != top { top = rows.top }
-        if rows.bottom != bottom { bottom = rows.bottom }
+        let now = Date.now
+        let t = topSettler.settle(rows.top, now: now)
+        let b = bottomSettler.settle(rows.bottom, now: now)
+        if t.chips != top { top = t.chips }
+        if b.chips != bottom { bottom = b.chips }
+        // A chip is being held: look again when its time is up.
+        settleTask?.cancel()
+        settleTask = nil
+        if let at = [t.recheck, b.recheck].compactMap({ $0 }).min() {
+            settleTask = Task { [weak self] in
+                let wait = at.timeIntervalSinceNow
+                if wait > 0 { try? await Task.sleep(for: .seconds(wait)) }
+                guard !Task.isCancelled, let self else { return }
+                self.settleTask = nil
+                self.rebuild()
+            }
+        }
     }
 
     /// The quantity the rail offers a dish with (a pinned dish keeps it).

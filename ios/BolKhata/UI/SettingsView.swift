@@ -62,6 +62,13 @@ struct SettingsView: View {
                     .font(.footnote)
                     .foregroundStyle(Theme.inkSoft)
                     Toggle(isOn: $profile.autoListen) { Text(verbatim: L10n.t(.autoListen, lang)) }
+                    // v8: off by default; a card waits for "haan" or a tap.
+                    Toggle(isOn: $profile.autoSave) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(verbatim: L10n.t(.autoSaveSetting, lang))
+                            Text(verbatim: L10n.t(.autoSaveHint, lang)).font(.footnote).foregroundStyle(Theme.inkSoft)
+                        }
+                    }
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(verbatim: "\(L10n.t(.speechEngine, lang)) · \(lang.nativeName)")

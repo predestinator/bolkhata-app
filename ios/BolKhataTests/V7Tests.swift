@@ -39,11 +39,13 @@ struct EndpointDetectorTests {
         #expect(d.floor >= VAD.standard.floorMin)
     }
 
-    @Test func theSentenceEndsAfterOnePointTwoSecondsOfQuiet() {
+    @Test func theSentenceEndsAfterOnePointEightSecondsOfQuiet() {
+        // v8: 1.8 s by default (it was 1.2 s in v7), so nobody is rushed.
+        #expect(VAD.standard.endSilenceMs == 1800)
         var d = EndpointDetector()
         let before = run(&d, frames(quiet, ms: 1000))
         let speech = run(&d, frames(voice, ms: 1000))
-        let almost = run(&d, frames(quiet, ms: 1160))
+        let almost = run(&d, frames(quiet, ms: 1760))
         let still = d.inSentence
         let end = run(&d, frames(quiet, ms: 40))
         #expect(before.isEmpty)
@@ -55,16 +57,16 @@ struct EndpointDetectorTests {
 
     @Test func aPauseBetweenWordsDoesNotEndIt() {
         var d = EndpointDetector()
-        let ev = run(&d, frames(quiet, ms: 500) + frames(voice, ms: 600) + frames(quiet, ms: 800) + frames(voice, ms: 600) + frames(quiet, ms: 1200))
+        let ev = run(&d, frames(quiet, ms: 500) + frames(voice, ms: 600) + frames(quiet, ms: 1200) + frames(voice, ms: 600) + frames(quiet, ms: 1800))
         #expect(ev == [.started, .ended(speechMs: 1200)])
     }
 
     @Test func aCoughIsNotASentence() {
         var d = EndpointDetector()
-        let cough = run(&d, frames(quiet, ms: 500) + frames(voice, ms: 200) + frames(quiet, ms: 1200))
+        let cough = run(&d, frames(quiet, ms: 500) + frames(voice, ms: 200) + frames(quiet, ms: 1800))
         #expect(cough == [.started, .discarded])
         // Exactly the minimum counts.
-        let haan = run(&d, frames(voice, ms: 300, step: 50) + frames(quiet, ms: 1200))
+        let haan = run(&d, frames(voice, ms: 300, step: 50) + frames(quiet, ms: 1800))
         #expect(haan == [.started, .ended(speechMs: 300)])
     }
 
@@ -92,7 +94,7 @@ struct EndpointDetectorTests {
         #expect(d.floor > 0.02)
         // Speech over the hum is still heard, and ends when only the hum is left.
         let speech = run(&d, frames(0.4, ms: 1000))
-        let end = run(&d, frames(0.05, ms: 1200))
+        let end = run(&d, frames(0.05, ms: 1800))
         #expect(speech == [.started])
         #expect(end == [.ended(speechMs: 1000)])
     }
@@ -144,14 +146,14 @@ struct EndWordsTests {
 struct AutoSaveTests {
     let t0 = Date(timeIntervalSinceReferenceDate: 1000)
 
-    @Test func aFirmCardSavesItselfAfterThreeSeconds() {
+    @Test func aFirmCardSavesItselfAfterSixSecondsWhenTurnedOn() {
         var a = AutoSave()
-        a.propose(complete: true, firm: true, now: t0)
+        a.propose(complete: true, firm: true, now: t0, auto: true)
         #expect(a.isCounting && a.isFirm && a.canSave && a.cardPending)
-        #expect(abs(a.progress(now: t0 + 1.5) - 0.5) < 1e-9)
-        let early = a.tick(now: t0 + 2.9)
-        let due = a.tick(now: t0 + 3)
-        let after = a.tick(now: t0 + 4)
+        #expect(abs(a.progress(now: t0 + 3) - 0.5) < 1e-9)
+        let early = a.tick(now: t0 + 5.9)
+        let due = a.tick(now: t0 + 6)
+        let after = a.tick(now: t0 + 7)
         #expect(early == .none)
         #expect(due == .save)
         #expect(a.phase == .idle)
@@ -160,26 +162,26 @@ struct AutoSaveTests {
 
     @Test func speakingHoldsTheCountdown() {
         var a = AutoSave()
-        a.propose(complete: true, firm: true, now: t0)
+        a.propose(complete: true, firm: true, now: t0, auto: true)
         a.hold(now: t0 + 1)
-        #expect(a.phase == .held(remaining: 2))
+        #expect(a.phase == .held(remaining: 5))
         let held = a.tick(now: t0 + 10)
         #expect(held == .none)
         a.resume(now: t0 + 10)
-        #expect(a.phase == .counting(deadline: t0 + 12))
-        let due = a.tick(now: t0 + 12)
+        #expect(a.phase == .counting(deadline: t0 + 15))
+        let due = a.tick(now: t0 + 15)
         #expect(due == .save)
         // Held at the last moment: there is still time for a "no" afterwards.
-        a.propose(complete: true, firm: true, now: t0)
-        a.hold(now: t0 + 2.8)
-        a.resume(now: t0 + 5)
-        #expect(a.phase == .counting(deadline: t0 + 6.5))
+        a.propose(complete: true, firm: true, now: t0, auto: true)
+        a.hold(now: t0 + 5.8)
+        a.resume(now: t0 + 8)
+        #expect(a.phase == .counting(deadline: t0 + 9.5))
         // A card put up while someone speaks starts held, at zero.
-        a.propose(complete: true, firm: true, now: t0, holding: true)
+        a.propose(complete: true, firm: true, now: t0, holding: true, auto: true)
         #expect(a.phase == .held(remaining: AutoSave.seconds))
         #expect(a.progress(now: t0) == 0)
         a.hold(remaining: 1.2)
-        #expect(abs(a.progress(now: t0) - 0.6) < 1e-9)
+        #expect(abs(a.progress(now: t0) - 0.8) < 1e-9)
     }
 
     @Test func anUnsureCardWaitsForYes() {
@@ -210,9 +212,9 @@ struct AutoSaveTests {
 
     @Test func noStopsTheCountdown() {
         var a = AutoSave()
-        a.propose(complete: true, firm: true, now: t0)
+        a.propose(complete: true, firm: true, now: t0, auto: true)
         let no = a.cancel()
-        let later = a.tick(now: t0 + 3)
+        let later = a.tick(now: t0 + 6)
         #expect(no == .cancel)
         #expect(later == .none)
     }

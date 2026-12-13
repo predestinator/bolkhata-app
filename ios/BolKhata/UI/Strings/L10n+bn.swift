@@ -151,7 +151,7 @@ extension L10n {
         .obOwner: "আপনার নাম কী?",
         .obUpi: "আপনার UPI ID বা ফোন নম্বর কী? না থাকলে বাদ দিন।",
         .obUpiBad: "এটা UPI ID বা ফোন নম্বরের মতো লাগছে না। যেমন: ramesh@okaxis বা 98765 43210",
-        .obDone: "সব তৈরি। এবার যেকোনো জায়গায় চেপে হিসাব বলুন।",
+        .obDone: "সব তৈরি। এবার শুধু হিসাব বলুন।",
         .obSkip: "বাদ দিন",
         .obSkipAll: "পরে",
         .obAgain: "আবার",
@@ -208,5 +208,17 @@ extension L10n {
         .askOffline: "ইন্টারনেট এলে এর উত্তর দিতে পারব।",
         .askUnavailable: "এখন উত্তর পাওয়া যাচ্ছে না।",
         .askFailed: "উত্তর পাওয়া গেল না। আবার জিজ্ঞেস করুন।",
+        // v8: the card waits, voice-first set-up
+        .hfSayOrTap: "সেভ করতে “হ্যাঁ” বলুন বা কার্ডে চাপুন। “না” বললে মুছে যাবে।",
+        .hfWaiting: "অপেক্ষায়",
+        .autoSaveSetting: "একটু থেমে নিজে থেকে সেভ",
+        .autoSaveHint: "বন্ধ থাকলে “হ্যাঁ” বলা বা কার্ডে চাপা পর্যন্ত কার্ড অপেক্ষা করে।",
+        .obHeardShop: "দোকান: %@",
+        .obHeardOwner: "নাম: %@",
+        .obHeardUpi: "UPI: %@",
+        .obHeardPhone: "ফোন: %@",
+        .obLater: "ঠিক আছে, পরে।",
+        .obRedoHint: "বদলাতে “না” বলুন, বাদ দিতে “পরে”।",
+        .obUpiAsk: "আপনার UPI ID বা ফোন নম্বর? না হলে “পরে” বলুন।",
     ]
 }

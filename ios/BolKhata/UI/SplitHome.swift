@@ -3,11 +3,13 @@ import SwiftUI
 
 // MARK: - Home: two halves
 
-/// The counter (docs/CONTRACTS-v7.md), listening all the time. The top half (about 55%) shows what is being understood
-/// and the options while the owner speaks, the answer after a question, and today's totals with the greeting when idle;
-/// a tap on it pauses or resumes listening. The bottom half (about 45%) holds the one action card: a tap on it saves,
-/// the small x cancels. Both halves have fixed heights and change by opacity (and the print's short drop) only, so
-/// nothing moves under the thumb. The words heard are never shown, only what they were read as.
+/// The counter (docs/CONTRACTS-v7.md, v8), listening all the time. The top half (about 55%) shows what is being
+/// understood and the options from the first words, the answer after a question, and today's totals with the greeting
+/// when idle; a tap on it pauses or resumes listening. The bottom half (about 45%) stays calm while the owner speaks and
+/// holds the one action card once the sentence is final and read: it waits for "haan" or a tap, the small x clears it,
+/// and a card put aside by a new deal waits small above it. Both halves have fixed heights and change by opacity (and
+/// the print's short drop) only, so nothing moves under the thumb. The words heard are never shown, only what they were
+/// read as.
 struct HomeView: View {
     @Environment(AppModel.self) private var model
     @Query(sort: \LedgerEntry.at, order: .reverse) private var entries: [LedgerEntry]
@@ -362,52 +364,54 @@ private struct ActionHalf: View {
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    enum Card: Equatable { case idle, building, entry, register, order, printed(UUID), printedOrder(String) }
+    enum Card: Equatable { case idle, entry, register, order, printed(UUID), printedOrder(String) }
 
+    /// v8: nothing is drafted here while the owner speaks; the card comes once the sentence is read.
     private var card: Card {
-        if let t = model.ticket { return .printed(t.id) }
-        if let id = model.printedOrderId, model.order(id) != nil { return .printedOrder(id) }
         if model.pendingOrder != nil { return .order }
         switch model.confirmation {
         case .entry: return .entry
         case .register: return .register
         case nil: break
         }
-        if (model.capturing || model.working) && (model.liveOrder != nil || Self.understood(model.sense)) { return .building }
+        if let t = model.ticket { return .printed(t.id) }
+        if let id = model.printedOrderId, model.order(id) != nil { return .printedOrder(id) }
         return .idle
-    }
-
-    /// Something was understood: a kind, a customer or a name, or an amount.
-    static func understood(_ s: Sense?) -> Bool {
-        guard let s else { return false }
-        return s.kind != nil || s.customer != nil || !(s.guessName ?? "").isEmpty || (s.amount ?? 0) > 0
     }
 
     var body: some View {
         let card = self.card
-        ZStack {
-            switch card {
-            case .idle:
-                IdleBottom().transition(.opacity)
-            case .building:
-                BuildingCard().padding(16).transition(.opacity)
-            case .entry:
-                if case .entry(let d) = model.confirmation { EntryCard(draft: d).padding(16).transition(.opacity) }
-            case .register:
-                if case .register(let d) = model.confirmation { RegisterActionCard(draft: d).padding(16).transition(.opacity) }
-            case .order:
-                if let p = model.pendingOrder { OrderCard(order: p).padding(16).transition(.opacity) }
-            case .printed:
-                if let t = model.ticket { PrintedCard(ticket: t).padding(16).transition(printing) }
-            case .printedOrder(let id):
-                if let o = model.order(id) { PrintedOrderCard(order: o).padding(16).transition(printing) }
+        VStack(spacing: 0) {
+            if card != .idle, let slot = model.waiting.latest {
+                WaitingStrip(slot: slot, more: model.waiting.count - 1)
+                    .padding(.horizontal, 16)
+                    .padding(.top, 10)
+                    .transition(.opacity)
             }
+            ZStack {
+                switch card {
+                case .idle:
+                    IdleBottom().transition(.opacity)
+                case .entry:
+                    if case .entry(let d) = model.confirmation { EntryCard(draft: d).padding(16).transition(.opacity) }
+                case .register:
+                    if case .register(let d) = model.confirmation { RegisterActionCard(draft: d).padding(16).transition(.opacity) }
+                case .order:
+                    if let p = model.pendingOrder { OrderCard(order: p).padding(16).transition(.opacity) }
+                case .printed:
+                    if let t = model.ticket { PrintedCard(ticket: t).padding(16).transition(printing) }
+                case .printedOrder(let id):
+                    if let o = model.order(id) { PrintedOrderCard(order: o).padding(16).transition(printing) }
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Theme.surface)
         .overlay(alignment: .top) { Rectangle().fill(Theme.line).frame(height: 1) }
         .dynamicTypeSize(...DynamicTypeSize.xLarge)
         .animation(.easeInOut(duration: reduceMotion ? 0.12 : 0.25), value: card)
+        .animation(.easeInOut(duration: reduceMotion ? 0.12 : 0.25), value: model.waiting.latest?.id)
     }
 
     /// The saved card drops a little as it prints; with Reduce Motion it only fades in.
@@ -416,25 +420,105 @@ private struct ActionHalf: View {
     }
 }
 
-/// Nothing on the card: a calm cue to speak (a restaurant sees today's orders instead).
+/// A card put aside (v8): the newest, small, above the card on screen, with how many more wait behind it. A tap brings
+/// it back and puts the card on screen aside in its place.
+private struct WaitingStrip: View {
+    @Environment(AppModel.self) private var model
+    let slot: WaitingStack<ActiveCard>.Slot
+    let more: Int
+
+    var body: some View {
+        let lang = model.lang
+        let look = Self.look(slot.card, model: model, lang: lang)
+        let waitingWord = more > 0 ? "\(L10n.t(.hfWaiting, lang)) +\(more)" : L10n.t(.hfWaiting, lang)
+        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+        Button { model.bringBack(slot.id) } label: {
+            HStack(spacing: 10) {
+                RoundedRectangle(cornerRadius: 2, style: .continuous)
+                    .fill(look.tint)
+                    .frame(width: 4, height: 26)
+                Image(systemName: look.symbol).foregroundStyle(look.tint)
+                Text(verbatim: look.title)
+                    .font(.headline)
+                    .foregroundStyle(Theme.ink)
+                    .lineLimit(1)
+                Spacer(minLength: 6)
+                if let amount = look.amount, amount > 0 {
+                    Text(verbatim: Money.inr(amount))
+                        .font(.headline.weight(.bold))
+                        .monospacedDigit()
+                        .foregroundStyle(look.tint)
+                        .lineLimit(1)
+                }
+                Text(verbatim: waitingWord)
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(Theme.inkSoft)
+                    .lineLimit(1)
+                    .fixedSize()
+            }
+            .padding(.horizontal, 14)
+            .frame(maxWidth: .infinity, minHeight: 48)
+            .background(shape.fill(Theme.paper))
+            .overlay(shape.strokeBorder(Theme.line, style: StrokeStyle(lineWidth: 1.5, dash: [6, 4])))
+            .contentShape(shape)
+        }
+        .buttonStyle(PunchStyle())
+        .accessibilityLabel(Text(verbatim: [waitingWord, look.title, look.amount.map(Money.inr)].compactMap { $0 }.joined(separator: ", ")))
+        .accessibilityHint(Text(verbatim: L10n.t(.hfSayOrTap, lang)))
+    }
+
+    struct Look {
+        var tint: Color
+        var symbol: String
+        var title: String
+        var amount: Double?
+    }
+
+    @MainActor
+    static func look(_ card: ActiveCard, model: AppModel, lang: Lang) -> Look {
+        switch card {
+        case .entry(let d):
+            let who = d.customerId.flatMap { model.ledger.customer(id: $0) }?.displayName(lang) ?? d.newName ?? L10n.t(.cardWho, lang)
+            return Look(tint: Theme.color(for: d.type), symbol: d.type == .credit ? "basket.fill" : "indianrupeesign.circle.fill", title: who,
+                        amount: d.amount)
+        case .register(let d):
+            let name = d.nameDev ?? d.name
+            return Look(tint: Theme.accent, symbol: "person.badge.plus", title: name.isEmpty ? L10n.t(.newCustomer, lang) : name,
+                        amount: d.entry?.amount)
+        case .order(let p):
+            let dishes = p.lines.prefix(2).map { "\(Money.plain($0.qty)) \(model.dishName($0.itemId))" }.joined(separator: ", ")
+            return Look(tint: Theme.ink, symbol: "fork.knife", title: dishes.isEmpty ? L10n.t(.kOrder, lang) : dishes,
+                        amount: p.total > 0 ? p.total : nil)
+        }
+    }
+}
+
+/// Nothing on the card: a calm cue to speak, and while the owner speaks only a quiet "listening" (v8: the card waits for
+/// the sentence to be final). A restaurant sees today's orders instead.
 private struct IdleBottom: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         if model.isRestaurant {
             TodayOrders()
         } else {
             let listening = StatusLine.listeningLook(model)
+            let hearing = model.capturing || model.working
+            let words = hearing ? model.t(model.working ? .thinking : .listening) : model.t(listening ? .hfSpeakCue : .hfPaused)
             VStack(spacing: 14) {
                 Image(systemName: listening ? "waveform" : "mic.slash")
                     .font(.system(size: 40, weight: .semibold))
-                    .foregroundStyle(listening ? Theme.accent.opacity(0.8) : Theme.inkSoft)
-                Text(verbatim: model.t(listening ? .hfSpeakCue : .hfPaused))
+                    .foregroundStyle(listening ? Theme.accent.opacity(hearing ? 0.5 : 0.8) : Theme.inkSoft)
+                    .symbolEffect(.variableColor.iterative, options: .repeating, isActive: hearing && !reduceMotion)
+                Text(verbatim: words)
                     .font(.title3.weight(.semibold))
-                    .foregroundStyle(listening ? Theme.ink : Theme.inkSoft)
+                    .foregroundStyle(listening && !hearing ? Theme.ink : Theme.inkSoft)
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
+                    .contentTransition(.opacity)
             }
+            .animation(.easeInOut(duration: reduceMotion ? 0.12 : 0.25), value: hearing)
             .padding(.horizontal, 28)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .contentShape(Rectangle())
@@ -588,8 +672,8 @@ private struct AmountLine: View {
     }
 }
 
-/// The countdown: a ring that fills in three seconds around a tick. Held, it stops where it is; with Reduce Motion it
-/// moves in half-second steps.
+/// The countdown (only with "Save by itself after a pause" on): a ring that fills in six seconds around a tick. Held, it
+/// stops where it is; with Reduce Motion it moves in half-second steps.
 private struct CountdownRing: View {
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -615,13 +699,13 @@ private struct CountdownRing: View {
     }
 }
 
-/// The line under a card: it saves by itself, or tap to save.
+/// The line under a card: say "haan" or tap to save (or, with auto-save turned on, it saves by itself).
 private struct HintLine: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
         let save = model.autoSave
-        Text(verbatim: save.isFirm ? model.t(.hfAutoSave) : save.canSave ? model.t(.hfTapToSave) : " ")
+        Text(verbatim: save.isFirm ? model.t(.hfAutoSave) : save.canSave ? model.t(.hfSayOrTap) : " ")
             .font(.footnote.weight(.semibold))
             .foregroundStyle(Theme.inkSoft)
             .lineLimit(2)
@@ -665,7 +749,7 @@ private struct EntryCard: View {
                     KindLine(symbol: draft.type == .credit ? "basket.fill" : "indianrupeesign.circle.fill", word: word, tint: tint)
                         .padding(.trailing, 52)
                     WhoLine(customerId: draft.customerId, newName: draft.newName)
-                    AmountLine(amount: draft.amount, tint: tint, ring: complete)
+                    AmountLine(amount: draft.amount, tint: tint, ring: complete && model.autoSave.isFirm)
                     if !draft.note.isEmpty {
                         HStack(spacing: 8) {
                             CategoryBadge(category: model.engine.category(draft.cat), size: 24)
@@ -679,7 +763,7 @@ private struct EntryCard: View {
         }
         .buttonStyle(PressStyle())
         .accessibilityLabel(Text(verbatim: label(word)))
-        .accessibilityHint(Text(verbatim: model.t(.hfTapToSave)))
+        .accessibilityHint(Text(verbatim: model.t(.hfSayOrTap)))
         .overlay(alignment: .topTrailing) { CancelX() }
     }
 
@@ -707,7 +791,7 @@ private struct RegisterActionCard: View {
                         .padding(.trailing, 52)
                     HStack(spacing: 10) {
                         WhoLine(customerId: nil, newName: name.isEmpty ? nil : name, subline: number)
-                        if !name.isEmpty { CountdownRing(tint: Theme.accent) }
+                        if !name.isEmpty && model.autoSave.isFirm { CountdownRing(tint: Theme.accent) }
                     }
                     Spacer(minLength: 0)
                     HintLine()
@@ -716,7 +800,7 @@ private struct RegisterActionCard: View {
         }
         .buttonStyle(PressStyle())
         .accessibilityLabel(Text(verbatim: [L10n.t(.newCustomer, lang), name, number].filter { !$0.isEmpty }.joined(separator: ", ")))
-        .accessibilityHint(Text(verbatim: model.t(.hfTapToSave)))
+        .accessibilityHint(Text(verbatim: model.t(.hfSayOrTap)))
         .overlay(alignment: .topTrailing) { CancelX() }
     }
 }
@@ -758,7 +842,7 @@ private struct OrderCard: View {
                         .padding(.trailing, 52)
                     DishLines(lines: order.lines)
                     Spacer(minLength: 0)
-                    AmountLine(amount: order.total > 0 ? order.total : nil, tint: Theme.ink, ring: order.complete)
+                    AmountLine(amount: order.total > 0 ? order.total : nil, tint: Theme.ink, ring: order.complete && model.autoSave.isFirm)
                     HintLine()
                 }
             }
@@ -766,55 +850,8 @@ private struct OrderCard: View {
         .buttonStyle(PressStyle())
         .accessibilityLabel(Text(verbatim: [word, order.lines.map { "\(Money.plain($0.qty)) \(model.dishName($0.itemId))" }.joined(separator: ", "),
                                             Money.inr(order.total)].joined(separator: ". ")))
-        .accessibilityHint(Text(verbatim: model.t(.hfTapToSave)))
+        .accessibilityHint(Text(verbatim: model.t(.hfSayOrTap)))
         .overlay(alignment: .topTrailing) { CancelX() }
-    }
-}
-
-/// While the sentence is still coming in: the card taking shape, with a dashed edge. A tap takes it as it is now.
-private struct BuildingCard: View {
-    @Environment(AppModel.self) private var model
-    @State private var shownAmount: Double?
-
-    var body: some View {
-        let lang = model.lang
-        let sense = model.sense
-        let order = model.liveOrder
-        let kind: DealKind? = order != nil ? .order : sense?.kind
-        let tint = ActionTint.color(kind)
-        let heard = order?.total ?? sense?.amount
-        Button { Task { await model.acceptEarly() } } label: {
-            CardFrame(tint: tint, dashed: true) {
-                VStack(alignment: .leading, spacing: 8) {
-                    KindLine(symbol: Symbols.kind(kind), word: KindChip.word(kind, lang), tint: tint)
-                    if let order {
-                        DishLines(lines: order.lines)
-                    } else {
-                        WhoLine(customerId: sense?.customer?.id, newName: sense?.guessName)
-                    }
-                    Spacer(minLength: 0)
-                    if let amount = shownAmount, amount > 0 {
-                        AmountLine(amount: amount, tint: tint)
-                    }
-                    Text(verbatim: model.t(.useNow))
-                        .font(.footnote.weight(.semibold))
-                        .foregroundStyle(Theme.inkSoft)
-                        .lineLimit(1)
-                }
-            }
-        }
-        .buttonStyle(PressStyle())
-        .disabled(model.working)
-        .accessibilityLabel(Text(verbatim: [KindChip.word(kind, lang), shownAmount.map(Money.inr)].compactMap { $0 }.joined(separator: ", ")))
-        .accessibilityHint(Text(verbatim: model.t(.useNow)))
-        .task(id: heard) {
-            if model.working || order != nil {
-                shownAmount = heard
-                return
-            }
-            try? await Task.sleep(for: .milliseconds(400))
-            if !Task.isCancelled { shownAmount = model.liveOrder?.total ?? model.sense?.amount }
-        }
     }
 }
 

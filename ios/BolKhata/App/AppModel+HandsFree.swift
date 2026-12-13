@@ -5,7 +5,12 @@ private let handsFreeLog = Logger(subsystem: "com.sahilbhalerao.bolkhata", categ
 
 // The home screen listens all the time (docs/CONTRACTS-v7.md). The microphone stays open; the endpoint detector reads
 // its energy and says when a sentence starts and ends; only then is the sentence read, once. Interim words are a
-// preview for the top half, never acted on. The app's own voice mutes the microphone and holds the card's countdown.
+// preview for the top half, never acted on.
+//
+// v8 (docs/CONTRACTS-v8.md), calm and accurate: the pause that ends a sentence follows what was said so far; the AI
+// listener's words are the sentence and the server reads it too when the rules are unsure; the card waits for "haan" or
+// a tap (it saves by itself only when the owner turned that on); a new deal puts a waiting card aside instead of saving
+// or dropping it; the app's questions come after a beat, once, and never over the owner, who can talk over the app.
 
 extension AppModel {
     /// A sentence is being heard: the hands-free one, or the punch flow's on another page.
@@ -135,6 +140,11 @@ extension AppModel {
 
     private func pollOnce() {
         for frame in speech.drainEnergy() {
+            if frame.muted {
+                // The app is speaking: only the barge-in detector listens, for the owner talking over it.
+                if muteDepth > 0, !bargedIn, bargeIn.feed(frame) { ownerTalksOver() }
+                continue
+            }
             switch detector.feed(frame) {
             case .none:
                 break
@@ -154,7 +164,8 @@ extension AppModel {
         }
     }
 
-    /// Interim words: a preview in the top half and on the building card, never acted on.
+    /// Interim words: the top half's understanding and options from the first word, never acted on. They also set how
+    /// long a pause ends the sentence.
     private func heardHandsFree(_ text: String) {
         guard handsFree == .on else { return }
         if EndWords.endsSentence(text) { detector.endWordHeard = true }
@@ -164,7 +175,19 @@ extension AppModel {
         if aiWords == nil {
             live.interim(text)
             readLive(text)
+            updatePause(text)
         }
+    }
+
+    /// v8: 1.8 s of quiet ends a sentence; 3 s while it is plainly unfinished (a name without an amount, an amount
+    /// without a name, "aur" at the end); 0.9 s for a one-word reply to the card on screen.
+    func updatePause(_ text: String) {
+        guard handsFree == .on, hearing else { return }
+        let kind: DealKind? = liveOrder != nil ? .order : sense?.kind
+        let who = sense?.customer != nil || !(sense?.guessName ?? "").isEmpty
+        let amount = (sense?.amount ?? 0) > 0
+        let shape = SentenceShape(text: text, kind: kind, hasWho: who, hasAmount: amount)
+        detector.pause = Pacing.pause(shape, awaitingReply: confirmation != nil || pendingOrder != nil)
     }
 
     private func sentenceBegan() {
@@ -184,10 +207,10 @@ extension AppModel {
         probeDone = false
         aiWords = nil
         liveText = ""
-        if confirmation == nil && pendingOrder == nil {
-            sense = nil
-            liveOrder = nil
-        }
+        // The top half reads this sentence only; a card waiting below keeps its own draft.
+        sense = nil
+        liveOrder = nil
+        resetHolds()
         syncBook()
         live.begin()
     }
@@ -197,10 +220,9 @@ extension AppModel {
         hearing = false
         stopEarlyWork()
         live.end()
-        if confirmation == nil && pendingOrder == nil {
-            sense = nil
-            liveOrder = nil
-        }
+        sense = nil
+        liveOrder = nil
+        resetHolds()
         resumeCountdownIfQuiet()
     }
 
@@ -229,7 +251,7 @@ extension AppModel {
         }
     }
 
-    /// The building card was tapped: the sentence ends now.
+    /// The sentence ends now (a tap on the live stage on another page).
     func endpointNow() {
         guard handsFree == .on, hearing else { return }
         detector.reset()
@@ -240,12 +262,18 @@ extension AppModel {
         working = true
         defer { working = false }
         let utterance = await speech.cut(record: aiListening)
-        var text = utterance.text
+        let phone = utterance.text
+        var text = phone
         var heardAs: String?
         var replyIn: Lang?
         var settled = false
-        if let audio = utterance.audio, let heard = await aiListen(audio, keyterms: customerNames()) {
-            // The language first (script, words, the AI listener, the probe), so the card and the reply are in it.
+        var aiText: String?
+        var aiEnglish: String?
+        // "Haan" / "nahi" to the card on screen, clear on the phone already: taken at once, no round trip.
+        let quickReply = (confirmation != nil || pendingOrder != nil) && CardWords.reply(phone) != nil
+        if !quickReply, let audio = utterance.audio, let heard = await aiListen(audio, keyterms: customerNames()) {
+            // The AI listener's words are the sentence (v8); the phone's were only the preview. The language first
+            // (script, words, the AI listener, the probe), so the card and the reply are in it.
             let native = heard.text.trimmingCharacters(in: .whitespacesAndNewlines)
             let words = native.isEmpty ? text : native
             live.finish(text: words, wordLang: wordLang(words), aiLang: Lang(tag: heard.lang) ?? Lang(tag: heard.aiLang), aiProb: heard.prob)
@@ -254,6 +282,8 @@ extension AppModel {
             text = picked.text
             heardAs = picked.heardAs
             replyIn = picked.replyIn
+            if !native.isEmpty { aiText = native }
+            aiEnglish = heard.english
         }
         if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, let partial = e.partialWords { text = partial }
         let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -262,29 +292,40 @@ extension AppModel {
             return
         }
         if !settled { live.finish(text: clean, wordLang: wordLang(clean), aiLang: nil, aiProb: nil) }
-        finishSentenceView()
         liveText = heardAs ?? clean
-        await handsFreeHandle(clean, heardAs: heardAs, replyIn: replyIn, hints: e.hints)
+        // The rules read it first; the server reads it too when they are unsure or the two hearings disagree. The
+        // understanding stays in the top half meanwhile.
+        let ai = await aiReading(clean, heardAs: heardAs, onDevice: phone, aiText: aiText, english: aiEnglish, hints: e.hints, replyIn: replyIn)
+        finishSentenceView()
+        await handsFreeHandle(clean, heardAs: heardAs, replyIn: replyIn, hints: e.hints, ai: ai)
+        // The sentence made no card of its own: a card put aside comes back.
+        if confirmation == nil && pendingOrder == nil { restoreWaitingCard() }
     }
 
-    /// The rail empties, unless the next sentence is already coming in (then its rail stays).
+    /// The rail and the understanding empty, unless the next sentence is already coming in (then they are its own).
     private func finishSentenceView() {
         guard !hearing else { return }
         live.end()
-        if confirmation == nil && pendingOrder == nil {
-            sense = nil
-            liveOrder = nil
-        }
+        sense = nil
+        liveOrder = nil
+        resetHolds()
     }
 
     // MARK: - What a sentence does
 
-    /// `again`: read a second time after the card on screen was settled (never more).
-    private func handsFreeHandle(_ text: String, heardAs: String?, replyIn: Lang?, hints: Hints, again: Bool = false) async {
+    /// `again`: read a second time after the card on screen was put aside (never more). `ai`: the server's reading,
+    /// when it was surer than the rules'.
+    private func handsFreeHandle(_ text: String, heardAs: String?, replyIn: Lang?, hints: Hints, ai: AIReading? = nil, again: Bool = false) async {
         syncBook()
         let heard = heardAs ?? text
+        let pending = confirmation != nil || pendingOrder != nil
+        // "Haan", "theek hai", "ho gaya", "likh do" save the card; "nahi", "cancel", "galat" clear it (eleven languages).
+        if pending, let said = CardWords.reply(heard) ?? CardWords.reply(text) {
+            if said == .save { await confirmCard() } else { await cancelCard() }
+            return
+        }
         let restaurant = isRestaurant
-        let cmd = engine.interpret(text, uiLang: lang, hints: hints, restaurant: restaurant)
+        let cmd = ai?.command ?? engine.interpret(text, uiLang: lang, hints: hints, restaurant: restaurant)
         let l = replyIn ?? cmd.lang
         let mentioned = cmd.customer.map { [$0.id] } ?? []
         // A card that asked who or how much takes a bare answer ("250", "Ramesh"), a yes or a no, or a new sentence.
@@ -292,7 +333,9 @@ extension AppModel {
             switch SentenceRouting.route(cmd.intent, text: heard, cardPending: true) {
             case .ask:
                 return await answer(cmd.text ?? heard, lang: l, mentioned: mentioned)
-            case .cancel:
+            case .confirm:
+                return await confirmCard()
+            case .cancel, .undo:
                 return await cancelCard()
             case .ignore:
                 // Only words that fill the gap (an amount, a known customer, a number) count; talk nearby does not.
@@ -300,13 +343,30 @@ extension AppModel {
                 let p = engine.parse(bare)
                 let fills = p?.amount != nil || p?.customer?.isNew == false || (!bare.isEmpty && bare.allSatisfy(\.isASCIIDigit))
                 guard fills else { return }
-                return await handle(text, via: .voice, heardAs: heardAs, replyIn: replyIn, hints: hints)
-            default:
-                return await handle(text, via: .voice, heardAs: heardAs, replyIn: replyIn, hints: hints)
+                return await handle(text, via: .voice, heardAs: heardAs, replyIn: replyIn, hints: hints, ai: ai)
+            case .command:
+                // A part (who, or how much) fills the gap; the same deal said again in full takes the card's place; a
+                // new deal or another command puts the card aside.
+                let whole = (cmd.customer != nil || !(cmd.guessName ?? "").isEmpty) && (cmd.amount ?? 0) > 0
+                let sameWho = (d.customerId == nil && d.newName == nil) || (d.customerId != nil && d.customerId == cmd.customer?.id)
+                    || (d.newName != nil && d.newName == cmd.guessName)
+                let sameAmount = d.amount == nil || d.amount == cmd.amount
+                if cmd.intent == .entry && whole && sameWho && sameAmount {
+                    dropCard()
+                    return await handle(text, via: .voice, heardAs: heardAs, replyIn: replyIn, hints: hints, ai: ai)
+                }
+                if (cmd.intent != .entry || whole) && !again {
+                    parkActiveCard()
+                    return await handsFreeHandle(text, heardAs: heardAs, replyIn: replyIn, hints: hints, ai: ai, again: true)
+                }
+                return await handle(text, via: .voice, heardAs: heardAs, replyIn: replyIn, hints: hints, ai: ai)
+            case .rules:
+                return await handle(text, via: .voice, heardAs: heardAs, replyIn: replyIn, hints: hints, ai: ai)
             }
         }
         // A restaurant: dishes, a vague ask, a table or "bas" go on the order card.
-        if restaurant && confirmation == nil, let card = orderCard(text, heardAs: heardAs, hints: hints, cmd: cmd, lang: l) {
+        if restaurant && confirmation == nil,
+           let card = orderCard(text, heardAs: heardAs, hints: hints, cmd: cmd, lang: l, aiLines: ai?.lines ?? []) {
             if let p = pendingOrder, card.reading.done, card.lines == p.lines, card.reading.vague.count == p.reading.vague.count {
                 // "Bas" to the order on the card: that's all, it is taken now.
                 pendingOrder = card
@@ -314,7 +374,6 @@ extension AppModel {
             }
             return await propose(card)
         }
-        let pending = confirmation != nil || pendingOrder != nil
         switch SentenceRouting.route(cmd.intent, text: heard, cardPending: pending) {
         case .confirm:
             await confirmCard()
@@ -323,24 +382,30 @@ extension AppModel {
         case .undo:
             if pending { await cancelCard() } else { await undo(l) }
         case .rules:
-            await handle(text, via: .voice, heardAs: heardAs, replyIn: replyIn, hints: hints)
+            await handle(text, via: .voice, heardAs: heardAs, replyIn: replyIn, hints: hints, ai: ai)
         case .ask:
             await answer(cmd.text ?? heard, lang: l, mentioned: mentioned)
         case .ignore:
             if !pending { await tryRewrite(text, heardAs: heardAs, replyIn: replyIn ?? l, hints: hints, cmd: cmd) }
         case .command:
-            // The owner moved on: a firm card is kept (it was about to save itself), an unsure one is dropped; then the
-            // new sentence is read with the card out of the way.
+            // The owner moved on while a card waited: it goes aside (small, above the new one), never saved or dropped
+            // without a word; then the new sentence is read with the card out of the way.
             if pending && !again {
-                if autoSave.isFirm { await confirmCard() } else { dropCard() }
-                return await handsFreeHandle(text, heardAs: heardAs, replyIn: replyIn, hints: hints, again: true)
+                // The same deal said again: one card, never two (a ledger must not count it twice).
+                if case .entry(let d) = confirmation, cmd.intent == .entry, let id = cmd.customer?.id, id == d.customerId,
+                   cmd.amount == d.amount, (cmd.type ?? .credit) == d.type {
+                    dropCard()
+                    return await handle(text, via: .voice, heardAs: heardAs, replyIn: replyIn, hints: hints, ai: ai)
+                }
+                parkActiveCard()
+                return await handsFreeHandle(text, heardAs: heardAs, replyIn: replyIn, hints: hints, ai: ai, again: true)
             }
-            await handle(text, via: .voice, heardAs: heardAs, replyIn: replyIn, hints: hints)
+            await handle(text, via: .voice, heardAs: heardAs, replyIn: replyIn, hints: hints, ai: ai)
         }
     }
 
     /// A sentence nothing understood. Talk in a busy shop is let go quietly; one with a customer or an amount in it may be
-    /// a hard entry, so Apple Intelligence rewrites it into command form once.
+    /// a hard entry, so Apple Intelligence rewrites it into command form once (offline, or when the server could not).
     private func tryRewrite(_ text: String, heardAs: String?, replyIn: Lang, hints: Hints, cmd: Command) async {
         let words = text.split(whereSeparator: \.isWhitespace).count
         guard cmd.intent == .unknown, profile.ai, rewriter.isAvailable, words >= 2,
@@ -353,8 +418,10 @@ extension AppModel {
 
     // MARK: - Restaurant orders on the card
 
-    private func orderCard(_ text: String, heardAs: String?, hints: Hints, cmd: Command, lang l: Lang) -> PendingOrder? {
-        let reading = orderReading(text, hints: hints)
+    /// `aiLines`: the dishes the server read, used when the rules heard none.
+    private func orderCard(_ text: String, heardAs: String?, hints: Hints, cmd: Command, lang l: Lang, aiLines: [ParsedOrder.Line]) -> PendingOrder? {
+        var reading = orderReading(text, hints: hints)
+        if reading.lines.isEmpty && !aiLines.isEmpty { reading.lines = aiLines }
         let open = targetOrder() != nil || pendingOrder != nil
         let orderish = cmd.intent == .order || reading.lines.contains { menuItem($0.itemId) != nil } || !reading.vague.isEmpty
             || (open && (reading.done || reading.table != nil))
@@ -390,7 +457,7 @@ extension AppModel {
             if !dishes.isEmpty { said.append(dishes.joined(separator: ", ") + "?") }
         }
         let line = said.joined(separator: ". ")
-        if !line.isEmpty { await say(line, card.lang) }
+        if !line.isEmpty { await sayOnce(line, card.lang) }
     }
 
     private func saveOrderCard(_ p: PendingOrder) async {
@@ -407,14 +474,16 @@ extension AppModel {
         }
     }
 
-    // MARK: - The card: countdown, save, cancel, undo
+    // MARK: - The card: it waits; save, cancel, undo
 
-    /// A card went up. Complete and firm: the countdown starts, held while anyone is speaking.
+    /// A card went up. It waits for "haan" or a tap; only with "Save by itself after a pause" on does a complete and firm
+    /// card count down (held while anyone is speaking).
     func proposeCard(complete: Bool, firm: Bool) {
         printTask?.cancel()
         ticket = nil
         printedOrderId = nil
-        autoSave.propose(complete: complete, firm: firm, now: .now, holding: hearing || muteDepth > 0 || !homeVisible || handsFree != .on)
+        autoSave.propose(complete: complete, firm: firm, now: .now, holding: hearing || muteDepth > 0 || !homeVisible || handsFree != .on,
+                         auto: profile.autoSave)
         scheduleCountdown()
     }
 
@@ -443,19 +512,22 @@ extension AppModel {
         scheduleCountdown()
     }
 
-    /// "Haan", a tap on the card, the countdown, or the owner moving on: the card is saved. A card still missing who or
-    /// how much asks again instead.
+    /// "Haan", a tap on the card, or (when turned on) the countdown: the card is saved. A card still missing who or how
+    /// much asks again instead. Then a card put aside comes back.
     func confirmCard() async {
         countdownTask?.cancel()
         countdownTask = nil
         if let p = pendingOrder {
             guard p.complete else { return }
             autoSave.clear()
+            lastAsked = nil
             await saveOrderCard(p)
+            restoreWaitingCard()
             return
         }
         guard confirmation != nil else {
             autoSave.clear()
+            restoreWaitingCard()
             return
         }
         if case .entry(let d) = confirmation, d.amount == nil || (d.customerId == nil && d.newName == nil) {
@@ -463,9 +535,12 @@ extension AppModel {
         }
         autoSave.clear()
         await confirmPending(lang)
+        guard confirmation == nil else { return }
+        lastAsked = nil
+        restoreWaitingCard()
     }
 
-    /// "Nahi", or the card's x.
+    /// "Nahi", or the card's x. Then a card put aside comes back.
     func cancelCard() async {
         countdownTask?.cancel()
         countdownTask = nil
@@ -473,13 +548,16 @@ extension AppModel {
             dropCard()
             play(.no)
             show(engine.cancelledReply(lang), lang, speak: false)
+            restoreWaitingCard()
             return
         }
         guard confirmation != nil else {
             autoSave.clear()
+            restoreWaitingCard()
             return
         }
         await cancelPending(lang)
+        restoreWaitingCard()
     }
 
     /// The card goes without a word.
@@ -489,7 +567,66 @@ extension AppModel {
         confirmation = nil
         pendingOrder = nil
         autoSave.clear()
+        lastAsked = nil
     }
+
+    // MARK: - Cards put aside (v8)
+
+    /// A new deal while a card waits: the card goes aside, small, above the new one. Nothing is said or saved.
+    func parkActiveCard() {
+        let card: ActiveCard
+        if let p = pendingOrder {
+            card = .order(p)
+        } else if case .entry(let d) = confirmation {
+            card = .entry(d)
+        } else if case .register(let d) = confirmation {
+            card = .register(d)
+        } else {
+            return
+        }
+        waiting.park(card)
+        countdownTask?.cancel()
+        countdownTask = nil
+        confirmation = nil
+        pendingOrder = nil
+        autoSave.clear()
+        lastAsked = nil
+        let n = waiting.count
+        handsFreeLog.info("a card was put aside; \(n, privacy: .public) waiting")
+    }
+
+    /// No card on screen: the newest card put aside comes back (quietly; it was read back when it was made).
+    func restoreWaitingCard() {
+        guard confirmation == nil, pendingOrder == nil, let card = waiting.popLatest() else { return }
+        putUp(card)
+    }
+
+    /// A tap on the card put aside: it comes back, and the card on screen goes aside in its place.
+    func bringBack(_ id: Int) {
+        guard let card = waiting.take(id) else { return }
+        play(.tick)
+        parkActiveCard()
+        putUp(card)
+    }
+
+    private func putUp(_ card: ActiveCard) {
+        switch card {
+        case .entry(let d):
+            confirmation = .entry(d)
+            let known = d.customerId.flatMap { ledger.customer(id: $0) } != nil
+            let complete = (d.amount ?? 0) > 0 && (known || d.newName != nil)
+            proposeCard(complete: complete, firm: d.firm && known)
+        case .register(let d):
+            confirmation = .register(d)
+            let named = !d.name.isEmpty || !(d.nameDev ?? "").isEmpty
+            proposeCard(complete: named, firm: false)
+        case .order(let p):
+            pendingOrder = p
+            proposeCard(complete: p.complete, firm: p.firm)
+        }
+    }
+
+    // MARK: - After a save
 
     /// Saved: the ticket prints in the bottom half with its undo for five seconds, then the half is calm again.
     func printed() {
@@ -511,25 +648,37 @@ extension AppModel {
 
     // MARK: - The app's own voice
 
-    /// Speaks a reply. While listening hands-free the microphone's audio is dropped meanwhile (and a quarter second
-    /// after), the card's countdown waits, and listening resumes by itself.
+    /// Speaks a reply. While listening hands-free (v8): first a 400 ms beat, and nothing is said if the owner is speaking
+    /// (the reply stays on screen); while the app talks the microphone's audio is dropped but its loudness is watched,
+    /// so the owner talking over the app stops it. The card's countdown waits, and listening resumes by itself.
     func speakOut(_ text: String, _ l: Lang, mode: VoiceMode? = nil) async {
-        let muting = handsFree == .on
-        if muting {
-            muteDepth += 1
-            speech.setMuted(true)
-            holdCountdown()
-            detector.reset()
-            if hearing { sentenceDropped() }
-        }
+        guard handsFree == .on else { return await speaker.say(text, lang: l, mode: mode) }
+        try? await Task.sleep(for: .milliseconds(400))
+        guard handsFree == .on else { return await speaker.say(text, lang: l, mode: mode) }
+        guard !hearing else { return }
+        muteDepth += 1
+        speech.setMuted(true)
+        holdCountdown()
+        detector.reset()
+        bargeIn.reset()
+        bargedIn = false
         await speaker.say(text, lang: l, mode: mode)
-        guard muting else { return }
-        try? await Task.sleep(for: .milliseconds(250))
+        let cut = bargedIn
+        // Cut short by the owner: their words are wanted now. Otherwise a quarter second for the room to fall quiet.
+        if !cut { try? await Task.sleep(for: .milliseconds(250)) }
         muteDepth = max(0, muteDepth - 1)
         guard muteDepth == 0 else { return }
         if handsFree == .on { speech.setMuted(false) }
-        detector.reset()
+        if !cut { detector.reset() }
+        bargedIn = false
         resumeCountdownIfQuiet()
+    }
+
+    /// The owner spoke over the app: it stops at once (what it was saying stays on screen).
+    private func ownerTalksOver() {
+        bargedIn = true
+        handsFreeLog.info("the owner spoke over the reply; it stopped")
+        speaker.stop()
     }
 
     // MARK: - Answers

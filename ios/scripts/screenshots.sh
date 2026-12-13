@@ -100,11 +100,11 @@ for l in hi en; do
   shot "live-lang-$l" 8 $(args_for live-lang "$l")
 done
 
-# v7, the counter's two halves (docs/CONTRACTS-v7.md): idle (totals and the greeting on top, the speak cue below),
-# mid-sentence (the understanding and chips on top, the card building below), the card with its countdown ring (held
-# part way round; nothing is saved), and the answer to a question in the top half.
+# v7/v8, the counter's two halves (docs/CONTRACTS-v8.md): idle (totals and the greeting on top, the speak cue below),
+# mid-sentence (the understanding and chips on top, only a quiet "listening" below), the card waiting for "haan" or a
+# tap (nothing is saved), the card with a second deal put aside above it, and the answer to a question in the top half.
 for l in hi ta en; do
-  for s in home mid card answer; do
+  for s in home mid card waiting answer; do
     wait=4; [ "$s" = mid ] && wait=5
     # shellcheck disable=SC2046
     shot "split-$s-$l" "$wait" $(args_for "$s" "$l")

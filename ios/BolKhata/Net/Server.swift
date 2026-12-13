@@ -29,7 +29,8 @@ final class NetworkMonitor {
 }
 
 /// The BolKhata server: the AI voice (/api/tts), AI listening (/api/listen), early picks while speaking
-/// (/api/understand), the language probe (/api/lang), answers to questions (/api/ask) and what it offers (/api/config). Every request carries an
+/// (/api/understand), the language probe (/api/lang), answers to questions (/api/ask), the reading of a sentence
+/// (/api/parse) and what it offers (/api/config). Every request carries an
 /// X-Request-ID that the server logs, so one sentence can be followed end to end. No text or audio is logged here.
 @MainActor
 @Observable
@@ -169,6 +170,8 @@ final class Server {
     @ObservationIgnored private var partialDownUntil = Date.distantPast
     /// After a 503 (no AI key) or a 429, questions rest.
     @ObservationIgnored private var askDownUntil = Date.distantPast
+    /// After a failure the reading of sentences (/api/parse) rests; the rules read them meanwhile.
+    @ObservationIgnored private var parseDownUntil = Date.distantPast
     @ObservationIgnored private var refreshing: Task<Void, Never>?
     private let session: URLSession
     private let log = Logger(subsystem: "com.sahilbhalerao.bolkhata", category: "server")
@@ -199,6 +202,10 @@ final class Server {
 
     /// A question can be sent now: the server has not said its AI is off, nor asked to slow down.
     var askReady: Bool { Date.now >= askDownUntil }
+
+    /// A sentence can be sent for reading now (POST /api/parse, Gemini like the early picks): the server has Gemini and
+    /// is not resting after a failure.
+    var parseReady: Bool { config?.gemini == true && Date.now >= parseDownUntil }
 
     // MARK: - Config
 
@@ -390,6 +397,43 @@ final class Server {
               !reply.answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         else { throw Failure.badResponse }
         return reply
+    }
+
+    // MARK: - Reading a sentence (v8)
+
+    /// The sentence read by the server's AI into one structured reading (docs/CONTRACTS-v8.md), picking customers and
+    /// dishes only from the lists sent. 6 s at most; throws on anything else (not configured, slow, offline, malformed),
+    /// and the rules' reading stands.
+    func parse(_ body: ParseRequest) async throws -> ParseReading {
+        guard parseReady else { throw Failure.notConfigured }
+        var request = URLRequest(url: Self.base.appending(path: "api/parse"), timeoutInterval: 6)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.httpBody = try JSONEncoder().encode(body)
+        do {
+            let (data, http) = try await send(request)
+            switch http.statusCode {
+            case 200:
+                break
+            case 503:
+                parseDownUntil = Date.now.addingTimeInterval(Self.rest(after: http, otherwise: 600))
+                throw Failure.notConfigured
+            case 404:
+                // A server from before v8.
+                parseDownUntil = Date.now.addingTimeInterval(600)
+                throw Failure.http(404)
+            case 429, 500...:
+                parseDownUntil = Date.now.addingTimeInterval(Self.rest(after: http, otherwise: 30))
+                throw Failure.http(http.statusCode)
+            default:
+                throw Failure.http(http.statusCode)
+            }
+            do { return try JSONDecoder().decode(ParseReading.self, from: data) } catch { throw Failure.badResponse }
+        } catch let error as URLError where error.code != .cancelled {
+            parseDownUntil = Date.now.addingTimeInterval(error.code == .timedOut ? 15 : 30)
+            throw error
+        }
     }
 
     /// Non-empty, trimmed, first spelling kept.
