@@ -48,7 +48,9 @@ struct RootView: View {
     }
 
     private var handsFreeWanted: Bool {
-        model.profile.onboarded && model.path.isEmpty && scenePhase == .active && model.reminder == nil && model.listening == .idle && !model.quiet
+        // v9q: listening that is already on carries on in the background (UIBackgroundModes audio), so the Dynamic Island
+        // shows the voice while the owner is in WhatsApp or the camera; it never starts from the background.
+        model.profile.onboarded && model.path.isEmpty && (scenePhase == .active || model.handsFree == .on) && model.reminder == nil && model.listening == .idle && !model.quiet
     }
 
     /// The layers over the page. Their comings and goings animate here and only here: an animation on the whole
