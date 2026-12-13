@@ -15,14 +15,15 @@ export const COLORS = {
   lineStrong: 'BFAF9E', accent: 'C15F3C', accentLight: 'E58B68', onAccent: 'FFF8F0', cream: 'F5F0E8', creamMute: 'C9B8A6',
 };
 
-// iOS simulator screens from origin/qa-sim (qa/v9j-aa37697-srv8de6693), all 1206 x 2622. To refresh, overwrite the
-// files with new screens of the same size; crops are fractions of the height, so keep the same moments on screen.
+// iOS simulator screens of the v9r build, Hindi UI, all 1206 x 2622. To refresh, overwrite the files with new
+// screens of the same size; crops are fractions of the height, so keep the same moments on screen.
 export const SHOT = { w: 1206, h: 2622 };
 export const SHOTS = {
-  asks: { file: 'img/board-asks-amount.png', alt: 'The top half: Ramesh with a credit arrow and an empty amount box, and the question "Ramesh Patil, how much?"' },
-  ready: { file: 'img/answer-and-card.png', alt: 'Top: today\'s totals as two big numbers with arrows. Bottom: Meena Deshmukh\'s card, 200 rupees on credit, waiting for yes or a tap.' },
-  board: { file: 'img/board-options.png', alt: 'The board: Imran\'s 500 rupee payment with a green arrow, four customer faces to tap below it, and the round 3D hold button.' },
-  who: { file: 'img/board-asks-who.png', alt: 'The top half: 120 rupees as a 100 and a 20 note with a credit arrow, an empty face, and the question "Who?"' },
+  board: { file: 'img/hi-board-card.png', alt: 'Top half: four customer faces with Meena picked, and big उधार (credit) and जमा (paid) buttons to tap. Bottom: the card मीना देशमुख, ₹120 on credit as a 100 and a 20 note, waiting for "हाँ" or a tap.' },
+  card: { file: 'img/hi-board-card.png', alt: 'The card: मीना देशमुख with a credit arrow, ₹120 shown as a 100 and a 20 note, and "say हाँ or press the card to save".' },
+  who: { file: 'img/hi-asks-who.png', alt: 'Top half: ₹120 with a credit arrow and an empty face, the question किसको? (to whom?), and four customer faces to tap.' },
+  answer: { file: 'img/hi-answer.png', alt: 'The answer as pictures: आज (today), ₹295 out on credit with a red arrow, ₹200 paid in with a green arrow, 3 entries.' },
+  saved: { file: 'img/hi-saved.png', alt: 'A green tick and सेव हो गया (saved), a green रसीद? (receipt?) button, and the saved card: रमेश पाटील, ₹250 on credit, now due ₹465, with an undo button.' },
 };
 
 export const SLIDES = [
@@ -40,8 +41,8 @@ export const SLIDES = [
     type: 'insight',
     title: 'India’s counters already run on voice.',
     second: 'Apps make them type.',
-    spoken: '“Meena ko do sau udhaar likh do”',
-    shot: { ...SHOTS.ready, crop: [0.465, 0.715] },
+    spoken: '“Meena ko ek sau bees udhaar”',
+    shot: { ...SHOTS.card, crop: [0.447, 0.7] },
     notes: 'The ledger half is known: digital khata apps exist. What is new is that the owner never types.',
   },
   {
@@ -66,7 +67,8 @@ export const SLIDES = [
       'Your customers’ names go in as key terms, so “Ramesh Patil” comes back spelled right.',
       'Hold the button and the whole clip is transcribed again in the language actually heard.',
     ],
-    shot: { ...SHOTS.asks, crop: [0.06, 0.42] },
+    spoken: '“ek sau bees udhaar”',
+    shot: { ...SHOTS.who, crop: [0.088, 0.428] },
   },
   {
     type: 'feature',
@@ -74,31 +76,31 @@ export const SLIDES = [
     title: 'Understanding',
     paras: [
       'Gemini reads every sentence into structure. The app’s rules decide, so the result is testable.',
-      'Context carries: “usko 1000 udhaar” knows who.',
-      'Corrections by voice: “Ramesh nahi, Ganesh”, “chawal nahi daal”.',
-      'Missing a name or unsure, it asks.',
+      'Context carries: “usko 1000 udhaar” knows who. Corrections by voice: “Ramesh nahi, Ganesh”.',
+      'Questions get answers as pictures. Missing a name or unsure, it asks.',
     ],
-    shot: { ...SHOTS.who, crop: [0.06, 0.42] },
+    spoken: '“aaj ka hisaab?”',
+    shot: { ...SHOTS.answer, crop: [0.145, 0.43] },
   },
   {
     type: 'feeling',
     title: 'Feeling',
     paras: [
-      'The top half thinks out loud, in pictures and options you can tap.',
-      'The bottom half is the final card. It waits for “haan” or a tap.',
+      'The top half thinks out loud: faces and big उधार / जमा buttons you can tap.',
+      'The bottom half is the final card. It waits for “haan” or a tap, then offers a receipt.',
       'A 3D hold button with haptics: hold to make your voice primary while the mic keeps the context.',
       'Nothing saves on its own.',
     ],
-    shots: [{ ...SHOTS.board, crop: [0.06, 0.86] }, { ...SHOTS.ready, crop: [0.06, 0.86] }],
+    shots: [{ ...SHOTS.board, crop: [0.25, 0.86] }, { ...SHOTS.saved, crop: [0.25, 0.86] }],
   },
   {
     type: 'numbers',
     title: 'The loop in numbers',
     stats: [
       { n: '≈1 s', label: 'end of speech to the card (measured: Sarvam final plus Gemini reading)' },
-      { n: '11/11', label: 'on the spoken test script, through live Gemini and the rules' },
-      { n: '482', label: 'engine and server tests' },
-      { n: '320', label: 'iOS tests' },
+      { n: '11/11', label: 'brain check: the spoken test script through live Gemini and the rules' },
+      { n: '484', label: 'rules and server tests' },
+      { n: '335', label: 'iOS tests' },
     ],
     foot: 'Every run on a device sends structured logs to the server, so each miss can be traced.',
   },
@@ -137,6 +139,23 @@ export const SLIDES = [
       'Every extra tap or misread entry costs trust.',
       'So BolKhata is voice first, pictures to confirm, text last.',
     ],
+  },
+  {
+    type: 'principles',
+    title: 'AI proposes. The shopkeeper decides. The book remembers.',
+    items: [
+      ['The owner decides.', 'Nothing saves without “haan” or a tap.'],
+      ['Withhold, don’t guess.', 'When unsure, it asks again.'],
+      ['Adoption beats replacement.', 'It works alongside paper, WhatsApp and UPI.'],
+      ['Least data.', 'The ledger lives on the phone.'],
+    ],
+    notes: 'From Sahil’s framework: intelligence may propose; the protocol establishes what is valid; execution changes the world. Proposal is not decision.',
+  },
+  {
+    type: 'closing',
+    title: 'Piecing digital infrastructure, one UX point and one process at a time.',
+    second: 'AI is unfathomable. Getting ready is inevitable.',
+    notes: 'Sahil’s own words.',
   },
   {
     type: 'close',

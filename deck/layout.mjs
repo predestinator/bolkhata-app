@@ -62,18 +62,20 @@ const layouts = {
   feature: (s) => {
     const iw = 720, tw = INNER - iw - 72, right = s.side === 'right';
     const ix = right ? W - PAD - iw : PAD, tx = right ? PAD : PAD + iw + 72, ih = shotH(iw, s.shot.crop);
+    const iy = Math.round((H - ih) / 2) + 50;
     return [
       heading(s, { x: tx, w: tw }),
       text(tx, 196, tw, 640, s.paras, { size: 34, lh: 1.3, gap: 30 }),
-      img(s.shot, ix, Math.round((H - ih) / 2) + 20, iw),
+      text(ix, iy - 84, iw, 64, s.spoken, { size: 42, weight: 700, color: K.accent, lh: 1.2, align: 'center', valign: 'bottom' }),
+      img(s.shot, ix, iy, iw),
     ];
   },
   feeling: (s) => {
-    const ih = 680, iw = shotW(ih, s.shots[0].crop), x2 = W - PAD - iw, x1 = x2 - 48 - iw, y = 150;
+    const ih = 600, iw = shotW(ih, s.shots[0].crop), x2 = W - PAD - iw, x1 = x2 - 48 - iw, y = 190;
     const tw = x1 - 72 - PAD;
     return [
       heading(s, { w: tw }),
-      text(PAD, 196, tw, 640, s.paras, { size: 31, lh: 1.32, gap: 26 }),
+      text(PAD, 196, tw, 640, s.paras, { size: 29, lh: 1.32, gap: 24 }),
       img(s.shots[0], x1, y, iw), rect(x1, y, iw, ih, { line: K.line, lineWidth: 1.5, decorative: true }),
       img(s.shots[1], x2, y, iw), rect(x2, y, iw, ih, { line: K.line, lineWidth: 1.5, decorative: true }),
     ];
@@ -128,7 +130,17 @@ const layouts = {
   statement: (s) => [
     heading(s, { color: K.mute, size: 36, weight: 400, tracking: 0 }),
     text(PAD, 200, INNER, 600, s.paras.map((p, i) => [{ text: p, color: i === 1 ? K.mute : i === 2 ? K.accent : K.ink }]),
-      { size: 66, weight: 700, lh: 1.12, gap: 40, tracking: -0.015 }),
+      { size: 62, weight: 700, lh: 1.12, gap: 40, tracking: -0.015 }),
+  ],
+  principles: (s) => [
+    text(PAD, 120, INNER, 260, s.title, { tag: 'h2', size: 76, weight: 700, lh: 1.08, tracking: -0.02 }),
+    ...s.items.flatMap(([lead, rest], i) => [
+      text(PAD, 470 + i * 84, INNER, 60, [[{ text: lead + ' ', weight: 700 }, { text: rest, color: K.mute }]], { size: 34, lh: 1.25 }),
+    ]),
+  ],
+  closing: (s) => [
+    text(PAD, 190, 1300, 340, s.title, { tag: 'h2', size: 80, weight: 700, color: K.cream, lh: 1.08, tracking: -0.02 }),
+    text(PAD, 500, 1300, 140, s.second, { size: 50, color: K.accentLight, lh: 1.15, tracking: -0.01 }),
   ],
   close: (s) => [
     heading(s, { color: K.cream }),
@@ -142,5 +154,5 @@ const layouts = {
   ],
 };
 
-const DARK = new Set(['title', 'close']);
+const DARK = new Set(['title', 'closing', 'close']);
 export const slides = () => SLIDES.map((s) => ({ type: s.type, title: s.title, dark: DARK.has(s.type), notes: s.notes || '', els: layouts[s.type](s) }));

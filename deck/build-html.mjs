@@ -23,7 +23,8 @@ function textEl(e) {
     e.align && `text-align:${e.align}`, e.tracking && `letter-spacing:${e.tracking}em`, e.italic && 'font-style:italic',
     e.valign && `justify-content:${{ top: 'flex-start', middle: 'center', bottom: 'flex-end' }[e.valign]}`,
     e.fill && `background:#${e.fill}`, e.r && `border-radius:${u(e.r)}`, e.gap && `--gap:${u(e.gap)}`].filter(Boolean).join(';');
-  const body = paras.length > 1 ? paras.map((p) => `<span class="para">${p}</span>`).join('') : paras[0];
+  // Each paragraph is one flex item, so runs inside it (bold lead, link) stay inline.
+  const body = paras.map((p) => `<span class="para">${p}</span>`).join('');
   return `<${tag} class="el text${e.size >= 48 ? ' big' : ''}${e.button ? ' button' : ''}" style="${css}">${body}</${tag}>`;
 }
 
