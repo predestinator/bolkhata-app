@@ -966,8 +966,8 @@ body[data-view=home] .view { padding: 0 }
 .b9 { display: grid; grid-template-rows: 55fr 45fr auto; height: calc(100dvh - var(--top) - var(--dock) - env(safe-area-inset-bottom)); min-height: 520px; width: 100%; max-width: 480px; margin: 0 auto }
 .b9-top { position: relative; display: grid; grid-template-rows: 40px 1fr; min-height: 0; overflow: hidden }
 .b9-line { width: 100%; height: 40px; display: block; color: var(--accent-deep); fill: none }
-@media (prefers-color-scheme: dark) { .b9-line { color: var(--accent) } }
-.b9-line path { fill: none; stroke: currentColor; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; opacity: max(var(--lv, .25), .6); vector-effect: non-scaling-stroke; transition: opacity .2s }
+@media (prefers-color-scheme: dark) { .b9-line { color: #e0825f } }
+.b9-line path { fill: none; stroke: currentColor; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; opacity: max(var(--lv, .25), .75); vector-effect: non-scaling-stroke; transition: opacity .2s }
 .b9-line.held path { stroke-width: 4 }
 .b9-face { display: flex; flex-direction: column; justify-content: safe center; gap: var(--s4); padding: 0 var(--s4) var(--s3); min-height: 0; overflow-y: auto; animation: b9in .16s ease-out }
 .b9-bottom { min-height: 0; padding: var(--s2) var(--s4); display: flex; align-items: stretch }
@@ -1000,7 +1000,7 @@ body[data-view=home] .view { padding: 0 }
 .b9-opt-who { padding-left: var(--s2) }
 .b9-kinds { display: grid; grid-template-columns: 1fr 1fr }
 .b9-opt-kind { justify-content: center; min-height: 76px; border: 3px solid var(--kc); color: var(--kc) }
-.b9-opt-kind[aria-pressed=true] { background: var(--kc); border-color: var(--kc); color: var(--kc-ink) }
+.b9-opt.b9-opt-kind[aria-pressed=true] { background: var(--kc); border-color: var(--kc); color: var(--kc-ink) }
 .b9-opt-kind .ic { width: 30px; height: 30px; stroke-width: 2.6 }
 .b9-opt-amt { font-variant-numeric: tabular-nums; font-size: var(--t-xl); font-weight: 900 }
 .b9-opt[aria-pressed=true] { border-color: var(--ink); background: var(--sunk) }
@@ -1027,7 +1027,7 @@ body[data-view=home] .view { padding: 0 }
 /* the final card */
 .b9-card { position: relative; flex: 1; display: flex; filter: var(--lift); animation: b9drop .22s cubic-bezier(.2, .9, .3, 1.2) }
 @keyframes b9drop { from { transform: translateY(-14px); opacity: 0 } }
-.b9-final { flex: 1; display: grid; align-content: center; justify-items: center; gap: var(--s2); padding: var(--s5) var(--s4) var(--s5) var(--s6); background: linear-gradient(var(--kc), var(--kc)) left var(--s4) center / 6px calc(100% - 2 * var(--s6)) no-repeat, var(--paper); color: var(--ink); font: inherit; text-align: center;
+.b9-final { flex: 1; display: grid; align-content: center; justify-items: center; gap: var(--s2); padding: var(--s5) calc(56px + var(--s4)) var(--s5) var(--s6); background: linear-gradient(var(--kc), var(--kc)) left var(--s4) center / 6px calc(100% - 2 * var(--s6)) no-repeat, var(--paper); color: var(--ink); font: inherit; text-align: center;
   --tooth: 18px; --zz: #0000, #000 1deg 89deg, #0000 90deg;
   -webkit-mask: conic-gradient(from 135deg at top, var(--zz)) top / var(--tooth) 51% repeat-x, conic-gradient(from -45deg at bottom, var(--zz)) bottom / var(--tooth) 51% repeat-x;
   mask: conic-gradient(from 135deg at top, var(--zz)) top / var(--tooth) 51% repeat-x, conic-gradient(from -45deg at bottom, var(--zz)) bottom / var(--tooth) 51% repeat-x }
