@@ -47,7 +47,7 @@ struct TalkPolicyTests {
     @Test func inAShopWordsNobodyHeldStayContext() {
         let deal = TalkPolicy.ambient(cardFrom: .held, intent: "deal", cardAge: nil)
         let question = TalkPolicy.ambient(cardFrom: .held, intent: "question", cardAge: 5)
-        #expect(deal == .preview && question == .preview)
+        #expect(deal == .preview && question == .final, "entries need the hold; questions are always answered")
     }
 
     @Test func inAShopAnUnheldYesSavesOnlyACardASecondOld() {

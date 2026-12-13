@@ -41,6 +41,9 @@ enum TalkPolicy {
 
     /// A reading that was not held. `intent` is the reading's; `cardAge` is how long the ready card has been on screen.
     static func ambient(cardFrom: CardFrom, intent: String?, cardAge: TimeInterval?) -> Use {
+        // A question is always answered, held or not (on the phone the owner asked "kisse kitne paise lene baaki hain?"
+        // without holding and got nothing): only entries need the hold in a shop.
+        if let intent, ["question", "balance", "dues", "period"].contains(intent) { return .final }
         if intent == "confirm" || intent == "cancel" {
             // A bare "haan" / "nahi" to the card on screen: in a shop, only to a card that has been there a second; in a
             // restaurant the room's yes and no never save or drop a card (only a held one, or a tap).
