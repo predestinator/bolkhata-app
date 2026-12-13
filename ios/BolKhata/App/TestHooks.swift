@@ -11,8 +11,10 @@ enum TestHooks {
     /// Plays Documents/inject.wav (16 kHz mono 16-bit PCM WAV) into the stream as one held sentence, with the microphone
     /// shut meanwhile: a test line without the room (voice-qa at a noisy venue heard the people around it).
     static let inject = "com.sahilbhalerao.bolkhata.inject"
-    /// True while a file is being played in: the microphone's frames are dropped.
+    /// True from the first file played in until the app quits: the microphone's frames are dropped for the whole test,
+    /// so the room around the Mac never reaches the stream (not even in the server's pre-roll).
     static var injecting = false
+    private static var playing = false
     private static weak var model: AppModel?
     private static var installed = false
 
@@ -42,21 +44,25 @@ enum TestHooks {
         while i + 8 <= wav.count {
             let id = String(decoding: wav[i..<i + 4], as: UTF8.self)
             let size = Int(wav[i + 4]) | Int(wav[i + 5]) << 8 | Int(wav[i + 6]) << 16 | Int(wav[i + 7]) << 24
-            if id == "data" { return wav.subdata(in: (i + 8)..<min(wav.count, i + 8 + size)) }
+            // A data size of 0 (or past the end) means the writer never filled it in: take the rest of the file.
+            if id == "data" { return wav.subdata(in: (i + 8)..<(size > 0 ? min(wav.count, i + 8 + size) : wav.count)) }
             i += 8 + size + (size & 1)
         }
         return nil
     }
 
     static func playInject() async {
-        guard let m = model, !injecting else { return }
+        guard let m = model, !playing else { return }
         let url = URL.documentsDirectory.appending(path: "inject.wav")
         guard let wav = try? Data(contentsOf: url), let pcm = pcm(wav: wav) else {
             blog("test.inject", .warn, ["error": "no inject.wav"]); return
         }
         injecting = true
-        defer { injecting = false }
+        playing = true
+        defer { playing = false }
         blog("test.inject", .debug, ["bytes": pcm.count])
+        // Silence first, so the server's pre-roll holds no room sound.
+        for _ in 0..<8 { m.stream.send(audio: Data(count: 3200)); try? await Task.sleep(for: .milliseconds(100)) }
         m.holdBegan()
         var off = 0
         let frame = 3200 // 100 ms

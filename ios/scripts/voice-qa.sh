@@ -46,7 +46,7 @@ inject() { # voice text
   say -v "$1" -o "$tmp/l.aiff" "$2" && afconvert -f WAVE -d LEI16@16000 -c 1 "$tmp/l.aiff" "$tmp/l.wav" >/dev/null 2>&1
   local docs; docs="$(xcrun simctl get_app_container "$UDID" "$BUNDLE" data)/Documents"
   mkdir -p "$docs" && cp "$tmp/l.wav" "$docs/inject.wav"
-  local secs; secs=$(( $(stat -f%z "$tmp/l.wav") / 32000 + 2 ))
+  local secs; secs=$(( $(stat -f%z "$tmp/l.wav") / 32000 + 3 ))
   xcrun simctl spawn "$UDID" notifyutil -p com.sahilbhalerao.bolkhata.inject >/dev/null 2>&1
   sleep "$secs"; rm -rf "$tmp"
 }
