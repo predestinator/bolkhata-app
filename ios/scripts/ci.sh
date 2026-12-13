@@ -34,14 +34,16 @@ grep -E 'error:|warning:' "$OUT/build.log" | head -40 || true
 grep -q 'BUILD SUCCEEDED' "$OUT/build.log" || fail "build failed; full log: $OUT/build.log"
 
 say "Pick a simulator"
-UDID="$(xcrun simctl list devices available -j | node -e '
+UDID="${SIM_UDID:-}"
+[[ -n "$UDID" ]] || UDID="$(xcrun simctl list devices available -j | node -e '
   let s = ""; process.stdin.on("data", (d) => (s += d)).on("end", () => {
     const all = JSON.parse(s).devices;
     const ver = (k) => (k.split("iOS-")[1] || "0").split("-").map(Number);
     const cmp = (a, b) => { const x = ver(a), y = ver(b); for (let i = 0; i < 3; i++) { if ((x[i] || 0) !== (y[i] || 0)) return (y[i] || 0) - (x[i] || 0); } return 0; };
-    for (const rt of Object.keys(all).filter((k) => k.includes("SimRuntime.iOS")).sort(cmp)) {
-      const d = all[rt].find((x) => x.isAvailable && (/iPhone/.test(x.deviceTypeIdentifier || "") || /^iPhone/.test(x.name)));
-      if (d) { console.error(`${d.name} on ${rt}`); console.log(d.udid); return; }
+    const rts = Object.keys(all).filter((k) => k.includes("SimRuntime.iOS")).sort(cmp);
+    const isPhone = (x) => x.isAvailable && (/iPhone/.test(x.deviceTypeIdentifier || "") || /^iPhone/.test(x.name));
+    for (const pick of [(x) => isPhone(x) && /BolKhata/i.test(x.name), isPhone]) {
+      for (const rt of rts) { const d = all[rt].find(pick); if (d) { console.error(`${d.name} on ${rt}`); console.log(d.udid); return; } }
     }
     process.exit(1);
   });')" || fail "no iPhone simulator available (Xcode > Settings > Components)."
