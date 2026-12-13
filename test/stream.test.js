@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import { once } from 'node:events';
 import { WebSocket, WebSocketServer } from 'ws';
-import { createServer, sarvamStreamUrl, streamVariants, streamKeyterms, STREAM_SILENCE, holdLanguage, wav16k } from '../server.js';
+import { createServer, sarvamStreamUrl, streamVariants, streamKeyterms, STREAM_SILENCE, holdLanguage, wav16k, rms16, HOLD } from '../server.js';
 
 const SARVAM_KEY = 'sk-SARVAM-STREAM-SECRET-77';
 const GEMINI_KEY = 'AIza-GEMINI-STREAM-SECRET-88';
@@ -672,4 +672,11 @@ test('holdLanguage and wav16k', () => {
   assert.equal(w.toString('latin1', 8, 12), 'WAVE');
   assert.equal(w.readUInt32LE(40), 320);
   assert.equal(w.readUInt32LE(28), 32000);
+});
+
+test('rms16: silence is quiet, a voice-like signal is not', () => {
+  assert.equal(rms16(Buffer.alloc(3200)), 0);
+  const tone = Buffer.alloc(3200);
+  for (let i = 0; i < 1600; i++) tone.writeInt16LE(Math.round(3000 * Math.sin(i / 5)), i * 2);
+  assert.ok(rms16(tone) > HOLD.silenceRms);
 });

@@ -1178,7 +1178,15 @@ const CLOSE = { normal: 1000, away: 1001, upstream: 1011, protocol: 4000, maxDur
  * Held segments (press and hold): a 2 s pre-roll of PCM is always kept; a hold keeps it plus everything until the
  * release, at most maxMs (memory only). Sarvam's REST STT is sent chunks of at most restChunkBytes (29 s of WAV).
  */
-export const HOLD = { prerollBytes: 19200, // 0.6 s: catches a word begun just before the press without the room's chatter (2 s took in other people at a noisy venue)
+/** Root mean square of 16-bit little-endian PCM (0-32767). */
+export function rms16(buf) {
+  const n = Math.floor(buf.length / 2);
+  if (!n) return 0;
+  let sum = 0;
+  for (let i = 0; i < n; i++) { const v = buf.readInt16LE(i * 2); sum += v * v; }
+  return Math.sqrt(sum / n);
+}
+export const HOLD = { silenceRms: 120, prerollBytes: 19200, // 0.6 s: catches a word begun just before the press without the room's chatter (2 s took in other people at a noisy venue)
   maxMs: 60000, restChunkBytes: 928000, flushWaitMs: 1500, perSession: 60, textChars: 2000 };
 const PCM_BYTES_PER_MS = 32; // 16 kHz, 16-bit, mono
 
@@ -1507,6 +1515,13 @@ function streamService(o) {
       const pcm = Buffer.concat(h.frames);
       h.frames = [];
       let text = '', lang = pick.lang, langConfidence = pick.conf, fallback = false;
+      // A hold with no voice in it (RMS under HOLD.silenceRms and no final heard): nothing is sent anywhere. Sarvam once
+      // turned a silent held clip into "haan", which saved a card nobody confirmed.
+      if (pcm.length && rms16(pcm) < HOLD.silenceRms && !h.finals.length) {
+        st.holdSilent = (st.holdSilent || 0) + 1;
+        if (!S.closed) out({ type: 'held', seq: h.lastSeq ?? S.seq, text: '', lang: lang ?? null, langConfidence: null, reading: null, silent: true });
+        return;
+      }
       try {
         if (!pcm.length) throw new Error('no-audio');
         const tr = await o.transcribeHeld(pcm, lang ? LANG[lang].ai : 'unknown', S.keyterms);
