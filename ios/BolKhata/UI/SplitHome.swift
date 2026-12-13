@@ -115,7 +115,7 @@ private struct UnderstandingHalf: View {
         let face = self.face
         let hapticsOn = model.profile.haptics
         VStack(spacing: 0) {
-            VoiceLine(todayCount: todayCount)
+            HomeTopBar { VoiceLine(todayCount: todayCount) }
             // A single child, keyed by the face: the container only holds the outgoing one while it fades out.
             ZStack {
                 faceView(face)

@@ -50,7 +50,9 @@ extension AppModel {
         reconcileHandsFree()
     }
 
-    private var wantsHandsFree: Bool { homeVisible && !userPaused && !quiet && profile.onboarded && listening == .idle }
+    private var wantsHandsFree: Bool {
+        profile.onboarded && LaunchListening.listens(onScreen: homeVisible, idle: listening == .idle, paused: userPaused, quiet: quiet)
+    }
 
     /// Brings listening in line with what is wanted; one change at a time.
     func reconcileHandsFree() {
@@ -110,6 +112,7 @@ extension AppModel {
         handsFreeLog.info("listening hands-free")
         startPolling()
         resumeCountdownIfQuiet()
+        scheduleSetupAsk()
     }
 
     /// Closes the microphone; the card on screen stays, its countdown held.
@@ -357,9 +360,11 @@ extension AppModel {
         // digits as an amount, or set-up still owning the microphone.
         // The phantom guard's amount: the digits said, nothing parsed (v9b). A crore or more is a phone number.
         let digits = clean.filter(\.isASCIIDigit)
-        let amount = digits.isEmpty ? nil : Double(digits)
+        // v9n: a shop detail just asked about takes a one-word name or a phone number.
+        let setupOpen = setupAwaitsAnswer
+        let amount = digits.isEmpty || setupOpen ? nil : Double(digits)
         // A question on top ("kitna?") takes a bare answer too (v9b).
-        let cardNow = cardWaiting || confirmation != nil || pendingOrder != nil || deal?.isReady == true || deal?.prompt != nil
+        let cardNow = cardWaiting || confirmation != nil || pendingOrder != nil || deal?.isReady == true || deal?.prompt != nil || setupOpen
         guard profile.onboarded, PhantomFilter.keep(words: SpokenText.words(clean).count, cardPending: cardNow,
                                                     undoShown: ticket != nil || autoSave.showsUndo, aiHeardNothing: aiHeardNothing, amount: amount) else {
             handsFreeLog.info("a sentence was let go: too short, noise, or no deal")
