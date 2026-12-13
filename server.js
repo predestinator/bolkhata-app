@@ -40,10 +40,10 @@
 //                          "upstream"); 503 {error:"no-ai"}; 502/504. Logs counts, intent, confidence, model and ms: never text.
 //     GET  /api/stream     WebSocket: live listening (Sarvam saaras:v4 realtime + a Gemini reading per utterance). The
 //                          protocol is above streamService() below.
-//     GET  /api/config  { server: true, wispr: bool, ai: bool, gemini: bool, tts: bool, whatsapp: bool, stream: bool }
+//     GET  /api/config  { server: true, wispr: bool, ai: bool, gemini: bool, tts: bool, whatsapp: bool, stream: bool, hold: bool }
 //                       ai = some provider can listen (Sarvam or Gemini); tts = the AI voice (Sarvam) can speak;
 //                       whatsapp = WhatsApp templates can be sent (WHATSAPP_TOKEN and WHATSAPP_PHONE_NUMBER_ID);
-//                       stream = /api/stream works (SARVAM_API_KEY and GEMINI_API_KEY).
+//                       stream = /api/stream works (SARVAM_API_KEY and GEMINI_API_KEY); hold = its press-and-hold works.
 //   WhatsApp     (WHATSAPP_*)      Meta WhatsApp Cloud API, direct. The contract is above whatsappService() below.
 // Starts fine with no .env: the app works, Wispr shows "key not set" and the AI voice is simply off.
 // Logs are one JSON line per request with lengths, languages, status and timings; never text, audio, names, phone
@@ -554,9 +554,10 @@ export function cleanRead(body) {
   if (!text || text.length > C.textChars) return badRequest(`text must be 1-${C.textChars} characters`);
   if (body.lang != null && body.lang !== '' && body.lang !== 'auto' && !isLang(body.lang)) return badRequest('unsupported lang');
   if (body.final != null && typeof body.final !== 'boolean') return badRequest('final must be true or false');
+  if (body.held != null && typeof body.held !== 'boolean') return badRequest('held must be true or false');
   const context = cleanReadContext(body.context);
   if (context.error) return context;
-  return { text, lang: isLang(body.lang) ? body.lang : null, final: body.final !== false, context };
+  return { text, lang: isLang(body.lang) ? body.lang : null, final: body.final !== false, held: body.held === true, context };
 }
 
 /** The fixed instruction for a reading. Nothing the client sends is part of it. */
@@ -625,7 +626,7 @@ export const READ_SCHEMA = {
 };
 
 /** generateContent body for one reading; thinking is one of READ_THINKING. */
-export function readRequest({ text, lang, final = true, context }, { thinking = READ_THINKING[0] } = {}) {
+export function readRequest({ text, lang, final = true, held = false, context }, { thinking = READ_THINKING[0] } = {}) {
   const { customerList, menu, business, state } = context;
   const appLang = context.lang;
   const parts = [
@@ -633,7 +634,9 @@ export function readRequest({ text, lang, final = true, context }, { thinking = 
       + `${lang ? ` (recognized as ${LANG[lang].english})` : ''}: «${text}»` },
     { text: `Shop: ${business === 'restaurant' ? 'a restaurant (orders of dishes from the menu, and credit)' : 'a kirana (grocery) shop'}`
       + `${appLang ? `; the app language is ${LANG[appLang].english}` : ''}` },
-    { text: `Deal state (JSON): ${JSON.stringify(state)}` },
+    ...(held ? [{ text: 'The owner pressed and held the talk button for these words: they are the deal itself. Take who, kind, amount and '
+      + 'items from these words first; use the deal state only to fill what the words leave out and to match names.' }] : []),
+    { text: `Deal state (JSON): ${JSON.stringify(held ? { ...state, held: true } : state)}` },
     { text: `Customers (JSON): ${JSON.stringify(customerList)}` },
     ...(business === 'restaurant' && menu.length ? [{ text: `Menu (JSON): ${JSON.stringify(menu)}` }] : []),
   ];
@@ -1132,16 +1135,26 @@ function whatsappService(o) {
 //     { type: 'endHint', value: 'complete' | 'incomplete' | 'reply' }   silence before a final: 700 / 2500 / 600 ms
 //     { type: 'flush' }                  finalize what was heard so far
 //     { type: 'stop' }                   end: the last finals and their readings arrive, then the socket closes 1000
+//     { type: 'hold', state: 'start' | 'end' }  press and hold: the voice from 2 s before the press to the release
+//                                        (at most 60 s, memory only) is transcribed whole and read over the context
 //   server -> client
 //     { type: 'ready' }                                    the recognizer is listening (audio sent earlier is kept)
 //     { type: 'speech', state: 'start' | 'end' }           voice activity
 //     { type: 'partial', seq, text, lang }                 the words so far of utterance seq
 //     { type: 'final', seq, text, lang, langConfidence }   utterance seq is done; the next one is seq + 1
-//     { type: 'reading', seq, final, reading }             a reading (contract above readRequest) of that partial/final;
-//                                                          never a partial reading for seq after its final
+//     { type: 'reading', seq, final, reading, inHold? }    a reading (contract above readRequest) of that partial/final;
+//                                                          never a partial reading for seq after its final; inHold: true
+//                                                          for a final heard during a hold (the held reply supersedes it)
+//     { type: 'held', seq, text, lang, langConfidence, reading, fallback?, capped? }   on hold end: Sarvam flushed, the
+//                                                          language = the most confident of the hold's finals, else the
+//                                                          session's; the whole segment re-transcribed by Sarvam REST
+//                                                          (saaras:v4, that language, WAV 16 kHz mono) and read with
+//                                                          held: true (the words weigh over the context). fallback: REST
+//                                                          failed, text = the hold's finals joined. seq = the last final
+//                                                          in the hold (else the open seq). capped: past 60 s.
 //     { type: 'error', code, fatal, seq? }                 fatal: the socket closes next
 //   lang is our code (null when the recognizer did not say or named a language we do not speak); langConfidence 0-1 or
-//   null. A final with empty text gets no reading. Error codes: bad-message, bad-context, bad-audio (non-fatal);
+//   null. A final with empty text gets no reading. Error codes: bad-message, bad-context, bad-audio, holds-cap (non-fatal);
 //   reading-failed, reading-timeout, reading-rate-limited, readings-cap (non-fatal, with seq); not-started, bad-start
 //   (fatal, close 4000); upstream, upstream-auth, upstream-limit, upstream-rejected (fatal, close 1011); idle (4002);
 //   max-duration (4001); server-closing (1001).
@@ -1157,6 +1170,37 @@ export const STREAM_SILENCE = { complete: 700, incomplete: 2500, reply: 600 };
 export const STREAM_SILENCE_DEFAULT = 1000;
 export const STREAM_CAPS = { frameBytes: 16000, messageBytes: 262144, bufferFrames: 50, bufferBytes: 160000, keytermChars: 6000, readings: 900 };
 const CLOSE = { normal: 1000, away: 1001, upstream: 1011, protocol: 4000, maxDuration: 4001, idle: 4002 };
+/**
+ * Held segments (press and hold): a 2 s pre-roll of PCM is always kept; a hold keeps it plus everything until the
+ * release, at most maxMs (memory only). Sarvam's REST STT is sent chunks of at most restChunkBytes (29 s of WAV).
+ */
+export const HOLD = { prerollBytes: 64000, maxMs: 60000, restChunkBytes: 928000, flushWaitMs: 1500, perSession: 60, textChars: 2000 };
+const PCM_BYTES_PER_MS = 32; // 16 kHz, 16-bit, mono
+
+/** A WAV file (PCM 16-bit, 16 kHz, mono) around raw samples. */
+export function wav16k(pcm) {
+  const h = Buffer.alloc(44);
+  h.write('RIFF', 0, 'latin1'); h.writeUInt32LE(36 + pcm.length, 4); h.write('WAVE', 8, 'latin1');
+  h.write('fmt ', 12, 'latin1'); h.writeUInt32LE(16, 16); h.writeUInt16LE(1, 20); h.writeUInt16LE(1, 22);
+  h.writeUInt32LE(16000, 24); h.writeUInt32LE(32000, 28); h.writeUInt16LE(2, 32); h.writeUInt16LE(16, 34);
+  h.write('data', 36, 'latin1'); h.writeUInt32LE(pcm.length, 40);
+  return Buffer.concat([h, pcm]);
+}
+
+/**
+ * The language of a held segment: the most confident of its finals (Sarvam language + language_confidence), else the
+ * language heard most often in it, else fallback. votes: [{ lang: our code | null, conf: 0-1 | null }].
+ */
+export function holdLanguage(votes, fallback = null) {
+  let best = null;
+  for (const v of votes) if (v.lang && v.conf != null && (!best || v.conf > best.conf)) best = v;
+  if (best) return { lang: best.lang, conf: r4(best.conf) };
+  const n = new Map();
+  for (const v of votes) if (v.lang) n.set(v.lang, (n.get(v.lang) || 0) + 1);
+  let top = null, most = 0;
+  for (const [l, c] of n) if (c > most) { top = l; most = c; }
+  return { lang: top ?? (isLang(fallback) ? fallback : null), conf: null };
+}
 
 /** The realtime language tags to try for 'auto' or one of our codes: Odia is or-IN on the realtime API, od-IN on REST. */
 export function realtimeTags(code) {
@@ -1231,13 +1275,14 @@ function streamService(o) {
   function run(ws, release, id) {
     const t0 = performance.now();
     const st = { frames: 0, audioBytes: 0, dropped: 0, badFrames: 0, partials: 0, finals: 0, readings: 0, sent: 0, aborted: 0,
-      readingErrors: 0, hints: 0, contexts: 0, reconnects: 0, variants: 0 };
+      readingErrors: 0, hints: 0, contexts: 0, reconnects: 0, variants: 0, holds: 0, holdBytes: 0, holdFallbacks: 0, holdCapped: 0 };
     const S = {
       started: false, stopping: false, finishing: false, closed: false, readySent: false,
       lang: 'auto', keyterms: [], context: cleanReadContext({}), silence: STREAM_SILENCE_DEFAULT,
       variants: null, vi: 0, up: null, upReady: false, upSilence: null, upError: null, reconnectsLeft: 1,
       buffer: [], bufferBytes: 0, seq: 0, partial: null, lastRead: '', debounce: null, maxWait: null,
       partialCtl: null, finalCtls: new Set(), finalJobs: new Set(), timers: [],
+      preroll: [], prerollBytes: 0, hold: null, holdN: 0, holdJobs: new Set(), lastLang: null,
     };
     const session = { shutdown: (code, err) => { if (err) fail(err, code, true); else finish(code); } };
     sessions.add(session);
@@ -1270,9 +1315,11 @@ function streamService(o) {
       S.finishing = true;
       cancelPartial();
       dropUpstream();
-      if (S.finalJobs.size) {
+      const jobs = [...S.finalJobs, ...S.holdJobs];
+      if (jobs.length) {
         let t;
-        await Promise.race([Promise.allSettled([...S.finalJobs]), new Promise((r) => { t = setTimeout(r, o.readTimeoutMs + 500); })]);
+        const ms = o.readTimeoutMs + 500 + (S.holdJobs.size ? o.holdTimeoutMs : 0);
+        await Promise.race([Promise.allSettled(jobs), new Promise((r) => { t = setTimeout(r, ms); })]);
         clearTimeout(t);
       }
       if (ws.readyState === WebSocket.OPEN) ws.close(code);
@@ -1353,6 +1400,7 @@ function streamService(o) {
       const text = typeof m.text === 'string' ? m.text.trim() : '';
       if (!text) return;
       const lang = langOf(m.language);
+      if (S.hold) S.hold.votes.push({ lang, conf: null });
       S.partial = { text, lang };
       st.partials++;
       out({ type: 'partial', seq: S.seq, text, lang });
@@ -1382,10 +1430,15 @@ function streamService(o) {
       const lang = langOf(m.language);
       const c = Number(m.language_confidence);
       const seq = S.seq++;
+      const langConfidence = S.lang === 'auto' && m.language_confidence != null && Number.isFinite(c) ? r4(c) : null;
       S.partial = null; S.lastRead = '';
       st.finals++;
-      out({ type: 'final', seq, text, lang, langConfidence: S.lang === 'auto' && m.language_confidence != null && Number.isFinite(c) ? r4(c) : null });
-      if (text) read({ seq, text, lang, final: true });
+      if (lang && text) S.lastLang = lang;
+      const h = S.hold;
+      if (h) { h.votes.push({ lang, conf: langConfidence }); if (text) h.finals.push(text); h.lastSeq = seq; }
+      out({ type: 'final', seq, text, lang, langConfidence });
+      if (text) read({ seq, text, lang, final: true, inHold: !!h });
+      h?.onFinal?.();
     }
     function read(r) {
       if (st.readings >= STREAM_CAPS.readings) { if (r.final) out({ type: 'error', code: 'readings-cap', fatal: false, seq: r.seq }); return; }
@@ -1398,7 +1451,7 @@ function streamService(o) {
         if (ctl.signal.aborted || S.closed) return;
         if (!r.final && (S.partialCtl !== ctl || r.seq !== S.seq)) return; // superseded by a newer partial or by the final
         st.sent++; st.model = got.model; st.readMs = Math.max(st.readMs || 0, got.ms);
-        out({ type: 'reading', seq: r.seq, final: r.final, reading: got.reading });
+        out({ type: 'reading', seq: r.seq, final: r.final, reading: got.reading, ...(r.inHold ? { inHold: true } : {}) });
       }, (e) => {
         if (ctl.signal.aborted || e?.name === 'AbortError' || S.closed) return;
         st.readingErrors++;
@@ -1411,12 +1464,76 @@ function streamService(o) {
       if (r.final) S.finalJobs.add(job);
     }
 
+    // ---- press and hold
+    function startHold() {
+      if (S.hold || S.stopping || S.finishing) return out({ type: 'error', code: 'bad-message', fatal: false });
+      if (S.holdN >= HOLD.perSession) return out({ type: 'error', code: 'holds-cap', fatal: false });
+      S.holdN++;
+      const pre = Buffer.concat(S.preroll);
+      const head = pre.length > HOLD.prerollBytes ? pre.subarray(pre.length - HOLD.prerollBytes) : pre;
+      S.hold = { frames: head.length ? [head] : [], bytes: head.length, capped: false, votes: [], finals: [], lastSeq: null, ending: false, onFinal: null };
+      return undefined;
+    }
+    /** Release: flush Sarvam, wait (briefly) for the final of words still open, then transcribe and read the segment. */
+    function endHold() {
+      const h = S.hold;
+      if (!h || h.ending) return out({ type: 'error', code: 'bad-message', fatal: false });
+      h.ending = true;
+      const open = !!S.partial;
+      const flushed = upSend({ event: 'flush' });
+      const job = (async () => {
+        if (flushed && open) await new Promise((r) => { h.onFinal = r; later(r, o.holdFlushMs); });
+        if (S.hold === h) S.hold = null;
+        await held(h);
+      })().catch((e) => { st.holdError = String(e?.name || 'error').slice(0, 40); }).finally(() => S.holdJobs.delete(job));
+      S.holdJobs.add(job);
+      return undefined;
+    }
+    async function held(h) {
+      st.holds++; st.holdBytes += h.bytes; if (h.capped) st.holdCapped++;
+      const pick = holdLanguage(h.votes, S.lang !== 'auto' ? S.lang : S.lastLang ?? S.context.lang);
+      const pcm = Buffer.concat(h.frames);
+      h.frames = [];
+      let text = '', lang = pick.lang, langConfidence = pick.conf, fallback = false;
+      try {
+        if (!pcm.length) throw new Error('no-audio');
+        const tr = await o.transcribeHeld(pcm, lang ? LANG[lang].ai : 'unknown', S.keyterms);
+        st.holdRestMs = Math.max(st.holdRestMs || 0, tr.ms);
+        if (!lang) { lang = fromAiTag(tr.tag); langConfidence = tr.prob != null ? r4(tr.prob) : null; }
+        text = tr.text;
+        if (!text) throw new Error('empty');
+      } catch (e) {
+        fallback = true; st.holdFallbacks++;
+        st.holdRestError = e?.name === 'TimeoutError' ? 'timeout' : e?.upstream ?? String(e?.message || 'error').slice(0, 40);
+        text = h.finals.join(' ').replace(/\s+/g, ' ').trim();
+      }
+      if (S.closed) return;
+      const seq = h.lastSeq ?? S.seq;
+      let reading = null;
+      if (text) {
+        try {
+          const words = plain(text, HOLD.textChars);
+          const got = await o.readUtterance({ text: words, lang, final: true, held: true, context: S.context });
+          reading = got.reading; st.sent++; st.model = got.model;
+        } catch (e) {
+          st.readingErrors++;
+          if (!S.closed) out({ type: 'error', code: e?.name === 'TimeoutError' ? 'reading-timeout' : e?.upstream === 429 ? 'reading-rate-limited' : 'reading-failed', fatal: false, seq });
+        }
+      }
+      if (S.closed) return;
+      out({ type: 'held', seq, text, lang: lang ?? null, langConfidence: langConfidence ?? null, reading, ...(fallback ? { fallback: true } : {}), ...(h.capped ? { capped: true } : {}) });
+    }
+
     // ---- client messages
     function onAudio(buf) {
       if (!S.started) return fail('not-started', CLOSE.protocol);
       if (S.stopping || S.finishing) return;
       if (!buf.length || buf.length > STREAM_CAPS.frameBytes || buf.length % 2) { st.badFrames++; return out({ type: 'error', code: 'bad-audio', fatal: false }); }
       st.frames++; st.audioBytes += buf.length;
+      S.preroll.push(buf); S.prerollBytes += buf.length;
+      while (S.preroll.length > 1 && S.prerollBytes - S.preroll[0].length >= HOLD.prerollBytes) S.prerollBytes -= S.preroll.shift().length;
+      const h = S.hold;
+      if (h && !h.ending) { if (h.bytes + buf.length <= o.holdMaxBytes) { h.frames.push(buf); h.bytes += buf.length; } else h.capped = true; }
       if (upSend({ event: 'audio_input', audio: buf.toString('base64') })) return;
       S.buffer.push(buf); S.bufferBytes += buf.length;
       while (S.buffer.length > STREAM_CAPS.bufferFrames || S.bufferBytes > STREAM_CAPS.bufferBytes) { S.bufferBytes -= S.buffer.shift().length; st.dropped++; }
@@ -1456,8 +1573,13 @@ function streamService(o) {
           return undefined;
         }
         case 'flush': upSend({ event: 'flush' }); return undefined;
+        case 'hold':
+          if (m.state === 'start') return startHold();
+          if (m.state === 'end') return endHold();
+          return out({ type: 'error', code: 'bad-message', fatal: false });
         case 'stop': {
           if (S.stopping) return undefined;
+          if (S.hold && !S.hold.ending) endHold();
           S.stopping = true;
           cancelPartial();
           if (!upSend({ event: 'end' }) && !S.up) { finish(CLOSE.normal); return undefined; } // connecting: onBegin sends end
@@ -1471,6 +1593,7 @@ function streamService(o) {
     ws.on('error', (e) => { st.clientError = String(e?.code || e?.name || 'error').slice(0, 40); });
     ws.on('close', (code) => {
       S.closed = true;
+      S.hold = null; S.preroll = [];
       clearInterval(ping);
       for (const t of S.timers) clearTimeout(t);
       cancelPartial();
@@ -1502,7 +1625,7 @@ export function createServer({ key = process.env.WISPR_API_KEY || '', wisprUrl =
   parseLimit = 300, parseTimeoutMs = 6000, readLimit = 300, readTimeoutMs = 6000, readModels = READ_MODELS,
   sarvamWsBase = process.env.SARVAM_WS_URL || SARVAM_WS, streamOrigins = String(process.env.STREAM_ORIGINS || '').split(',').map((x) => x.trim()).filter(Boolean),
   streamConcurrent = 4, streamLimit = 30, streamWindowMs = 600000, streamMaxMs = 600000, streamConnectTimeoutMs = 5000,
-  streamStopTimeoutMs = 4000, streamPingMs = 25000, readDebounceMs = 450, readMaxWaitMs = 1000,
+  streamStopTimeoutMs = 4000, streamPingMs = 25000, readDebounceMs = 450, readMaxWaitMs = 1000, holdMaxMs = HOLD.maxMs, holdFlushMs = HOLD.flushWaitMs,
   waToken = String(process.env.WHATSAPP_TOKEN || '').trim(), waPhoneId = String(process.env.WHATSAPP_PHONE_NUMBER_ID || '').trim(),
   waVerifyToken = String(process.env.WHATSAPP_VERIFY_TOKEN || '').trim(), waAppSecret = String(process.env.WHATSAPP_APP_SECRET || '').trim(),
   waGraphBase = process.env.WHATSAPP_GRAPH_URL || WA_GRAPH, waGraphVersion = process.env.WHATSAPP_GRAPH_VERSION || WA_GRAPH_VERSION,
@@ -1696,6 +1819,17 @@ export function createServer({ key = process.env.WISPR_API_KEY || '', wisprUrl =
     return sarvam('/speech-to-text', { method: 'POST', body: fd }, timeouts.stt);
   }
 
+  /** A held segment (raw PCM) through Sarvam REST STT as WAV, in chunks of at most HOLD.restChunkBytes, side by side. */
+  async function transcribeHeld(pcm, aiLang, keyterms) {
+    const t = performance.now(), parts = [];
+    for (let i = 0; i < pcm.length; i += HOLD.restChunkBytes) parts.push(pcm.subarray(i, i + HOLD.restChunkBytes));
+    const res = await Promise.all(parts.map((p) => transcribe(wav16k(p), { type: 'audio/wav', ext: 'wav' }, aiLang, keyterms, 'transcribe')));
+    const j0 = res[0]?.j || {};
+    return { text: res.map((x) => (typeof x.j?.transcript === 'string' ? x.j.transcript.trim() : '')).filter(Boolean).join(' '),
+      tag: typeof j0.language_code === 'string' ? j0.language_code : null,
+      prob: Number.isFinite(j0.language_probability) ? j0.language_probability : null, ms: Math.round(performance.now() - t), calls: parts.length };
+  }
+
   async function fileInfo(file) {
     const s = await fs.stat(file);
     const hit = etags.get(file);
@@ -1722,7 +1856,8 @@ export function createServer({ key = process.env.WISPR_API_KEY || '', wisprUrl =
   const stream = streamService({ sarvamKey, geminiKey, sarvamWsBase, origins: streamOrigins, concurrent: streamConcurrent, limit: streamLimit,
     windowMs: streamWindowMs, maxMs: streamMaxMs, connectTimeoutMs: streamConnectTimeoutMs, stopTimeoutMs: streamStopTimeoutMs,
     pingMs: streamPingMs, debounceMs: readDebounceMs, maxWaitMs: readMaxWaitMs, readTimeoutMs: timeouts.read, clientIp,
-    readUtterance, logger: quiet ? () => {} : logger });
+    readUtterance, transcribeHeld, holdMaxBytes: Math.round(holdMaxMs * PCM_BYTES_PER_MS), holdFlushMs,
+    holdTimeoutMs: timeouts.stt + holdFlushMs, logger: quiet ? () => {} : logger });
   const server = http.createServer(async (req, res) => {
     const id = String(req.headers['x-request-id'] || crypto.randomUUID()).slice(0, 64);
     const t0 = performance.now();
@@ -1741,7 +1876,7 @@ export function createServer({ key = process.env.WISPR_API_KEY || '', wisprUrl =
     };
     try {
       if (url.pathname === '/healthz') return send(200, 'ok', 'text/plain; charset=utf-8', NO_STORE);
-      if (url.pathname === '/api/config') return send(200, JSON.stringify({ server: true, wispr: !!key, ai: canListen(), gemini: !!geminiKey, tts: !!sarvamKey, whatsapp: wa.configured, stream: stream.configured() }), JSON_T, NO_STORE);
+      if (url.pathname === '/api/config') return send(200, JSON.stringify({ server: true, wispr: !!key, ai: canListen(), gemini: !!geminiKey, tts: !!sarvamKey, whatsapp: wa.configured, stream: stream.configured(), hold: stream.configured() }), JSON_T, NO_STORE);
       if (url.pathname.startsWith('/api/whatsapp/')) return await wa.handle(req, url, { send, meta, ip: clientIp(req) });
       if (url.pathname === '/api/lang') {
         if (req.method !== 'POST') return send(405, JSON.stringify({ error: 'POST only' }), JSON_T, { Allow: 'POST' });

@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import { once } from 'node:events';
 import { WebSocket, WebSocketServer } from 'ws';
-import { createServer, sarvamStreamUrl, streamVariants, streamKeyterms, STREAM_SILENCE } from '../server.js';
+import { createServer, sarvamStreamUrl, streamVariants, streamKeyterms, STREAM_SILENCE, holdLanguage, wav16k } from '../server.js';
 
 const SARVAM_KEY = 'sk-SARVAM-STREAM-SECRET-77';
 const GEMINI_KEY = 'AIza-GEMINI-STREAM-SECRET-88';
@@ -30,7 +30,7 @@ const pcm = (n, fill) => Buffer.alloc(n, fill);
 
 /** A fake of wss://api.sarvam.ai/speech-to-text-realtime/ws. */
 async function fakeSarvam() {
-  const fake = { conns: [], reject: () => 0, onConnect: () => 'begin', onEnd: null };
+  const fake = { conns: [], reject: () => 0, onConnect: () => 'begin', onEnd: null, onFlush: null };
   const wss = new WebSocketServer({ port: 0, verifyClient: (info, cb) => {
     const st = fake.reject(new URL(info.req.url, 'http://x').searchParams);
     if (st) cb(false, st); else cb(true);
@@ -43,6 +43,7 @@ async function fakeSarvam() {
       const m = JSON.parse(d.toString('utf8'));
       c.got.push(m);
       if (m.event === 'end') (fake.onEnd ?? ((x) => x.ws.close(1000)))(c);
+      if (m.event === 'flush') fake.onFlush?.(c);
     });
     ws.on('close', () => { c.closed = true; });
     const plan = fake.onConnect(c);
@@ -61,6 +62,17 @@ async function fakeSarvam() {
 async function fakeGemini() {
   const s = http.createServer(async (req, res) => {
     const parts = []; for await (const c of req) parts.push(c);
+    if (req.url === '/speech-to-text') { // Sarvam REST STT, for held segments
+      const form = await new Response(Buffer.concat(parts), { headers: { 'Content-Type': req.headers['content-type'] } }).formData();
+      const file = form.get('file');
+      const stt = { key: req.headers['api-subscription-key'], model: form.get('model'), mode: form.get('mode'), language: form.get('language_code'),
+        keyterms: form.get('keyterms'), type: file.type, name: file.name, bytes: Buffer.from(await file.arrayBuffer()) };
+      s.stt.push(stt);
+      const code = s.sttFail;
+      res.writeHead(code || 200, { 'Content-Type': 'application/json' });
+      return res.end(JSON.stringify(code ? { error: { message: 'down', code: 'internal_server_error' } }
+        : { request_id: 'x', transcript: s.sttText, language_code: s.sttLang ?? stt.language, language_probability: 0.77 }));
+    }
     const body = JSON.parse(Buffer.concat(parts).toString('utf8'));
     const model = /\/models\/([^:]+):generateContent$/.exec(req.url)?.[1];
     const first = body.contents[0].parts[0].text;
@@ -76,7 +88,7 @@ async function fakeGemini() {
       items: [], lines: [], correct: null, period: null, done: false, table: null, phone: null, lang: 'hi', confidence: 0.9, ...s.override(call) };
     json(200, { candidates: [{ content: { parts: [{ text: JSON.stringify(out) }] }, finishReason: 'STOP' }] });
   });
-  Object.assign(s, { calls: [], delay: () => 10, fail: () => 0, override: () => ({}) });
+  Object.assign(s, { calls: [], delay: () => 10, fail: () => 0, override: () => ({}), stt: [], sttText: 'रमेश को तीन सौ उधार', sttLang: null, sttFail: 0 });
   s.base = `http://localhost:${await listen(s)}`;
   return s;
 }
@@ -84,7 +96,7 @@ async function fakeGemini() {
 async function rig(opts = {}) {
   const sarvam = await fakeSarvam(), gemini = await fakeGemini();
   const lines = [];
-  const srv = createServer({ key: '', sarvamKey: SARVAM_KEY, geminiKey: GEMINI_KEY, sarvamWsBase: sarvam.base, geminiBase: gemini.base,
+  const srv = createServer({ key: '', sarvamKey: SARVAM_KEY, geminiKey: GEMINI_KEY, sarvamWsBase: sarvam.base, geminiBase: gemini.base, sarvamBase: gemini.base,
     readDebounceMs: 60, readMaxWaitMs: 200, logger: (o) => lines.push(JSON.stringify(o)), ...opts });
   const port = await listen(srv);
   const base = `ws://localhost:${port}`;
@@ -497,4 +509,167 @@ test('helpers: the upstream URL and keyterms that fit a URL', () => {
   assert.ok(encodeURIComponent(JSON.stringify(long)).length <= 6000);
   assert.deepEqual(streamKeyterms(undefined), []);
   assert.equal(streamKeyterms('x'), null);
+});
+
+// ---------- press and hold ----------
+const frames = (n, from, size = 3200) => Array.from({ length: n }, (_, i) => pcm(size, (from + i) % 256));
+async function sendAll(c, list) { for (const f of list) c.audio(f); }
+
+test('hold: 2 s pre-roll + the held audio, re-transcribed whole in the most confident language, read with held: true', async () => {
+  const r = await rig();
+  try {
+    const c = await r.started();
+    const up = r.sarvam.conns[0];
+    const before = frames(30, 0), during = frames(5, 100);
+    await sendAll(c, before);
+    await until(() => up.got.filter((m) => m.event === 'audio_input').length === 30, 2000, 'pre-roll frames upstream');
+    c.send({ type: 'hold', state: 'start' });
+    await sendAll(c, during);
+    await until(() => up.got.filter((m) => m.event === 'audio_input').length === 35, 2000, 'held frames upstream');
+    r.sarvam.send(up, { event: 'transcript.partial', utterance_idx: 0, text: 'रमेश', language: 'mr-IN' });
+    r.sarvam.send(up, { event: 'transcript.final', utterance_idx: 0, text: 'रमेश को', language: 'hi-IN', language_confidence: '0.61' });
+    r.sarvam.send(up, { event: 'transcript.final', utterance_idx: 1, text: 'तीनशे उधार', language: 'mr-IN', language_confidence: '0.92' });
+    await until(() => c.of('reading').length === 2, 2000, 'readings of the finals in the hold');
+    c.send({ type: 'hold', state: 'end' });
+    const held = await c.wait((m) => m.type === 'held', 3000, 'held');
+    assert.ok(up.got.some((m) => m.event === 'flush'), 'Sarvam flushed on release');
+    assert.equal(r.gemini.stt.length, 1);
+    const stt = r.gemini.stt[0];
+    assert.equal(stt.key, SARVAM_KEY);
+    assert.equal(stt.model, 'saaras:v4');
+    assert.equal(stt.mode, 'transcribe');
+    assert.equal(stt.language, 'mr-IN', 'the most confident language of the finals');
+    assert.equal(stt.type, 'audio/wav');
+    assert.equal(stt.bytes.toString('latin1', 0, 4), 'RIFF');
+    assert.equal(stt.bytes.readUInt32LE(24), 16000);
+    assert.equal(stt.bytes.readUInt16LE(22), 1);
+    assert.deepEqual(stt.bytes.subarray(44), Buffer.concat([...before.slice(10), ...during]), 'the last 2 s before the press, then the hold');
+    assert.deepEqual(JSON.parse(stt.keyterms), ['Ramesh Patil', 'रमेश']);
+    assert.equal(held.seq, 1, 'the last final in the hold');
+    assert.equal(held.text, 'रमेश को तीन सौ उधार');
+    assert.equal(held.lang, 'mr');
+    assert.equal(held.langConfidence, 0.92);
+    assert.equal(held.reading.whoId, 'c1');
+    assert.equal(held.fallback, undefined);
+    const call = r.gemini.calls.find((x) => x.text === 'रमेश को तीन सौ उधार');
+    const sent = call.body.contents[0].parts.map((x) => x.text).join('\n');
+    assert.match(sent, /pressed and held/);
+    assert.match(sent, /"held":true/);
+    assert.ok(c.of('reading').every((m) => m.inHold === true), 'readings of finals inside the hold are marked');
+    r.sarvam.send(up, { event: 'transcript.final', utterance_idx: 2, text: 'इमरान', language: 'hi-IN', language_confidence: '0.9' });
+    const after = await c.wait((m) => m.type === 'reading' && m.seq === 2);
+    assert.equal(after.inHold, undefined, 'ambient readings go on unmarked');
+  } finally { r.close(); }
+});
+
+test('hold: release waits for the final of words still open (flush), and that final counts', async () => {
+  const r = await rig();
+  r.sarvam.onFlush = (u) => setTimeout(() => r.sarvam.send(u, { event: 'transcript.final', utterance_idx: 0, text: 'ইমরান', language: 'bn-IN', language_confidence: '0.88' }), 60);
+  try {
+    const c = await r.started();
+    c.send({ type: 'hold', state: 'start' });
+    await sendAll(c, frames(3, 1));
+    r.sarvam.send(r.sarvam.conns[0], { event: 'transcript.partial', utterance_idx: 0, text: 'ইম', language: 'bn-IN' });
+    await c.wait((m) => m.type === 'partial');
+    c.send({ type: 'hold', state: 'end' });
+    const held = await c.wait((m) => m.type === 'held', 3000, 'held');
+    assert.equal(r.gemini.stt[0].language, 'bn-IN');
+    assert.equal(held.lang, 'bn');
+    assert.equal(held.seq, 0);
+    assert.equal((await c.wait((m) => m.type === 'reading' && m.final)).inHold, true);
+  } finally { r.close(); }
+});
+
+test('hold: no language heard -> the session language; REST failure -> the finals joined, fallback: true', async () => {
+  const r = await rig();
+  r.gemini.sttFail = 500;
+  try {
+    const c = await r.started({ lang: 'ta' });
+    c.send({ type: 'hold', state: 'start' });
+    await sendAll(c, frames(4, 7));
+    const up = r.sarvam.conns[0];
+    r.sarvam.send(up, { event: 'transcript.final', utterance_idx: 0, text: 'Ramesh', language_confidence: null });
+    r.sarvam.send(up, { event: 'transcript.final', utterance_idx: 1, text: '250 kadan', language_confidence: null });
+    await until(() => c.of('final').length === 2, 2000, 'finals');
+    c.send({ type: 'hold', state: 'end' });
+    const held = await c.wait((m) => m.type === 'held', 3000, 'held');
+    assert.equal(r.gemini.stt[0].language, 'ta-IN', 'the session language');
+    assert.equal(held.fallback, true);
+    assert.equal(held.text, 'Ramesh 250 kadan');
+    assert.equal(held.lang, 'ta');
+    assert.equal(held.reading.whoId, 'c1');
+    assert.equal(held.reading.amount, 250);
+  } finally { r.close(); }
+  const a = await rig();
+  try {
+    const c = await a.started({ context: { ...CONTEXT, lang: 'gu' } });
+    c.send({ type: 'hold', state: 'start' });
+    await sendAll(c, frames(2, 3));
+    c.send({ type: 'hold', state: 'end' });
+    await c.wait((m) => m.type === 'held', 3000, 'held');
+    assert.equal(a.gemini.stt[0].language, 'gu-IN', 'auto with nothing heard: the app language');
+  } finally { a.close(); }
+});
+
+test('hold: capped at the limit (memory only), capped: true; empty holds and bad hold messages', async () => {
+  const r = await rig({ holdMaxMs: 500 });
+  try {
+    const c = await r.started();
+    c.send({ type: 'hold', state: 'end' });
+    await c.wait((m) => m.type === 'error' && m.code === 'bad-message');
+    c.send({ type: 'hold', state: 'start' });
+    c.send({ type: 'hold', state: 'start' });
+    c.send({ type: 'hold', state: 'sideways' });
+    await until(() => c.of('error').length === 3, 2000, 'bad hold messages');
+    await sendAll(c, frames(10, 50));
+    await until(() => r.sarvam.conns[0].got.filter((m) => m.event === 'audio_input').length === 10, 2000, 'frames upstream');
+    c.send({ type: 'hold', state: 'end' });
+    const held = await c.wait((m) => m.type === 'held', 3000, 'held');
+    assert.equal(held.capped, true);
+    assert.equal(r.gemini.stt[0].bytes.length - 44, 16000, '500 ms of PCM kept, no more');
+    assert.deepEqual(r.gemini.stt[0].bytes.subarray(44), Buffer.concat(frames(5, 50)));
+  } finally { r.close(); }
+  const e = await rig();
+  try {
+    const c = await e.started();
+    c.send({ type: 'hold', state: 'start' });
+    c.send({ type: 'hold', state: 'end' });
+    const held = await c.wait((m) => m.type === 'held', 3000, 'held');
+    assert.deepEqual(held, { type: 'held', seq: 0, text: '', lang: 'hi', langConfidence: null, reading: null, fallback: true });
+    assert.equal(e.gemini.stt.length, 0, 'no audio: no REST call');
+    const cfg = await (await fetch(e.httpBase + '/api/config')).json();
+    assert.equal(cfg.hold, true);
+  } finally { e.close(); }
+});
+
+test('hold: stop during a hold ends it; held arrives before the close; logs carry counts only', async () => {
+  const r = await rig();
+  try {
+    const c = await r.started();
+    c.send({ type: 'hold', state: 'start' });
+    const f = frames(3, 0x41);
+    await sendAll(c, f);
+    await until(() => r.sarvam.conns[0].got.filter((m) => m.event === 'audio_input').length === 3, 2000, 'frames');
+    c.send({ type: 'stop' });
+    assert.equal(await c.closed, 1000);
+    assert.equal(c.of('held').length, 1);
+    const line = await until(() => r.lines.find((l) => /"path":"\/api\/stream"/.test(l)), 2000, 'session line');
+    const o = JSON.parse(line);
+    assert.equal(o.holds, 1);
+    assert.equal(o.holdBytes, 9600);
+    const b64 = Buffer.concat(f).toString('base64');
+    for (const l of r.lines) { assert.ok(!l.includes(b64.slice(0, 40))); assert.doesNotMatch(l, /रमेश|SECRET/); }
+  } finally { r.close(); }
+});
+
+test('holdLanguage and wav16k', () => {
+  assert.deepEqual(holdLanguage([{ lang: 'hi', conf: 0.6 }, { lang: 'mr', conf: 0.9 }, { lang: 'hi', conf: null }], 'en'), { lang: 'mr', conf: 0.9 });
+  assert.deepEqual(holdLanguage([{ lang: 'ta', conf: null }, { lang: 'ta', conf: null }, { lang: 'te', conf: null }], 'en'), { lang: 'ta', conf: null });
+  assert.deepEqual(holdLanguage([{ lang: null, conf: 0.9 }], 'kn'), { lang: 'kn', conf: null });
+  assert.deepEqual(holdLanguage([], null), { lang: null, conf: null });
+  const w = wav16k(Buffer.alloc(320, 1));
+  assert.equal(w.length, 364);
+  assert.equal(w.toString('latin1', 8, 12), 'WAVE');
+  assert.equal(w.readUInt32LE(40), 320);
+  assert.equal(w.readUInt32LE(28), 32000);
 });
