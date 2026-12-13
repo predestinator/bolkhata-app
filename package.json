@@ -9,10 +9,12 @@
     "test": "node --test --test-concurrency=1 test/*.test.js",
     "e2e": "node test/e2e.mjs",
     "icons": "node scripts/build-icons.mjs",
-    "ship": "node scripts/ship.mjs"
+    "ship": "node scripts/ship.mjs",
+    "deck": "node deck/build-html.mjs && node deck/build-pptx.mjs"
   },
   "devDependencies": {
-    "playwright-core": "^1.65.1"
+    "playwright-core": "^1.65.1",
+    "pptxgenjs": "^4.0.1"
   },
   "engines": {
     "node": ">=20.3"

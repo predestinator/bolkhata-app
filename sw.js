@@ -11,11 +11,13 @@ const SHELL = ['./', 'index.html', 'styles.css', 'manifest.webmanifest', 'icon.s
 // best-effort basis: a server that does not serve it must not stop the app shell from installing.
 const PAY = ['pay.html', 'src/pay.js', 'src/qr.js'];
 const PAY_PATH = new URL('pay', location).pathname;
+// The competition deck is not part of the app: always from the network, so an updated deck shows at once.
+const DECK_PATH = new URL('deck', location).pathname;
 self.addEventListener('install', (e) => e.waitUntil(caches.open(C).then((c) => c.addAll(SHELL).then(() => Promise.allSettled(PAY.map((p) => c.add(p))))).then(() => self.skipWaiting())));
 self.addEventListener('activate', (e) => e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== C).map((k) => caches.delete(k)))).then(() => self.clients.claim())));
 self.addEventListener('fetch', (e) => {
   const u = new URL(e.request.url);
-  if (e.request.method !== 'GET' || u.origin !== location.origin || u.pathname.includes('/api/') || u.pathname.endsWith('/healthz')) return;
+  if (e.request.method !== 'GET' || u.origin !== location.origin || u.pathname.includes('/api/') || u.pathname.endsWith('/healthz') || u.pathname.startsWith(DECK_PATH)) return;
   const pay = u.pathname === PAY_PATH; // /pay?pa=… is pay.html with the payment in its query
   e.respondWith((async () => {
     const hit = await caches.match(pay ? 'pay.html' : e.request, { ignoreSearch: true });
