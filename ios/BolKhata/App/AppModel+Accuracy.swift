@@ -50,6 +50,7 @@ extension AppModel {
         do {
             reply = try await server.parse(body)
         } catch {
+            blog("error.accuracy", .error, ["error": "\(error)"])
             accuracyLog.info("no reading from the server, the rules' stands: \(error.localizedDescription, privacy: .public)")
             return nil
         }

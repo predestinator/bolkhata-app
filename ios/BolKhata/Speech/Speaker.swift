@@ -167,16 +167,21 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
         let cached = mode == .device ? nil : cache.data(for: key)
         var kind = VoicePlan.choose(mode, aiReady: aiReady, cached: cached != nil, goodDevice: voices.good != nil, anyDevice: voices.anyQuality != nil)
         if kind == .ai {
+            blog("voice.start", .info, ["text": clean, "lang": lang.rawValue, "source": cached != nil ? "aiCached" : "ai"])
             if await speakAI(clean, lang: lang, key: key, cached: cached, gen: gen) {
                 lastKind = .ai
+                blog("voice.end", .info, ["source": "ai", "current": gen == generation])
                 return
             }
+            blog("voice.aiFailed", .warn, ["lang": lang.rawValue])
             guard gen == generation else { return }
             kind = VoicePlan.choose(mode, aiReady: false, cached: false, goodDevice: voices.good != nil, anyDevice: voices.anyQuality != nil)
         }
         lastKind = kind
         guard kind == .device, let voice = mode == .device ? (voices.good ?? voices.anyQuality) : voices.good else { return }
+        blog("voice.start", .info, ["text": clean, "lang": lang.rawValue, "source": "device", "voice": voice.identifier])
         await speakDevice(clean, voice: voice)
+        blog("voice.end", .info, ["source": "device", "current": gen == generation])
     }
 
     func stop() {
@@ -272,6 +277,7 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
             try? await Task.sleep(for: .seconds(seconds))
             guard let self, self.current == id else { return }
             self.log.info("the voice did not report its end; released")
+            blog("voice.watchdog", .warn, ["seconds": seconds])
             if self.synthesizer.isSpeaking { self.synthesizer.stopSpeaking(at: .immediate) }
             self.player?.stop()
             self.player = nil

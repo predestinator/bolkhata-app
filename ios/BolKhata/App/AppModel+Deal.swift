@@ -26,6 +26,7 @@ extension AppModel {
             dealRevision = key
             return s
         } catch {
+            blog("error.dealOpen", .error, ["error": "\(error)"])
             dealLog.error("the deal session did not open: \(error.localizedDescription, privacy: .public)")
             return nil
         }
@@ -103,8 +104,10 @@ extension AppModel {
             let data = try await server.read(text: t, lang: lang, final: true, context: readContext(s))
             return .reading(data, text: t, words: words, at: at)
         } catch Server.Failure.http(let code) where code != 429 && (400..<500).contains(code) {
+            blog("error.dealRefused", .error, ["status": code])
             dealLog.error("the server refused the sentence: \(code, privacy: .public)")
         } catch {
+            blog("error.dealRead", .error, ["error": "\(error)"])
             dealLog.info("not read now, kept as a voice note: \(error.localizedDescription, privacy: .public)")
             voiceNotes.add(t, at: at, words: words)
             voiceNotes.failed(now: .now)
@@ -147,6 +150,7 @@ extension AppModel {
                 let snap = try s.apply(reading: data, seq: seq, final: true, text: text, words: words, at: at, held: held)
                 show(snap, final: true)
             } catch {
+                blog("error.dealApply", .error, ["error": "\(error)"])
                 dealLog.error("a reading did not apply: \(error.localizedDescription, privacy: .public)")
             }
         case .reply(let save):
@@ -161,6 +165,7 @@ extension AppModel {
                     let snap = try save ? s.confirm() : s.cancel()
                     show(snap, final: true)
                 } catch {
+                    blog("error.dealReply", .error, ["error": "\(error)"])
                     dealLog.error("a reply did not apply: \(error.localizedDescription, privacy: .public)")
                 }
             } else {
@@ -183,8 +188,10 @@ extension AppModel {
                     self.voiceNotes.done(note.id)
                     self.applyFinal(.reading(data, text: note.text, words: note.words, at: note.at))
                 } catch Server.Failure.http(let code) where code != 429 && (400..<500).contains(code) {
+                    blog("error.noteRefused", .error, ["status": code])
                     self.voiceNotes.done(note.id)
                 } catch {
+                    blog("error.noteRead", .error, ["error": "\(error)"])
                     self.voiceNotes.failed(now: .now)
                     break
                 }
@@ -208,6 +215,7 @@ extension AppModel {
             let snap = try fn(s)
             show(snap, final: true)
         } catch {
+            blog("error.dealCall", .error, ["error": "\(error)"])
             dealLog.error("deal call failed: \(error.localizedDescription, privacy: .public)")
         }
     }

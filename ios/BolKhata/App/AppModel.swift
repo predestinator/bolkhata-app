@@ -427,6 +427,7 @@ final class AppModel {
             armSilence(waitingForFirstWord: true)
             watchRecording()
         } catch {
+            blog("error.listen", .error, ["error": "\(error)"])
             log.error("listen failed: \(error.localizedDescription, privacy: .public)")
             listening = .idle
             show(t(.speechUnavailable), lang, speak: false)
@@ -706,6 +707,7 @@ final class AppModel {
         do {
             return try await server.listen(wav: audio, lang: "auto", keyterms: keyterms, english: true)
         } catch {
+            blog("error.aiListen", .error, ["error": "\(error)"])
             log.info("AI listening unavailable, keeping the phone's words: \(error.localizedDescription, privacy: .public)")
             return nil
         }
@@ -1090,6 +1092,7 @@ final class AppModel {
                 c = try ledger.addCustomer(name: dev ? engine.latinName(name) : name, nameDev: dev ? name : nil, lang: l)
                 createdCustomer = c?.id
             } catch {
+                blog("error.command", .error, ["error": "\(error)"])
                 return show(error.localizedDescription, l, speak: false)
             }
         }
@@ -1123,6 +1126,7 @@ final class AppModel {
             customer = try ledger.addCustomer(name: name.isEmpty ? (dev ?? "") : name, nameDev: (dev ?? "").isEmpty ? nil : dev,
                                               phone: d.phone, lang: d.lang, photo: d.photo)
         } catch {
+            blog("error.command", .error, ["error": "\(error)"])
             return show(error.localizedDescription, l, speak: false)
         }
         var ids: [String] = []
