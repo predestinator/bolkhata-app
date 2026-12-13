@@ -151,7 +151,7 @@ extension L10n {
         .obOwner: "તમારું નામ શું છે?",
         .obUpi: "તમારું UPI ID કે ફોન નંબર શું છે? ન હોય તો છોડી દો.",
         .obUpiBad: "આ UPI ID કે ફોન નંબર જેવું નથી લાગતું. જેમ કે: ramesh@okaxis કે 98765 43210",
-        .obDone: "બધું તૈયાર છે. હવે ક્યાંય પણ દબાવો અને હિસાબ બોલો.",
+        .obDone: "બધું તૈયાર છે. હવે બસ હિસાબ બોલો.",
         .obSkip: "છોડો",
         .obSkipAll: "પછી",
         .obAgain: "ફરીથી",
@@ -208,5 +208,17 @@ extension L10n {
         .askOffline: "ઇન્ટરનેટ આવે ત્યારે આનો જવાબ આપી શકીશ.",
         .askUnavailable: "હમણાં જવાબ મળી શકે તેમ નથી.",
         .askFailed: "જવાબ ન મળ્યો. ફરી પૂછો.",
+        // v8: the card waits, voice-first set-up
+        .hfSayOrTap: "સેવ કરવા “હા” બોલો અથવા કાર્ડ દબાવો. “ના” બોલશો તો હટી જશે.",
+        .hfWaiting: "રાહ જુએ છે",
+        .autoSaveSetting: "થોડું થોભીને જાતે સેવ કરો",
+        .autoSaveHint: "બંધ હોય તો તમે “હા” ન બોલો કે દબાવો નહીં ત્યાં સુધી કાર્ડ રાહ જુએ છે.",
+        .obHeardShop: "દુકાન: %@",
+        .obHeardOwner: "નામ: %@",
+        .obHeardUpi: "UPI: %@",
+        .obHeardPhone: "ફોન: %@",
+        .obLater: "ઠીક છે, પછી.",
+        .obRedoHint: "બદલવું હોય તો “ના” બોલો, છોડવું હોય તો “પછી”.",
+        .obUpiAsk: "તમારું UPI ID કે ફોન નંબર? અથવા “પછી” બોલો.",
     ]
 }

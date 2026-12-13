@@ -102,7 +102,8 @@ final class AudioCapture: @unchecked Sendable {
     /// The recorder for AI listening from now on (a new one per sentence).
     func setRecorder(_ recorder: UtteranceRecorder?) { router.set(recorder: recorder) }
 
-    /// While the app speaks, the microphone's audio is dropped, so the app never hears itself.
+    /// While the app speaks, the microphone's audio is dropped, so the app never hears itself (only its loudness is
+    /// measured, marked as muted).
     func setMuted(_ on: Bool) { router.setMuted(on) }
 
     /// The energy frames measured since the last call, oldest first.
@@ -226,6 +227,12 @@ private final class TapRouter: @unchecked Sendable {
         let level = Self.rms(buffer)
         lock.lock()
         if muted {
+            // The app is speaking: the audio goes nowhere, but its loudness is kept (marked) so the owner talking over
+            // the app can be heard (BargeInDetector).
+            if metering {
+                frames.append(EnergyFrame(rms: level, ms: ms, muted: true))
+                if frames.count > Self.maxFrames { frames.removeFirst(frames.count - Self.maxFrames) }
+            }
             lock.unlock()
             return
         }

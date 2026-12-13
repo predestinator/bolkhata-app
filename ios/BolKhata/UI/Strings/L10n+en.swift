@@ -151,7 +151,7 @@ extension L10n {
         .obOwner: "What is your name?",
         .obUpi: "What is your UPI ID or phone number? Skip if you don't have one.",
         .obUpiBad: "That doesn't look like a UPI ID or phone number. Like: ramesh@okaxis or 98765 43210",
-        .obDone: "All set. Now tap anywhere and say the entry.",
+        .obDone: "All set. Now just say an entry.",
         .obSkip: "Skip",
         .obSkipAll: "Later",
         .obAgain: "Again",
@@ -208,5 +208,17 @@ extension L10n {
         .askOffline: "I can answer that when the phone is online.",
         .askUnavailable: "Answers are not available right now.",
         .askFailed: "I could not get an answer. Please ask again.",
+        // v8: the card waits, voice-first set-up
+        .hfSayOrTap: "Say “yes” or tap the card to save. “No” clears it.",
+        .hfWaiting: "Waiting",
+        .autoSaveSetting: "Save by itself after a pause",
+        .autoSaveHint: "Off: a card waits until you say “yes” or tap it.",
+        .obHeardShop: "Shop: %@",
+        .obHeardOwner: "Name: %@",
+        .obHeardUpi: "UPI: %@",
+        .obHeardPhone: "Phone: %@",
+        .obLater: "OK, later.",
+        .obRedoHint: "Say “no” to change it, or “later” to skip.",
+        .obUpiAsk: "Your UPI ID or phone number? Or say “later”.",
     ]
 }

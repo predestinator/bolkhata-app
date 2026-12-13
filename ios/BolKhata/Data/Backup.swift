@@ -59,6 +59,7 @@ enum Backup {
         settings["sound"] = profile.sound
         settings["haptics"] = profile.haptics
         settings["business"] = profile.businessKind.rawValue
+        settings["autoSave"] = profile.autoSave
         let root: [String: Any] = ["v": version, "customers": cs, "entries": es, "menu": ledger.menu().map(\.json), "orders": ledger.orders().map(\.json),
                                    "settings": settings, "photos": photos, "exportedAt": ISODate.string(.now), "app": "bolkhata"]
         return try JSONSerialization.data(withJSONObject: root, options: [.prettyPrinted, .sortedKeys])
@@ -262,10 +263,11 @@ enum Backup {
         if let v = s["ai"] as? Bool { profile.ai = v }
         if let v = s["sound"] as? Bool { profile.sound = v }
         if let v = s["haptics"] as? Bool { profile.haptics = v }
+        if let v = s["autoSave"] as? Bool { profile.autoSave = v }
         // A backup from before v6 has no business: it was a kirana (DEFAULT_SETTINGS in src/ledger.js).
         profile.businessKind = (s["business"] as? String).flatMap(Business.init(rawValue:)) ?? .kirana
         let known: Set<String> = ["shop", "vpa", "owner", "phone", "lang", "defaultLang", "speak", "voice", "autoListen", "ai", "onboarded", "sound", "haptics",
-                                  "business"]
+                                  "business", "autoSave"]
         let extra = s.filter { !known.contains($0.key) }
         profile.extraSettings = extra.isEmpty ? nil : try? JSONSerialization.data(withJSONObject: extra)
         profile.onboarded = true
