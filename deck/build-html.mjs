@@ -10,7 +10,7 @@ const u = (n) => `calc(${+n.toFixed(2)} * var(--u))`;
 const box = (e) => `left:${u(e.x)};top:${u(e.y)};width:${u(e.w)};height:${u(e.h)}`;
 
 function run(r, e) {
-  const style = [r.color && `color:#${r.color}`, r.weight && `font-weight:${r.weight}`].filter(Boolean).join(';');
+  const style = [r.color && `color:#${r.color}`, r.weight && `font-weight:${r.weight}`, r.mono && 'font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace;font-size:0.9em'].filter(Boolean).join(';');
   const inner = esc(r.text);
   if (r.link) return `<a href="${esc(r.link)}"${e.button ? ' download' : ''}${style ? ` style="${style}"` : ''}>${inner}</a>`;
   return style ? `<span style="${style}">${inner}</span>` : inner;

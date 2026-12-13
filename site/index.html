@@ -49,6 +49,11 @@
   .numbers { display: grid; grid-template-columns: repeat(4, 1fr); gap: 20px; }
   .numbers b { display: block; font-size: clamp(34px, 5vw, 56px); line-height: 1; color: var(--accent); font-variant-numeric: tabular-nums; }
   .numbers span { color: var(--soft); font-size: 16px; }
+  ol.steps { margin: 0; padding-left: 1.4em; font-size: 18px; }
+  ol.steps li { margin: 0 0 12px; padding-left: 6px; }
+  ol.steps li::marker { color: var(--accent); font-weight: 700; }
+  code { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 0.92em; background: #EDE5DA; border-radius: 6px; padding: 1px 6px; overflow-wrap: anywhere; }
+  .after { font-size: 17px; color: var(--soft); margin: 14px 0 0; }
   footer.close { background: var(--dark); color: #F5F0E8; margin-top: 72px; padding: 64px 0; }
   .close p.big { font-size: clamp(28px, 4.4vw, 50px); font-weight: 700; line-height: 1.1; margin: 0 0 14px; letter-spacing: -0.015em; }
   .close p.soft { color: #E58B68; font-size: clamp(20px, 2.6vw, 28px); margin: 0 0 36px; }
@@ -76,6 +81,7 @@
       <a class="btn primary" href="/deck/">Open the deck</a>
       <a class="btn" href="/deck/BolKhata.pptx" download>Download PowerPoint</a>
       <a class="btn" href="https://github.com/predestinator/bolkhata-app">GitHub repository</a>
+      <a class="btn" href="/app">Try the web version</a>
     </div>
     <p class="note">Built for Wispr x Scalar, 13 December 2026, by Sahil Bhalerao. The app runs on iPhone; these are its screens.</p>
   </div>
@@ -147,6 +153,18 @@
     <p style="font-size:18px;margin:0 0 8px">In the app today: kirana credit and payments, restaurant orders by table, collections over WhatsApp and UPI.</p>
     <p style="font-size:18px;color:var(--soft);margin:0">Next: pharmacies, wholesalers and distributors, tailors and repair shops, farm produce mandis, job work for small makers. Any counter where people talk money.</p>
   </section>
+  <section id="install">
+    <h2>Install it on your test iPhone</h2>
+    <ol class="steps">
+      <li>On a Mac with Xcode 26, clone <code>https://github.com/predestinator/bolkhata-app</code>.</li>
+      <li><code>brew install xcodegen &amp;&amp; cd ios &amp;&amp; xcodegen generate &amp;&amp; open BolKhata.xcodeproj</code></li>
+      <li>Xcode › Settings › Accounts: sign in with any Apple ID (a free one works). Pick your team under Signing &amp; Capabilities for the BolKhata target.</li>
+      <li>Plug in the iPhone with Developer Mode on (Settings › Privacy &amp; Security › Developer Mode) and press Run.</li>
+      <li>On the iPhone: Settings › General › VPN &amp; Device Management › trust the developer.</li>
+    </ol>
+    <p style="font-size:18px;margin:6px 0 0">Or in one command from the repository: <code>DEVELOPMENT_TEAM=&lt;Team ID&gt; bash ios/install.sh</code> (it installs XcodeGen, generates the project, signs, installs and launches).</p>
+    <p class="after">Free-team installs last 7 days; TestFlight comes when the Apple Developer membership is active. No Mac? Open <a href="/app">bolkhata-in.fly.dev/app</a> in Safari or Chrome, hold the button and speak.</p>
+  </section>
 </main>
 
 <footer class="close">
@@ -157,6 +175,7 @@
       <a class="btn primary" href="/deck/">Open the deck</a>
       <a class="btn" href="/deck/BolKhata.pptx" download>Download PowerPoint</a>
       <a class="btn" href="https://github.com/predestinator/bolkhata-app">GitHub repository</a>
+      <a class="btn" href="/app">Try the web version</a>
     </div>
   </div>
 </footer>

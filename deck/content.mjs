@@ -158,6 +158,20 @@ export const SLIDES = [
     notes: 'Sahil’s own words.',
   },
   {
+    type: 'install',
+    title: 'Install it on your test iPhone',
+    // Commands match ios/README.md and ios/install.sh.
+    steps: [
+      [{ text: 'On a Mac with Xcode 26, clone ' }, { text: 'github.com/predestinator/bolkhata-app', mono: true }],
+      [{ text: 'brew install xcodegen && cd ios && xcodegen generate && open BolKhata.xcodeproj', mono: true }],
+      [{ text: 'Xcode › Settings › Accounts: sign in with any Apple ID (a free one works). Pick your team under Signing & Capabilities for the BolKhata target.' }],
+      [{ text: 'Plug in the iPhone with Developer Mode on (Settings › Privacy & Security › Developer Mode) and press Run.' }],
+      [{ text: 'On the iPhone: Settings › General › VPN & Device Management › trust the developer.' }],
+    ],
+    shortcut: [{ text: 'Or in one command: ' }, { text: 'DEVELOPMENT_TEAM=<Team ID> bash ios/install.sh', mono: true }],
+    foot: 'Free-team installs last 7 days; TestFlight comes when the Apple Developer membership is active. No Mac? Open bolkhata-in.fly.dev/app in Safari or Chrome, hold the button and speak.',
+  },
+  {
     type: 'close',
     title: 'Try it',
     links: [
