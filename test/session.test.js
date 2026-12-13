@@ -505,3 +505,28 @@ test('the board offers faces, kinds and amounts to tap, including x100 for a sma
   assert.ok(x.options.who.some((w) => w.id === 'c1') && x.options.who.some((w) => w.id === 'c2'), 'both Rameshes are offered');
   assert.equal(s.cancel().options, null, 'no deal, no board');
 });
+
+test('context carries: a customer just registered or talked about fills a deal said without a who (asked, never locked); a save clears it', () => {
+  const customers = [{ id: 'c1', no: 1, name: 'Ramesh Patil' }, { id: 'c9', no: 9, name: 'Umesh Kankariya', nameDev: 'उमेश कंकरिया' }];
+  const s = createSession({ customers, entries: [], business: 'kirana', lang: 'hi' });
+  const base = { final: true, kind: null, whoId: null, newName: null, amount: null, items: [], lines: [], confidence: 0.95 };
+  s.apply({ ...base, seq: 1, intent: 'register', newName: 'उमेश कंकरिया' }, { text: 'naya grahak umesh kankariya', at: 1000 });
+  let x = s.apply({ ...base, seq: 2, intent: 'deal', kind: 'credit', amount: 1000 }, { text: 'usko 1000 udhaar do', at: 5000 });
+  assert.equal(x.slots.who.id, 'c9', 'the registered name matched to the book');
+  assert.equal(x.slots.who.locked, false, 'a context guess is never locked');
+  assert.equal(x.firm, false);
+  assert.ok(x.events.includes('context:who'));
+  x = s.confirm();
+  assert.equal(x.saved.customerId, 'c9');
+  x = s.apply({ ...base, seq: 3, intent: 'deal', kind: 'credit', amount: 120 }, { text: 'ek sau bees udhaar', at: 9000 });
+  assert.deepEqual(x.missing, ['who'], 'after a save the next deal asks who');
+});
+
+test('a renamed item keeps its quantity', () => {
+  const customers = [{ id: 'c1', no: 1, name: 'Ramesh Patil' }];
+  const s = createSession({ customers, entries: [], business: 'kirana', lang: 'hi' });
+  const base = { final: true, newName: null, lines: [], confidence: 0.95 };
+  s.apply({ ...base, seq: 1, intent: 'deal', kind: 'credit', whoId: 'c1', amount: 120, items: [{ name: 'चावल', qty: 2, unit: 'kg' }] }, { text: 'x', at: 1000 });
+  const x = s.apply({ ...base, seq: 2, intent: 'correct', kind: null, whoId: null, amount: null, items: [], correct: { slot: 'items', value: [{ name: 'दाल', qty: null, unit: null }] } }, { text: 'chawal nahi daal', at: 2000 });
+  assert.deepEqual(x.slots.items, [{ name: 'दाल', qty: 2, unit: 'kg' }]);
+});

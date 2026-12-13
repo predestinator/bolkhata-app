@@ -50,6 +50,7 @@ import { priorsFor, suggestFor } from './priors.js';
 export const SESSION = Object.freeze({
   minConfidence: 0.4,
   lockAt: 0.75,
+  focusMs: 180000,   // a customer talked about stays the context for words without a who this long (not after a save)
   newNameAt: 0.7,
   phoneDigits: 10,
   doubleMs: 10000,
@@ -235,7 +236,12 @@ function correct(d, r) {
     if (c.slot === 'who') set('who', () => { d.who = c.value ? { id: c.value.id || null, newName: c.value.newName || null, sure, src: 'correct', guess: null } : { id: null, newName: null, sure: 0, src: null, guess: null }; });
     if (c.slot === 'kind') set('kind', () => { d.kind = c.value ? { value: c.value, sure, src: 'correct' } : { value: null, sure: 0, src: null }; });
     if (c.slot === 'amount') set('amount', () => { d.amount = c.value != null ? { value: c.value, sure, src: 'correct' } : { value: null, sure: 0, src: null }; if (c.phone) { d.phone = c.phone; d.phoneHeard = true; } else d.phoneHeard = false; });
-    if (c.slot === 'items') set('items', () => { d.items = c.value || []; });
+    if (c.slot === 'items') set('items', () => {
+      const next = cleanItems(Array.isArray(c.value) ? c.value : r.items);
+      // "chawal nahi, daal": one item renamed keeps the quantity said before unless a new one is said.
+      if (d.items.length === 1 && next.length === 1 && next[0].qty == null) next[0] = { ...next[0], qty: d.items[0].qty, unit: next[0].unit ?? d.items[0].unit };
+      d.items = next;
+    });
     return changed;
   }
   if (r.whoId || (r.newName && nameOk(r.newName))) set('who', () => { d.who = { id: r.whoId, newName: r.whoId ? null : r.newName, sure, src: 'correct', guess: null }; });
@@ -264,6 +270,7 @@ export function createSession(ctx = {}) {
     answer: null,       // { intent, whoId, period, question } until the next input
     command: null,      // { intent, ... } until the next input
     repeat: null,       // { text } when the last words meant for the app were not clear, until the next input
+    focus: null,        // { id, newName, at } the customer last talked about (named, registered, asked about), for words without a who
     saved: null,        // the entry just saved, until the next input
     state: 'idle',      // the last settled state (without the interim)
     events: [],
@@ -390,7 +397,31 @@ export function createSession(ctx = {}) {
     const d = blankDeal(id, at);
     fill(d, r, env());
     if (meta?.text) d.raw.push(String(meta.text));
+    fromFocus(d, at);
     return d;
+  }
+  /** The customer last talked about, as a context guess (shown, asked to confirm, never locked) for a deal without a who. */
+  function focusWho(at) {
+    const f = S.focus;
+    if (!f || at - f.at > SESSION.focusMs) return null;
+    if (f.id && customer(f.id)) return { id: f.id, newName: null };
+    // A name registered a moment ago: the app has added it to the book by now (setContext), so match it to its id.
+    const n = String(f.newName || '').trim().toLowerCase();
+    if (!n) return null;
+    for (const c of env().customers.values()) if ([c.name, c.nameDev].some((x) => x && String(x).trim().toLowerCase() === n)) return { id: c.id, newName: null };
+    return { id: null, newName: f.newName };
+  }
+  function fromFocus(d, at) {
+    if (hasWho(d)) return;
+    const w = focusWho(at);
+    if (w) { d.who = { ...w, sure: 0.7, src: 'context', guess: null }; emit('context:who'); }
+  }
+  function setFocus(r, at) {
+    // The same noise rule as who: a known customer, or a new name said with a deal word or as a registration.
+    const w = whoOf(r);
+    if (w && (w.newName || customer(w.id))) S.focus = { id: w.id, newName: w.newName, at };
+    else if (r.whoId && customer(r.whoId)) S.focus = { id: r.whoId, newName: null, at };
+    else if (r.intent === 'register' && nameOk(r.newName) && r.confidence >= SESSION.newNameAt) S.focus = { id: null, newName: r.newName, at };
   }
   function resume() {
     S.deal = S.waiting.pop() || null;
@@ -398,6 +429,7 @@ export function createSession(ctx = {}) {
   }
   function save(at) {
     const d = S.deal;
+    S.focus = null; // the next deal is usually someone else
     const entry = entryOf(d, at);
     S.saves.push({ key: entry.key, whoId: d.who.id, newName: d.who.newName, kind: entry.type, amount: d.kind.value === 'order' ? entry.total : d.amount.value, at, entry });
     if (S.saves.length > 20) S.saves.shift();
@@ -480,6 +512,7 @@ export function createSession(ctx = {}) {
     if (r.seq != null) S.lastFinal = r.seq;
     fresh();
     heardLang(r, meta);
+    if (r.confidence >= SESSION.minConfidence) setFocus(r, at);
     if (r.confidence < SESSION.minConfidence || r.intent === 'none') {
       // Words meant for the app (held, or a reply while it asked something) that were not clear: ask once to repeat.
       const words = typeof meta?.text === 'string' ? meta.text.trim().split(/\s+/).filter(Boolean).length : Number(meta?.words) || 0;
@@ -540,6 +573,7 @@ export function createSession(ctx = {}) {
           else { S.waiting.push(d); emit('waiting'); S.deal = open(r, at, meta); }
         } else {
           const ch = fill(d, r, env());
+          fromFocus(d, at);
           if (meta?.text) d.raw.push(String(meta.text));
           ch.forEach((s) => emit('corrected:' + s));
           ticks(d, at, ch);
