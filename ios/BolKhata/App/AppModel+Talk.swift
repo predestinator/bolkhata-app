@@ -122,8 +122,8 @@ extension AppModel {
     /// The press became a hold.
     func holdBegan() {
         guard !holding else { return }
-        holdTask?.cancel()
-        holdTask = nil
+        talkHoldTask?.cancel()
+        talkHoldTask = nil
         holding = true
         holdWords.begin(at: .now)
         // Paused by a tap on the top half: a hold listens again.
@@ -168,8 +168,8 @@ extension AppModel {
     func toggleTalk() { if holding { holdEnded() } else { holdBegan() } }
 
     private func waitForHold(seconds: Double) {
-        holdTask?.cancel()
-        holdTask = Task { [weak self] in
+        talkHoldTask?.cancel()
+        talkHoldTask = Task { [weak self] in
             try? await Task.sleep(for: .seconds(seconds))
             guard !Task.isCancelled, let self, self.holdWords.ending else { return }
             self.finishHold()
@@ -188,8 +188,8 @@ extension AppModel {
     /// The server's reading of the whole held segment (`held`), applied as final and held.
     func heldReading(_ reading: Data, text: String, seq: Int) {
         let at = holdWords.startedAt ?? .now
-        holdTask?.cancel()
-        holdTask = nil
+        talkHoldTask?.cancel()
+        talkHoldTask = nil
         holdWords.reset()
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         dealFinal(finals.take(), .reading(reading, text: t, words: SpokenText.words(t).count, at: at, held: true))
@@ -197,8 +197,8 @@ extension AppModel {
 
     /// The hold's finals joined into one sentence and read once through /api/read (final), then applied as held.
     func finishHold() {
-        holdTask?.cancel()
-        holdTask = nil
+        talkHoldTask?.cancel()
+        talkHoldTask = nil
         let text = holdWords.text
         let at = holdWords.startedAt ?? .now
         holdWords.reset()

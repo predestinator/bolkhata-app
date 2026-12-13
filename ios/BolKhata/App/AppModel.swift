@@ -286,7 +286,7 @@ final class AppModel {
     /// The owner is holding the talk button.
     var holding = false
     @ObservationIgnored var holdWords = HoldWords()
-    @ObservationIgnored var holdTask: Task<Void, Never>?
+    @ObservationIgnored var talkHoldTask: Task<Void, Never>?
     /// The last hold the stream could not mark: sentences that began in it apply as held.
     @ObservationIgnored var holdWindow: ClosedRange<Date>?
     /// When the card on screen became ready (nil: none is).

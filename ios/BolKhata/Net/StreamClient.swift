@@ -530,6 +530,9 @@ final class StreamClient {
             blog("stream.final", .info, ["seq": seq, "text": text, "lang": lang ?? "", "conf": conf ?? -1])
         case .reading(let seq, let final, let reading):
             blog("stream.reading", .info, ["seq": seq, "final": final, "reading": String(decoding: reading, as: UTF8.self)])
+        case .held(let seq, let text, let lang, let conf, let reading):
+            blog("stream.held", .info, ["seq": seq, "text": text, "lang": lang ?? "", "conf": conf ?? -1,
+                                        "reading": String(decoding: reading, as: UTF8.self)])
         case .error(let code, let fatal, let seq):
             blog("stream.error", fatal ? .error : .warn, ["code": code, "fatal": fatal, "seq": seq ?? -1])
         }
