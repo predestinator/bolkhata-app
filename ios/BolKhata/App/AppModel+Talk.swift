@@ -50,7 +50,10 @@ enum TalkPolicy {
             guard cardFrom == .held, let cardAge else { return .preview }
             return cardAge >= minCardAge ? .final : .preview
         }
-        return cardFrom == .any ? .final : .preview
+        // Sahil: "always on voice context with press and hold to send primary voice to override or direct the contextual
+        // voice". Unheld words build the deal for real (they add up across sentences); a hold outranks them (held slots
+        // lock), and saving still takes a "haan" or a tap.
+        return .final
     }
 
     /// The `intent` of a reading's JSON, if it has one.
