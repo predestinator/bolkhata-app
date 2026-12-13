@@ -108,6 +108,7 @@ extension AppModel {
         }
         handsFree = .on
         handsFreeLog.info("listening hands-free")
+        LiveIsland.shared.start(shop: profile.shop)
         startPolling()
         resumeCountdownIfQuiet()
     }
@@ -116,6 +117,7 @@ extension AppModel {
     func stopHandsFree() async {
         pollTask?.cancel()
         pollTask = nil
+        LiveIsland.shared.end()
         handsFree = userPaused ? .paused : .off
         if hearing {
             hearing = false
@@ -176,6 +178,7 @@ extension AppModel {
         }
         retryVoiceNotesIfDue()
         reconcileStream()
+        islandTick()
     }
 
     /// v9c: `micLevel` for the screen, from this poll's energy (about 20 times a second); written only when it moved.
