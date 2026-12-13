@@ -205,6 +205,8 @@ extension AppModel {
 
     /// No card waits and no deal is open: an answer cannot be meant for one.
     private var setupNoDeal: Bool {
+        // No card open or waiting at all: while words come in the snapshot reads "hearing" even with a card asking who,
+        // and "Meena" (the who) was once taken as the shop's name.
         confirmation == nil && pendingOrder == nil && deal?.state != "asking" && deal?.state != "ready"
     }
 
@@ -300,10 +302,19 @@ extension AppModel {
 
     // MARK: - Answers
 
+    /// A card is open or waiting in the deal session itself (its context, not the snapshot on screen: while words come
+    /// in, the snapshot reads "hearing" even with a card asking who, and "Meena", the who, was once taken as the shop).
+    private var dealCommitted: Bool {
+        guard let ctx = try? openDeal()?.context() else { return false }
+        let open = ctx["open"].map { !($0 is NSNull) } ?? false
+        let waiting = (ctx["waiting"] as? [Any])?.isEmpty == false
+        return open || waiting
+    }
+
     /// A finished sentence, before the deal session sees it (AppModel+Deal applyFinal): the answer to the detail being
     /// asked about, when it reads as one. Returns true when it was taken; the deal session then never sees it.
     func takeSetupAnswer(_ text: String, reading: Data, held: Bool) -> Bool {
-        guard setupItem != nil, setupNoDeal else { return false }
+        guard setupItem != nil, setupNoDeal, !dealCommitted else { return false }
         switch setupAsks.hear(text, held: held, dealish: SetupAsks.dealish(reading), have: setupHave, at: .now) {
         case .none:
             return false
