@@ -123,6 +123,19 @@ struct SetupAsksTests {
         #expect(quiet.isAsked(.shop))
     }
 
+    @Test func theAnswerWindowOpensWithTheQuestion() {
+        var asks = SetupAsks()
+        let before = asks.isFresh(.shop, at: start)
+        _ = asks.ask(.shop, at: start, voice: false)
+        let during = asks.isFresh(.shop, at: start.addingTimeInterval(10))
+        let after = asks.isFresh(.shop, at: start.addingTimeInterval(SetupAsks.answerWindow + 1))
+        let other = asks.isFresh(.owner, at: start.addingTimeInterval(10))
+        #expect(!before)
+        #expect(during)
+        #expect(!after)
+        #expect(!other)
+    }
+
     @Test func anAnswerRightAfterTheQuestionCountsWithoutAHold() {
         var asks = SetupAsks()
         _ = asks.ask(.shop, at: start, voice: true)
@@ -217,8 +230,11 @@ struct SetupAsksTests {
         asks.later(.shop)
         let back = SetupAsks(stored: asks.stored)
         let none = SetupAsks(stored: nil)
-        #expect(back?.dismissed == [.shop])
-        #expect(back?.spoken == [.shop])
+        let dismissed: Set<OnboardingView.Step> = back?.dismissed ?? []
+        let spoken: Set<OnboardingView.Step> = back?.spoken ?? []
+        #expect(back != nil)
+        #expect(dismissed == [.shop])
+        #expect(spoken == [.shop])
         #expect(none == nil)
     }
 

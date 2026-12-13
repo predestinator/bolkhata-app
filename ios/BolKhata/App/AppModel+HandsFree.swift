@@ -360,9 +360,11 @@ extension AppModel {
         // digits as an amount, or set-up still owning the microphone.
         // The phantom guard's amount: the digits said, nothing parsed (v9b). A crore or more is a phone number.
         let digits = clean.filter(\.isASCIIDigit)
-        let amount = digits.isEmpty ? nil : Double(digits)
+        // v9n: a shop detail just asked about takes a one-word name or a phone number.
+        let setupOpen = setupAwaitsAnswer
+        let amount = digits.isEmpty || setupOpen ? nil : Double(digits)
         // A question on top ("kitna?") takes a bare answer too (v9b).
-        let cardNow = cardWaiting || confirmation != nil || pendingOrder != nil || deal?.isReady == true || deal?.prompt != nil
+        let cardNow = cardWaiting || confirmation != nil || pendingOrder != nil || deal?.isReady == true || deal?.prompt != nil || setupOpen
         guard profile.onboarded, PhantomFilter.keep(words: SpokenText.words(clean).count, cardPending: cardNow,
                                                     undoShown: ticket != nil || autoSave.showsUndo, aiHeardNothing: aiHeardNothing, amount: amount) else {
             handsFreeLog.info("a sentence was let go: too short, noise, or no deal")

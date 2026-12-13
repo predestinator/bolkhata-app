@@ -256,11 +256,13 @@ extension AppModel {
         }
         // The same phantom guard as the endpoint path (v9): one stray word with no card, a phone number as an amount.
         let digits = words.filter(\.isASCIIDigit)
+        // v9n: a shop detail just asked about takes a one-word name or a phone number.
+        let setupOpen = setupAwaitsAnswer
         let card = confirmation != nil || pendingOrder != nil || deal?.isReady == true || deal?.prompt != nil
-            || !streamPending.isEmpty || sentencesInFlight > 0
+            || !streamPending.isEmpty || sentencesInFlight > 0 || setupOpen
         guard profile.onboarded, PhantomFilter.keep(words: SpokenText.words(words).count, cardPending: card,
                                                     undoShown: ticket != nil || autoSave.showsUndo,
-                                                    amount: digits.isEmpty ? nil : Double(digits)) else {
+                                                    amount: digits.isEmpty || setupOpen ? nil : Double(digits)) else {
             streamLog.info("a turn was let go: too short, noise, or no deal")
             streamTurns.drop(seq)
             finishSentenceView()

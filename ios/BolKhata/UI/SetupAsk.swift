@@ -12,7 +12,9 @@ struct SetupAskLine: View {
         let lang = model.lang
         let readBack = model.setupAsks.readBack
         let item = model.setupItem
-        let show = !model.quiet && model.setupFaceIdle && (readBack != nil || item != nil)
+        // Only while the counter can hear an answer (a refused microphone has its own words in the top half).
+        let canHear = model.handsFree != .denied && model.handsFree != .unavailable
+        let show = !model.quiet && canHear && model.setupFaceIdle && (readBack != nil || item != nil)
         ZStack {
             if show {
                 HStack(spacing: 10) {
@@ -48,7 +50,7 @@ struct SetupAskLine: View {
                     if let item, readBack == nil { model.hear(SetupAsks.question(item, lang), lang) }
                 }
                 .background(Theme.surface, in: RoundedRectangle(cornerRadius: 12))
-                .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Theme.line, lineWidth: 1))
+                .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(Theme.line, lineWidth: 1) }
                 .padding(.horizontal, 14)
                 .padding(.top, 4)
                 .dynamicTypeSize(...DynamicTypeSize.xxLarge)

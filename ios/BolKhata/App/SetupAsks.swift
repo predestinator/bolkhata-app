@@ -68,6 +68,12 @@ struct SetupAsks: Equatable, Sendable {
 
     func isAsked(_ item: Item) -> Bool { askedItem == item }
 
+    /// Asked within the answer window: a sentence nobody held may be its answer.
+    func isFresh(_ item: Item, at now: Date) -> Bool {
+        guard askedItem == item, let at = askedAt else { return false }
+        return now.timeIntervalSince(at) <= Self.answerWindow
+    }
+
     /// The question for `item` is asked now (spoken, or only shown when replies are text only). Returns whether to say
     /// it aloud: once per item, ever.
     mutating func ask(_ item: Item, at now: Date, voice: Bool) -> Bool {
@@ -97,8 +103,7 @@ struct SetupAsks: Equatable, Sendable {
         guard let item = current(have) else { return .none }
         let said = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !said.isEmpty else { return .none }
-        let fresh = askedItem == item && askedAt.map { now.timeIntervalSince($0) <= Self.answerWindow } == true
-        guard held || fresh else { return .none }
+        guard held || isFresh(item, at: now) else { return .none }
         if SetupWords.read(said) == .skip {
             later(item)
             return .later(item)
@@ -207,6 +212,13 @@ extension AppModel {
     private var setupCalm: Bool {
         handsFree == .on && setupNoDeal && !hearing && !working && !asking && !holding && muteDepth == 0 && reply == nil
             && langSpectacle == nil
+    }
+
+    /// A detail's question is open now (just asked, or the talk button held): a one-word name or a phone number then gets
+    /// past the phantom guard (PhantomFilter) to be read, and may be taken as the answer.
+    var setupAwaitsAnswer: Bool {
+        guard let item = setupItem, setupNoDeal else { return false }
+        return holding || setupAsks.isFresh(item, at: .now)
     }
 
     /// The top half shows its idle face (TopFace.idle): where the item's line may stand without covering anything.
