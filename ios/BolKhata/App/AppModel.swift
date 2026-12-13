@@ -203,8 +203,10 @@ final class AppModel {
     @ObservationIgnored var reconcileAgain = false
     @ObservationIgnored var countdownTask: Task<Void, Never>?
     @ObservationIgnored var printTask: Task<Void, Never>?
-    @ObservationIgnored var sentenceTask: Task<Void, Never>?
-    @ObservationIgnored var queuedEnd: SentenceEnd?
+    /// v9c: the recordings are cut one after another (fast, local); the sentences are read side by side.
+    @ObservationIgnored var cutTask: Task<Void, Never>?
+    /// Sentences ended and not yet read.
+    @ObservationIgnored var sentencesInFlight = 0
     /// How many replies are being spoken now; the microphone's audio is dropped while it is above zero.
     @ObservationIgnored var muteDepth = 0
 
@@ -256,6 +258,32 @@ final class AppModel {
     /// The book revision the session last had.
     @ObservationIgnored var dealRevision = -1
 
+    // MARK: Live, in order (v9c)
+
+    /// The microphone's loudness, 0...1, smoothed, about 20 updates a second while the home screen listens (0 otherwise).
+    var micLevel: Double = 0
+    @ObservationIgnored var micMeter = MicMeter()
+
+    /// Final steps applied in sentence order (AppModel+Deal.swift), and the timer that skips a gap.
+    @ObservationIgnored var finals = FinalOrder<DealStep>()
+    @ObservationIgnored var finalsTimer: Task<Void, Never>?
+    /// The effects of final snapshots (saves, speech), chained; readings never wait on them.
+    @ObservationIgnored var effectsTask: Task<Void, Never>?
+    /// The live connection (GET /api/stream) and what it is for (AppModel+Stream.swift).
+    let stream: StreamClient
+    @ObservationIgnored var streamFor: StreamUse?
+    @ObservationIgnored var streamTurns = StreamTurns()
+    /// Server seq -> sentence number, and the finals whose reading has not come yet.
+    @ObservationIgnored var streamOrdinals: [Int: Int] = [:]
+    @ObservationIgnored var streamPending: [Int: StreamPending] = [:]
+    /// The context and end hint last sent, so each goes only when it changed.
+    @ObservationIgnored var streamContextSent: String?
+    @ObservationIgnored var streamEndHint: String?
+    /// The stream set `hearing` (so a drop can clear it).
+    @ObservationIgnored var streamHearing = false
+    @ObservationIgnored var streamFrames: AsyncStream<Data>.Continuation?
+    @ObservationIgnored var streamAudioTask: Task<Void, Never>?
+
     @ObservationIgnored var owner: Owner = .counter
     @ObservationIgnored private var undoStack: [UndoRecord] = []
     @ObservationIgnored private var silenceTask: Task<Void, Never>?
@@ -275,6 +303,7 @@ final class AppModel {
         self.server = server
         self.network = network
         self.speaker = Speaker(server: server, network: network)
+        self.stream = StreamClient(base: Server.base)
         self.profile = ledger.profile()
         self.live = LiveSession(engine: engine, server: server)
         self.menu = ledger.menu()
@@ -286,6 +315,7 @@ final class AppModel {
         network.onOnline = { [weak self] in self?.refreshServer(force: true) }
         syncCustomers()
         feel.prepare()
+        wireStream()
         refreshServer()
     }
 
@@ -376,6 +406,12 @@ final class AppModel {
         do {
             try await speech.start(lang: Lang.hearing(app: lang), contextual: names, record: aiListening) { [weak self] text in
                 self?.heard(text)
+            }
+            // v9c: set-up hears through the server's live stream when it is offered; its final words are the answer.
+            // Without it the recording goes to /api/listen (lang auto) at the pause, as before.
+            if owner == .onboarding && isOnline && server.streamReady {
+                closeStream()
+                openStream(.onboarding)
             }
             armSilence(waitingForFirstWord: true)
             watchRecording()
@@ -488,9 +524,9 @@ final class AppModel {
     }
 
     /// Ends the sentence after a pause, so a hand is not needed for the second punch.
-    private func armSilence(waitingForFirstWord: Bool) {
+    private func armSilence(waitingForFirstWord: Bool, after: Duration? = nil) {
         silenceTask?.cancel()
-        let wait: Duration = waitingForFirstWord ? .seconds(8) : .milliseconds(1700)
+        let wait: Duration = after ?? (waitingForFirstWord ? .seconds(8) : .milliseconds(1700))
         silenceTask = Task { [weak self] in
             try? await Task.sleep(for: wait)
             guard !Task.isCancelled, let self, self.listening == .listening else { return }
@@ -634,6 +670,7 @@ final class AppModel {
         if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, let partialWords { text = partialWords }
         liveText = heardAs ?? text
         if owner == .onboarding {
+            if streamFor == .onboarding { closeStream() }
             listening = .idle
             resumeOnce(Spoken(text: text, lang: spokenIn, heardLang: heardLang, prob: heardProb))
             return
@@ -697,10 +734,36 @@ final class AppModel {
         silenceTask?.cancel()
         watchTask?.cancel()
         stopEarlyWork()
+        if streamFor == .onboarding { closeStream() }
         await speech.cancel()
         listening = .idle
         live.end()
         resumeOnce(Spoken(text: "", lang: nil))
+    }
+
+    /// v9c: the live stream heard set-up words: the pause that ends the answer waits for its final (2.5 s) rather than the
+    /// phone's 8 s for a first word it may not recognize.
+    func onboardingStreamWords() {
+        guard owner == .onboarding, listening == .listening else { return }
+        armSilence(waitingForFirstWord: false, after: .milliseconds(2500))
+    }
+
+    /// v9c: set-up's answer from the live stream's final words, taken at once (the phone's pause and /api/listen are not
+    /// waited for). "Baad mein" is read by SetupFlow from these words as from any.
+    func takeOnboardingAnswer(_ text: String, lang heard: Lang?, prob: Double?) async {
+        guard owner == .onboarding, listening == .listening else { return }
+        let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !words.isEmpty else { return }
+        silenceTask?.cancel()
+        watchTask?.cancel()
+        stopEarlyWork()
+        listening = .thinking
+        closeStream()
+        _ = await speech.stop()
+        guard listening == .thinking else { return }
+        listening = .idle
+        liveText = words
+        resumeOnce(Spoken(text: words, lang: LanguageSwitch.confident(lang: heard?.rawValue, prob: prob), heardLang: heard, prob: prob))
     }
 
     /// Onboarding: listen to one answer and return it (empty text when nothing was heard).

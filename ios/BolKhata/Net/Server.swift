@@ -45,11 +45,13 @@ final class Server {
         var gemini: Bool
         /// The AI voice can speak; nil from a server older than v6, which then means the same as `ai`.
         var tts: Bool?
+        /// GET /api/stream works (Sarvam realtime and Gemini both configured); false from a server older than v9c.
+        var stream: Bool = false
 
-        init(server: Bool, wispr: Bool, ai: Bool, gemini: Bool = false, tts: Bool? = nil) {
-            self.server = server; self.wispr = wispr; self.ai = ai; self.gemini = gemini; self.tts = tts
+        init(server: Bool, wispr: Bool, ai: Bool, gemini: Bool = false, tts: Bool? = nil, stream: Bool = false) {
+            self.server = server; self.wispr = wispr; self.ai = ai; self.gemini = gemini; self.tts = tts; self.stream = stream
         }
-        enum CodingKeys: String, CodingKey { case server, wispr, ai, gemini, tts }
+        enum CodingKeys: String, CodingKey { case server, wispr, ai, gemini, tts, stream }
         init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             server = (try? c.decodeIfPresent(Bool.self, forKey: .server)) ?? true
@@ -57,6 +59,7 @@ final class Server {
             ai = (try? c.decodeIfPresent(Bool.self, forKey: .ai)) ?? false
             gemini = (try? c.decodeIfPresent(Bool.self, forKey: .gemini)) ?? false
             tts = try? c.decodeIfPresent(Bool.self, forKey: .tts)
+            stream = (try? c.decodeIfPresent(Bool.self, forKey: .stream)) ?? false
         }
     }
 
@@ -187,6 +190,9 @@ final class Server {
 
     /// The server has AI listening: true or false once known, nil before the first answer.
     var aiAvailable: Bool? { config?.ai }
+
+    /// The live stream (GET /api/stream) is offered (v9c).
+    var streamReady: Bool { config?.stream == true }
 
     /// The server has the AI voice (`tts ?? ai` in the contract): true or false once known, nil before the first answer.
     var voiceAvailable: Bool? { config.map { $0.tts ?? $0.ai } }

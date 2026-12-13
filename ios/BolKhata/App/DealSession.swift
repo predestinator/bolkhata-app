@@ -289,3 +289,72 @@ enum DealFeedback {
         return e
     }
 }
+
+// MARK: - Final readings in order (v9c)
+
+/// Sentences are numbered when they end (an ordinal of the app's, for the stream and the fallback alike). Their final
+/// readings arrive whenever the network returns them, but are applied in that order: a "haan" for sentence N+1 is applied
+/// after the reading of sentence N. A reading that arrives early waits for the one before it at most `wait`; then it is
+/// applied anyway, and one that comes later still is applied when it arrives. `nil` marks a sentence with nothing to
+/// apply (noise, a phantom, an empty final), so the next one need not wait for it.
+struct FinalOrder<Item: Sendable>: Sendable {
+    static var wait: TimeInterval { 3 }
+
+    /// The ordinal applied next.
+    private(set) var next = 0
+    private var held: [Int: (item: Item?, at: Date)] = [:]
+    private var late: [Item] = []
+    /// The next ordinal to hand out.
+    private(set) var issued = 0
+
+    init() {}
+
+    /// A number for a sentence that just ended.
+    mutating func take() -> Int {
+        defer { issued += 1 }
+        return issued
+    }
+
+    /// Sentence `n`'s result (nil: nothing to apply).
+    mutating func put(_ n: Int, _ item: Item?, at: Date) {
+        if n < next {
+            // Its turn was skipped after the wait: applied as soon as it is here.
+            if let item { late.append(item) }
+            return
+        }
+        guard held[n] == nil else { return }
+        held[n] = (item, at)
+    }
+
+    /// What can be applied now, in order.
+    mutating func release(now: Date) -> [Item] {
+        var out = late
+        late = []
+        while true {
+            if let h = held.removeValue(forKey: next) {
+                if let item = h.item { out.append(item) }
+                next += 1
+                continue
+            }
+            // A gap: skip it once something after it has waited long enough.
+            guard let first = held.keys.min(), let h = held[first], now.timeIntervalSince(h.at) >= Self.wait else { break }
+            next = first
+        }
+        return out
+    }
+
+    /// When a held result will be applied despite a gap before it; nil when nothing waits.
+    var deadline: Date? {
+        held.values.map { $0.at.addingTimeInterval(Self.wait) }.min()
+    }
+
+    var waiting: Int { held.count }
+}
+
+/// One final step for the deal session, applied in sentence order.
+enum DealStep: Sendable {
+    /// A reading from the server (/api/read or the stream), of `text`.
+    case reading(Data, text: String, words: Int, at: Date)
+    /// A bare "haan" / "nahi" to the card on screen, heard on the phone.
+    case reply(save: Bool)
+}

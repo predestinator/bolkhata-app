@@ -119,3 +119,35 @@ enum PhantomFilter {
         saysNewCustomer(text) || (dealWord && isClearName(name))
     }
 }
+
+// MARK: - The microphone's level (v9c)
+
+/// The microphone's loudness for the screen, 0...1: RMS in dBFS mapped from -55 (0) to -10 (1), rising fast and falling
+/// slowly so it reads as a voice rather than flicker. Updated from the energy frames about 20 times a second.
+struct MicMeter: Equatable, Sendable {
+    static let floorDb: Float = -55
+    static let topDb: Float = -10
+    static let attack = 0.6
+    static let release = 0.2
+
+    private(set) var level = 0.0
+
+    /// The level of one RMS value (fraction of full scale), unsmoothed.
+    static func level(rms: Float) -> Double {
+        guard rms.isFinite, rms > 0 else { return 0 }
+        let db = 20 * log10(rms)
+        return Double(max(0, min(1, (db - floorDb) / (topDb - floorDb))))
+    }
+
+    /// The loudest of the frames since the last update (none: silence), smoothed.
+    @discardableResult
+    mutating func update(_ rms: [Float]) -> Double {
+        let target = rms.map { Self.level(rms: $0) }.max() ?? 0
+        let k = target > level ? Self.attack : Self.release
+        level += (target - level) * k
+        if level < 0.005 { level = 0 }
+        return level
+    }
+
+    mutating func reset() { level = 0 }
+}

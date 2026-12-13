@@ -504,6 +504,9 @@ final class SpeechService {
     /// While the app speaks, the microphone's audio is dropped.
     func setMuted(_ on: Bool) { capture.setMuted(on) }
 
+    /// The live stream's tap on the microphone (v9c); nil removes it.
+    func setStreamTap(_ tap: StreamTap?) { capture.setStream(tap) }
+
     /// Throws away what the recognizer and the recorder hold, without closing the microphone (the app's own voice, the
     /// room): the next sentence starts clean (v9). Skipped while a cut or a restart is under way.
     func discardWords() {

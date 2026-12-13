@@ -231,11 +231,13 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
         let id = ObjectIdentifier(player)
         current = id
         var started = false
+        // v9c: a player whose end is never reported (seen in the simulator) must not hold the microphone shut forever.
+        let limit = player.duration.isFinite && player.duration > 0 ? player.duration + 1.5 : 15
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
             waiting = continuation
             setSounding(true)
             started = player.play()
-            if !started { finish(id) }
+            if !started { finish(id) } else { watchdog(id, seconds: limit) }
         }
         if self.player === player { self.player = nil }
         return started
@@ -248,11 +250,32 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
         utterance.voice = voice
         utterance.rate = AVSpeechUtteranceDefaultSpeechRate * 0.96
         utterance.preUtteranceDelay = 0.05
-        current = ObjectIdentifier(utterance)
+        let id = ObjectIdentifier(utterance)
+        current = id
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
             waiting = continuation
             setSounding(true)
             synthesizer.speak(utterance)
+            watchdog(id, seconds: Self.deviceLimit(text))
+        }
+    }
+
+    /// The longest an iPhone voice may take for `text` before it counts as finished (v9c): its end is not always reported.
+    nonisolated static func deviceLimit(_ text: String) -> TimeInterval {
+        min(30, max(3, Double(text.count) * 0.12 + 2))
+    }
+
+    /// Ends the sentence `id` after `seconds` if nothing reported its end, so a lost delegate call never wedges the
+    /// listening that waits for the app's voice to stop (the v9b freeze after a card's question).
+    private func watchdog(_ id: ObjectIdentifier, seconds: TimeInterval) {
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(seconds))
+            guard let self, self.current == id else { return }
+            self.log.info("the voice did not report its end; released")
+            if self.synthesizer.isSpeaking { self.synthesizer.stopSpeaking(at: .immediate) }
+            self.player?.stop()
+            self.player = nil
+            self.finish(id)
         }
     }
 

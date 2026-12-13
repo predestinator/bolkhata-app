@@ -39,8 +39,9 @@ extension AppModel {
          "lang": lang.rawValue]
     }
 
-    /// What /api/read is sent: the session's deal context, the customers and the menu to pick ids from.
-    private func readContext(_ s: DealSession) -> [String: Any] {
+    /// What /api/read (and the stream's context) is sent: the session's deal context, the customers and the menu to
+    /// pick ids from.
+    func readContext(_ s: DealSession) -> [String: Any] {
         let people: [[String: Any]] = ledger.customers().map { c in
             var p: [String: Any] = ["id": c.id, "name": c.name, "no": c.no]
             if let d = c.nameDev, !d.isEmpty { p["nameDev"] = d }
@@ -64,33 +65,43 @@ extension AppModel {
             if wait > 0 { try? await Task.sleep(for: .seconds(wait)) }
             guard !Task.isCancelled, let self, self.hearing, let s = self.openDeal() else { return }
             self.readThrottle.sent(at: .now)
-            let seq = s.nextSeq()
             let ctx = self.readContext(s)
             guard let data = try? await self.server.read(text: t, lang: self.lang, final: false, context: ctx),
                   !Task.isCancelled, self.hearing else { return }
-            guard let snap = try? s.apply(reading: data, seq: seq, final: false, text: t, words: SpokenText.words(t).count, at: .now)
-            else { return }
-            await self.render(snap, final: false)
+            // The number is taken when the reading is applied, so readings apply in the order the app decides (v9c).
+            self.applyInterim(data, text: t, at: .now)
         }
     }
 
-    /// A sentence ended: always read. Offline, or the server without its AI, it waits as a voice note.
-    func dealFinal(_ text: String, at: Date = .now) async {
-        interimRead?.cancel()
-        interimRead = nil
-        readThrottle.reset()
+    /// A partial reading (the stream's or /api/read's): only the top half changes.
+    func applyInterim(_ reading: Data, text: String, at: Date) {
+        guard let s = openDeal() else { return }
+        let seq = s.nextSeq()
+        guard let snap = try? s.apply(reading: reading, seq: seq, final: false, text: text, words: SpokenText.words(text).count, at: at)
+        else { return }
+        show(snap, final: false)
+    }
+
+    /// The network half of a finished sentence (v9c): its reading from /api/read, or nil. Nothing is applied here; the
+    /// caller hands the step to `dealFinal` with the sentence's number. Offline, or when the server could not read it, the
+    /// sentence waits as a voice note.
+    func dealRead(_ text: String, at: Date = .now) async -> DealStep? {
+        // The next sentence may already be coming in: its interim reading stays.
+        if !hearing {
+            interimRead?.cancel()
+            interimRead = nil
+            readThrottle.reset()
+        }
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !t.isEmpty, let s = openDeal() else { return }
+        guard !t.isEmpty, let s = openDeal() else { return nil }
         let words = SpokenText.words(t).count
         guard isOnline else {
             voiceNotes.add(t, at: at, words: words)
-            return
+            return nil
         }
-        let seq = s.nextSeq()
         do {
             let data = try await server.read(text: t, lang: lang, final: true, context: readContext(s))
-            let snap = try s.apply(reading: data, seq: seq, final: true, text: t, words: words, at: at)
-            await render(snap, final: true)
+            return .reading(data, text: t, words: words, at: at)
         } catch Server.Failure.http(let code) where code != 429 && (400..<500).contains(code) {
             dealLog.error("the server refused the sentence: \(code, privacy: .public)")
         } catch {
@@ -98,22 +109,70 @@ extension AppModel {
             voiceNotes.add(t, at: at, words: words)
             voiceNotes.failed(now: .now)
         }
+        return nil
+    }
+
+    /// Sentence `n`'s final step (nil: nothing to apply). Steps apply in sentence order; one that is early waits for the
+    /// one before it at most `FinalOrder.wait` (v9c). Never blocks: the effects of a step run on their own.
+    func dealFinal(_ n: Int, _ step: DealStep?) {
+        finals.put(n, step, at: .now)
+        drainFinals()
+    }
+
+    private func drainFinals() {
+        for step in finals.release(now: .now) { applyFinal(step) }
+        finalsTimer?.cancel()
+        finalsTimer = nil
+        guard let due = finals.deadline else { return }
+        finalsTimer = Task { [weak self] in
+            let wait = due.timeIntervalSinceNow
+            if wait > 0 { try? await Task.sleep(for: .seconds(wait + 0.02)) }
+            guard !Task.isCancelled, let self else { return }
+            self.drainFinals()
+        }
+    }
+
+    private func applyFinal(_ step: DealStep) {
+        switch step {
+        case .reading(let data, let text, let words, let at):
+            guard let s = openDeal() else { return }
+            let seq = s.nextSeq()
+            do {
+                let snap = try s.apply(reading: data, seq: seq, final: true, text: text, words: words, at: at)
+                show(snap, final: true)
+            } catch {
+                dealLog.error("a reading did not apply: \(error.localizedDescription, privacy: .public)")
+            }
+        case .reply(let save):
+            // The card the session drew: answered in the session now, in order. A card of the older flows: after the
+            // effects before it.
+            if confirmation == nil, pendingOrder == nil, deal?.isReady == true, let s = openDeal() {
+                play(.tick)
+                do {
+                    let snap = try save ? s.confirm() : s.cancel()
+                    show(snap, final: true)
+                } catch {
+                    dealLog.error("a reply did not apply: \(error.localizedDescription, privacy: .public)")
+                }
+            } else {
+                afterwards { [weak self] in
+                    if save { await self?.confirmCard() } else { await self?.cancelCard() }
+                }
+            }
+        }
     }
 
     /// Back online: the voice notes are read, oldest first, one at a time. Called from the endpoint loop.
     func retryVoiceNotesIfDue() {
-        guard notesTask == nil, !hearing, sentenceTask == nil, voiceNotes.due(online: isOnline, now: .now) else { return }
+        guard notesTask == nil, !hearing, sentencesInFlight == 0, voiceNotes.due(online: isOnline, now: .now) else { return }
         notesTask = Task { [weak self] in
             guard let self else { return }
             while let note = self.voiceNotes.first, self.isOnline, !self.hearing {
                 guard let s = self.openDeal() else { break }
-                let seq = s.nextSeq()
                 do {
                     let data = try await self.server.read(text: note.text, lang: self.lang, final: true, context: self.readContext(s))
                     self.voiceNotes.done(note.id)
-                    if let snap = try? s.apply(reading: data, seq: seq, final: true, text: note.text, words: note.words, at: note.at) {
-                        await self.render(snap, final: true)
-                    }
+                    self.applyFinal(.reading(data, text: note.text, words: note.words, at: note.at))
                 } catch Server.Failure.http(let code) where code != 429 && (400..<500).contains(code) {
                     self.voiceNotes.done(note.id)
                 } catch {
@@ -127,18 +186,18 @@ extension AppModel {
 
     // MARK: - Taps on the card and the chips
 
-    func dealConfirm() async { await dealCall { try $0.confirm() } }
-    func dealCancel() async { await dealCall { try $0.cancel() } }
-    func dealTap(_ slot: String, _ value: Any) async { await dealCall { try $0.tap(slot, value) } }
+    func dealConfirm() async { dealCall { try $0.confirm() } }
+    func dealCancel() async { dealCall { try $0.cancel() } }
+    func dealTap(_ slot: String, _ value: Any) async { dealCall { try $0.tap(slot, value) } }
     /// A waiting deal tapped: it comes to the front.
     func dealBringBack(_ id: Int) async { await dealTap("waiting", id) }
 
-    private func dealCall(_ fn: (DealSession) throws -> DealSnapshot) async {
+    private func dealCall(_ fn: (DealSession) throws -> DealSnapshot) {
         guard let s = openDeal() else { return }
         play(.tick)
         do {
             let snap = try fn(s)
-            await render(snap, final: true)
+            show(snap, final: true)
         } catch {
             dealLog.error("deal call failed: \(error.localizedDescription, privacy: .public)")
         }
@@ -146,11 +205,26 @@ extension AppModel {
 
     // MARK: - Rendering the snapshot
 
-    /// The snapshot is the screen. Interim snapshots only draw; final ones also save, undo, answer and ask.
-    func render(_ snap: DealSnapshot, final: Bool) async {
+    /// The snapshot is the screen, drawn at once. A final one's effects (save, undo, answer, the question) run after the
+    /// effects before them, without holding up the next reading or the next sentence (v9c).
+    func show(_ snap: DealSnapshot, final: Bool) {
         deal = snap
         if DealFeedback.cue(snap.allEvents) == .tick { play(.tick) }
+        streamSnapshotChanged(snap)
         guard final else { return }
+        afterwards { [weak self] in await self?.effects(snap) }
+    }
+
+    /// Work that must follow the work before it (saves, speech), chained; nothing that reads a sentence waits on it.
+    func afterwards(_ work: @escaping @MainActor @Sendable () async -> Void) {
+        let previous = effectsTask
+        effectsTask = Task {
+            await previous?.value
+            await work()
+        }
+    }
+
+    private func effects(_ snap: DealSnapshot) async {
         if let e = DealFeedback.toSave(snap, already: savedKeys) { await saveDeal(e) }
         if let c = snap.command, c.intent == "undo" { await undo(lang) }
         if snap.state == "answer", let q = snap.question ?? snap.answer?.question {

@@ -360,8 +360,8 @@ final class LiveSession {
         switch out {
         case .none:
             return false
-        case .confirming(let l):
-            show(LangNote(lang: l, confirmed: false))
+        case .confirming:
+            // v9c: no "मराठी…" while a language is only suspected; the hint shows when the language actually changes.
             return false
         case .switchTo(let l, let mid):
             guard let host else { return false }

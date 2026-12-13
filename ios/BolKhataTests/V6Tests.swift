@@ -254,13 +254,15 @@ struct LanguageDecisionTests {
         #expect(live.note == LangNote(lang: .ta, confirmed: true))
     }
 
-    @Test func anUnsureProbeIsShownAndTheEndGivesTheDefault() {
+    @Test func anUnsureProbeShowsNothingAndTheEndGivesTheDefault() {
         let live = LiveSession(engine: engine, server: Server())
         let host = FakeHost()
         live.host = host
         live.begin()
         live.langHeard(.bn, prob: 0.6, ms: 2500)
-        #expect(live.note == LangNote(lang: .bn, confirmed: false))
+        // v9c: a language only suspected shows no hint (it flickered "मराठी…" on Hindi audio); only a switch shows one.
+        let note = live.note
+        #expect(note == nil)
         #expect(host.switched.isEmpty)
         // Still not confirmed when the sentence ends: v9 never switches on a short sentence, and English needs two full
         // English sentences and a sure AI reading.
