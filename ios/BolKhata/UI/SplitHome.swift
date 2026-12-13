@@ -24,9 +24,14 @@ struct HomeView: View {
         let paid = today.filter { $0.entryKind == .payment }.reduce(0) { $0 + $1.amount }
         let restaurant = model.isRestaurant
         let todayLine = restaurant ? ordersLine(lang) : String(format: L10n.t(.todayLine, lang), Money.inr(credit), Money.inr(paid))
+        // v9t: the split follows what each half holds. While a ticket is being built (or an answer shows) the top half
+        // takes most of the room, so the ticket, its question and the faces all fit; once the card is down it gets the
+        // room, and a printed card with its receipt offer gets more. A restaurant keeps its old split.
+        let fraction: CGFloat = restaurant ? 0.55 : HomeView.split(face: model.homeTopFace, building: model.deal?.isReady != true,
+                                                                    printed: printedDown, cardDown: cardDown)
         VStack(spacing: 0) {
             GeometryReader { geo in
-                let top = (geo.size.height * 0.55).rounded()
+                let top = (geo.size.height * fraction).rounded()
                 VStack(spacing: 0) {
                     UnderstandingHalf(todayLine: todayLine, todayCount: today.count, space: ticketSpace)
                         .frame(height: top)
@@ -35,26 +40,32 @@ struct HomeView: View {
                         .clipped()
                 }
             }
+            .animation(.snappy(duration: 0.3), value: fraction)
 
-            // Its own row, reserved at its full held size: the bottom card never reaches under it.
+            // Its own row, reserved at its full held size, above the tab bar: the bottom card never reaches under it.
             TalkButton()
                 .frame(height: TalkButton.rowHeight)
-
-            HStack(spacing: 0) {
-                navButton(.customers(byDue: false), symbol: "person.2.fill", label: L10n.t(.customers, lang))
-                if restaurant {
-                    navButton(.menu, symbol: "menucard.fill", label: L10n.t(.menu, lang))
-                } else {
-                    navButton(.calendar, symbol: "calendar", label: L10n.t(.calendar, lang))
-                }
-                navButton(.settings, symbol: "gearshape.fill", label: L10n.t(.settings, lang))
-            }
-            .padding(.vertical, 6)
-            .background(Theme.surface.ignoresSafeArea(edges: .bottom))
-            .overlay(alignment: .top) { Rectangle().fill(Theme.line).frame(height: 1) }
         }
         .background(Theme.background)
         .toolbar(.hidden, for: .navigationBar)
+    }
+
+    /// A card is down in the bottom half (the same cases ActionHalf draws a card for).
+    private var cardDown: Bool {
+        model.pendingOrder != nil || model.confirmation != nil || model.deal?.isReady == true || printedDown
+    }
+
+    /// A saved deal or order is printed in the bottom half.
+    private var printedDown: Bool {
+        model.ticket != nil || model.printedOrderId.flatMap { model.order($0) } != nil
+    }
+
+    /// The top half's share of the room above the talk button.
+    static func split(face: TopFace, building: Bool, printed: Bool, cardDown: Bool) -> CGFloat {
+        if face == .ticket && building { return 0.72 }
+        if printed && face == .saved { return 0.30 }
+        if cardDown { return 0.46 }
+        return 0.72
     }
 
     /// "Today's orders 8 · Paid today ₹1,560".
@@ -63,25 +74,26 @@ struct HomeView: View {
         let took = list.filter { $0.status == .paid }.reduce(0) { $0 + $1.total }
         return "\(L10n.t(.todayOrders, lang)) \(list.count) · \(L10n.t(.paidToday, lang)) \(Money.inr(took))"
     }
-
-    private func navButton(_ route: Route, symbol: String, label: String) -> some View {
-        Button {
-            model.play(.tick)
-            model.path.append(route)
-        } label: {
-            VStack(spacing: 4) {
-                Image(systemName: symbol).font(.title2)
-                FitLabel(text: label, font: .footnote.weight(.semibold), smaller: .caption2.weight(.semibold))
-            }
-            .foregroundStyle(Theme.ink)
-            .frame(maxWidth: .infinity, minHeight: 58)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(PunchStyle())
-    }
 }
 
 // MARK: - The top half
+
+extension AppModel {
+    /// The top half's one face (TopFace.choose), read off the model and the snapshot; the split reads it too.
+    var homeTopFace: TopFace {
+        TopFace.choose(TopFace.Inputs(
+            askAgain: askAgain?.id,
+            asking: asking,
+            reply: reply?.id,
+            dealState: deal?.state,
+            ready: deal?.isReady == true,
+            hasDeal: deal?.hasDeal == true,
+            busy: capturing || working,
+            restaurant: isRestaurant,
+            savedJustNow: ticket != nil || printedOrderId != nil,
+            hasOptions: deal?.board != nil))
+    }
+}
 
 private struct UnderstandingHalf: View {
     @Environment(AppModel.self) private var model
@@ -91,19 +103,7 @@ private struct UnderstandingHalf: View {
     let space: Namespace.ID
 
     /// v9i: one face at a time, chosen from the model and the snapshot only (TopFace.choose).
-    private var face: TopFace {
-        TopFace.choose(TopFace.Inputs(
-            askAgain: model.askAgain?.id,
-            asking: model.asking,
-            reply: model.reply?.id,
-            dealState: model.deal?.state,
-            ready: model.deal?.isReady == true,
-            hasDeal: model.deal?.hasDeal == true,
-            busy: model.capturing || model.working,
-            restaurant: model.isRestaurant,
-            savedJustNow: model.ticket != nil || model.printedOrderId != nil,
-            hasOptions: model.deal?.board != nil))
-    }
+    private var face: TopFace { model.homeTopFace }
 
     /// The old face fades out first and the new one fades in after it, so two faces never draw at the same time.
     private var faceSwap: AnyTransition {
@@ -163,10 +163,7 @@ private struct UnderstandingHalf: View {
         case .ticket:
             DealTop(snap: model.deal?.hasDeal == true || model.deal?.board != nil ? model.deal : nil, space: space)
         case .saved:
-            VStack(spacing: 16) {
-                SavedTop()
-                ReceiptOfferButton() // v9l: draws nothing when no receipt is on offer
-            }
+            SavedTop() // v9t: the receipt offer sits under the printed card in the bottom half
         }
     }
 }
@@ -202,11 +199,12 @@ private struct SavedTop: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        VStack(spacing: 14) {
+        // v9t: one row, so the printed card and its receipt offer below get the room.
+        HStack(spacing: 16) {
             Image(systemName: "checkmark.circle.fill")
-                .font(.system(size: 84, weight: .semibold))
+                .font(.system(size: 56, weight: .semibold))
                 .foregroundStyle(Theme.payment)
-                .frame(height: 100)
+                .frame(height: 64)
             Text(verbatim: model.t(.saved))
                 .font(.system(size: 32, weight: .bold))
                 .foregroundStyle(Theme.ink)
@@ -457,40 +455,56 @@ private struct ActionHalf: View {
         let card = self.card
         VStack(spacing: 0) {
             if !model.voiceNotes.isEmpty {
-                VoiceNotesRow(count: model.voiceNotes.count).padding(.horizontal, 16).padding(.top, 10)
+                VoiceNotesRow(count: model.voiceNotes.count).padding(.horizontal, 16).padding(.top, 8)
             }
             if let snap = model.deal, !snap.waitingDeals.isEmpty {
-                DealWaitingRows(deals: snap.waitingDeals).padding(.horizontal, 16).padding(.top, 10)
+                DealWaitingRows(deals: snap.waitingDeals).padding(.horizontal, 16).padding(.top, 8)
             }
             if card != .idle, let slot = model.waiting.latest {
                 WaitingStrip(slot: slot, more: model.waiting.count - 1)
                     .padding(.horizontal, 16)
-                    .padding(.top, 10)
+                    .padding(.top, 8)
                     .transition(.opacity)
             }
-            ZStack {
-                switch card {
-                case .idle:
-                    IdleBottom().transition(.opacity)
-                case .entry:
-                    if case .entry(let d) = model.confirmation { EntryCard(draft: d).padding(16).transition(.opacity) }
-                case .register:
-                    if case .register(let d) = model.confirmation { RegisterActionCard(draft: d).padding(16).transition(.opacity) }
-                case .order:
-                    if let p = model.pendingOrder { OrderCard(order: p).padding(16).transition(.opacity) }
-                case .deal:
-                    if let snap = model.deal {
-                        DealCard(snap: snap).modifier(TicketTravel(space: space)).padding(16).transition(.opacity)
+            if card == .idle {
+                IdleBottom()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .transition(.opacity)
+            } else {
+                // v9t: the card, full width inside 16 pt margins, and under a printed card the receipt offer. It
+                // scrolls when it is taller than the half, so nothing is cut and nothing overlaps.
+                ScrollView(.vertical) {
+                    VStack(spacing: 16) {
+                        switch card {
+                        case .idle:
+                            EmptyView()
+                        case .entry:
+                            if case .entry(let d) = model.confirmation { EntryCard(draft: d).transition(.opacity) }
+                        case .register:
+                            if case .register(let d) = model.confirmation { RegisterActionCard(draft: d).transition(.opacity) }
+                        case .order:
+                            if let p = model.pendingOrder { OrderCard(order: p).transition(.opacity) }
+                        case .deal:
+                            if let snap = model.deal {
+                                DealCard(snap: snap).modifier(TicketTravel(space: space)).transition(.opacity)
+                            }
+                        case .printed:
+                            if let t = model.ticket { PrintedCard(ticket: t).transition(printing) }
+                            ReceiptOfferButton() // v9l: draws nothing when no receipt is on offer
+                        case .printedOrder(let id):
+                            if let o = model.order(id) { PrintedOrderCard(order: o).transition(printing) }
+                            ReceiptOfferButton()
+                        }
                     }
-                case .printed:
-                    if let t = model.ticket { PrintedCard(ticket: t).padding(16).transition(printing) }
-                case .printedOrder(let id):
-                    if let o = model.order(id) { PrintedOrderCard(order: o).padding(16).transition(printing) }
+                    .padding(16)
+                    .frame(maxWidth: .infinity, alignment: .top)
                 }
+                .scrollBounceBehavior(.basedOnSize)
+                .scrollIndicators(.hidden)
+                .transition(.opacity)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(Theme.surface)
         .overlay(alignment: .top) { Rectangle().fill(Theme.line).frame(height: 1) }
         .dynamicTypeSize(...DynamicTypeSize.xLarge)
@@ -1053,13 +1067,18 @@ private struct DealTop: View {
     let snap: DealSnapshot?
     let space: Namespace.ID
 
+    /// The ticket's room: the face row and the amount row (72 each) with the ticket's padding, and a line of items.
+    static let ticketHeight: CGFloat = 200
+
     var body: some View {
         let lang = model.lang
         let ready = snap?.isReady == true
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 8) {
             if !ready {
+                // v9t: a fixed, generous room for the ticket, so the question and the faces under it never move.
                 TicketBuild(snap: snap)
                     .modifier(TicketTravel(space: space))
+                    .frame(height: DealTop.ticketHeight, alignment: .top)
                     .allowsHitTesting(false)
             }
             if let snap, !ready, let p = snap.prompt, let line = snap.say(lang.rawValue) {
@@ -1068,11 +1087,11 @@ private struct DealTop: View {
                     Text(verbatim: line)
                         .lineSpacing(lang.extraLineSpacing)
                         .lineLimit(2)
-                        .minimumScaleFactor(0.8)
+                        .minimumScaleFactor(0.7)
                 }
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(snap.guarded ? Theme.credit : Theme.inkSoft)
-                .padding(.horizontal, 6)
+                .font(.system(size: 24, weight: .semibold))
+                .foregroundStyle(snap.guarded ? Theme.credit : Theme.ink)
+                .padding(.horizontal, 8)
                 .accessibilityElement(children: .combine)
                 .allowsHitTesting(false)
                 .transition(.opacity)
@@ -1087,7 +1106,7 @@ private struct DealTop: View {
             }
         }
         .padding(.horizontal, 16)
-        .padding(.top, 6)
+        .padding(.top, 8)
         .padding(.bottom, 8)
         .dynamicTypeSize(...DynamicTypeSize.xxLarge)
         .animation(.easeInOut(duration: 0.2), value: snap?.prompt)

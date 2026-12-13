@@ -364,12 +364,13 @@ struct TicketBuild: View {
                 BuildItems(items: s?.items ?? [], lines: s?.lines ?? [], kind: kind)
             }
         }
-        .padding(.leading, 30)
-        .padding(.trailing, 14)
-        .padding(.vertical, 10)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.leading, 32)
+        .padding(.trailing, 16)
+        .padding(.vertical, 8)
+        // v9t: the paper fills the room its place gives it (DealTop.ticketHeight), content at the top.
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background {
-            TicketShape().fill(Theme.paper).shadow(color: .black.opacity(0.10), radius: 6, y: 2)
+            TicketShape().fill(Theme.paper).cardShadow()
         }
         .overlay(alignment: .leading) {
             RoundedRectangle(cornerRadius: 3, style: .continuous)
@@ -716,11 +717,18 @@ struct DealChoices: View {
     private func row(_ slot: String) -> some View {
         switch slot {
         case "who":
-            HStack(alignment: .top, spacing: 8) {
-                ForEach(options.faces) { f in
-                    FaceChoice(face: f, chosen: DealPick.who(f.id).chosen(in: snap)) { pick(.who(f.id)) }
+            // v9t: one row that scrolls sideways, so every face keeps its size and its whole name.
+            ScrollView(.horizontal) {
+                HStack(alignment: .top, spacing: 16) {
+                    ForEach(options.faces) { f in
+                        FaceChoice(face: f, chosen: DealPick.who(f.id).chosen(in: snap)) { pick(.who(f.id)) }
+                    }
                 }
+                .padding(.horizontal, 8)
             }
+            .scrollIndicators(.hidden)
+            .scrollBounceBehavior(.basedOnSize)
+            .frame(height: FaceChoice.rowHeight)
         case "kind":
             HStack(spacing: 12) {
                 ForEach(options.kinds, id: \.self) { k in
@@ -756,7 +764,12 @@ private struct FaceChoice: View {
     let chosen: Bool
     let action: () -> Void
 
-    static let size: CGFloat = 60
+    static let size: CGFloat = 56
+    /// The name's own room under the face: tall enough for Indian scripts' marks above and below the line.
+    static let nameHeight: CGFloat = 32
+    static let width: CGFloat = 84
+    /// The face with its ring (size + 8), the gap, and the name.
+    static let rowHeight: CGFloat = size + 8 + 4 + nameHeight
 
     var body: some View {
         let lang = model.lang
@@ -776,12 +789,13 @@ private struct FaceChoice: View {
                     Circle().strokeBorder(chosen ? Theme.accent : Theme.line, lineWidth: chosen ? 4 : 2)
                 }
                 Text(verbatim: name)
-                    .font(.system(size: 18, weight: chosen ? .heavy : .semibold))
+                    .font(.system(size: 17, weight: chosen ? .heavy : .semibold))
                     .foregroundStyle(chosen ? Theme.accent : Theme.ink)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.6)
+                    .minimumScaleFactor(0.7)
+                    .frame(width: Self.width, height: Self.nameHeight)
             }
-            .frame(maxWidth: .infinity)
+            .frame(width: Self.width)
             .contentShape(Rectangle())
         }
         .buttonStyle(PressStyle())

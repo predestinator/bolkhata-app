@@ -12,19 +12,41 @@ struct RootView: View {
         @Bindable var model = model
         ZStack(alignment: .bottom) {
             if model.profile.onboarded {
-                NavigationStack(path: $model.path) {
-                    HomeView()
-                        .navigationDestination(for: Route.self) { route in
-                            switch route {
-                            case .customers(let byDue): CustomersView(byDue: byDue)
-                            case .customer(let id): CustomerView(customerId: id)
-                            case .calendar: CalendarView()
-                            case .settings: SettingsView()
-                            case .dayEnd(let lang): DayEndView(lang: lang)
-                            case .menu: MenuView()
-                            case .order(let id): OrderView(orderId: id)
-                            }
+                // v9t: the four places as the system tab bar. The tab on show is read off the page path, so a page
+                // opened by voice and the counter's listening (path empty) work exactly as before.
+                let restaurant = model.isRestaurant
+                TabView(selection: tabSelection) {
+                    NavigationStack(path: tabPath(.home)) {
+                        HomeView().navigationDestination(for: Route.self) { destination($0) }
+                    }
+                    .tabItem { Label(HomeTab.homeWord[model.lang] ?? "Home", systemImage: "house.fill") }
+                    .tag(HomeTab.home)
+
+                    NavigationStack(path: tabPath(.customers)) {
+                        CustomersView(byDue: false).navigationDestination(for: Route.self) { destination($0) }
+                    }
+                    .tabItem { Label(L10n.t(.customers, model.lang), systemImage: "person.2.fill") }
+                    .tag(HomeTab.customers)
+
+                    if restaurant {
+                        NavigationStack(path: tabPath(.menu)) {
+                            MenuView().navigationDestination(for: Route.self) { destination($0) }
                         }
+                        .tabItem { Label(L10n.t(.menu, model.lang), systemImage: "menucard.fill") }
+                        .tag(HomeTab.menu)
+                    } else {
+                        NavigationStack(path: tabPath(.calendar)) {
+                            CalendarView().navigationDestination(for: Route.self) { destination($0) }
+                        }
+                        .tabItem { Label(L10n.t(.calendar, model.lang), systemImage: "calendar") }
+                        .tag(HomeTab.calendar)
+                    }
+
+                    NavigationStack(path: tabPath(.settings)) {
+                        SettingsView().navigationDestination(for: Route.self) { destination($0) }
+                    }
+                    .tabItem { Label(L10n.t(.settings, model.lang), systemImage: "gearshape.fill") }
+                    .tag(HomeTab.settings)
                 }
                 .tint(Theme.accent)
             } else {
@@ -51,6 +73,45 @@ struct RootView: View {
         // v9q: listening that is already on carries on in the background (UIBackgroundModes audio), so the Dynamic Island
         // shows the voice while the owner is in WhatsApp or the camera; it never starts from the background.
         model.profile.onboarded && model.path.isEmpty && (scenePhase == .active || model.handsFree == .on) && model.reminder == nil && model.listening == .idle && !model.quiet
+    }
+
+    /// Every page a stack can push, the same in every tab.
+    @ViewBuilder
+    private func destination(_ route: Route) -> some View {
+        switch route {
+        case .customers(let byDue): CustomersView(byDue: byDue)
+        case .customer(let id): CustomerView(customerId: id)
+        case .calendar: CalendarView()
+        case .settings: SettingsView()
+        case .dayEnd(let lang): DayEndView(lang: lang)
+        case .menu: MenuView()
+        case .order(let id): OrderView(orderId: id)
+        }
+    }
+
+    /// The tab on show, read off the page path; choosing a tab opens its page (the counter: an empty path), as the old
+    /// bottom row's buttons did.
+    private var tabSelection: Binding<HomeTab> {
+        Binding(
+            get: { HomeTab.of(model.path, restaurant: model.isRestaurant) },
+            set: { tab in
+                model.play(.tick)
+                if let root = tab.root { model.path = [root] } else { model.path = [] }
+            })
+    }
+
+    /// One tab's stack: the pages pushed over its own page. Only the tab on show reads or writes the path.
+    private func tabPath(_ tab: HomeTab) -> Binding<[Route]> {
+        Binding(
+            get: {
+                let path = model.path
+                guard HomeTab.of(path, restaurant: model.isRestaurant) == tab else { return [] }
+                return tab.root == nil ? path : Array(path.dropFirst())
+            },
+            set: { pushed in
+                guard HomeTab.of(model.path, restaurant: model.isRestaurant) == tab else { return }
+                if let root = tab.root { model.path = [root] + pushed } else { model.path = pushed }
+            })
     }
 
     /// The layers over the page. Their comings and goings animate here and only here: an animation on the whole
@@ -87,6 +148,39 @@ struct RootView: View {
         .animation(.snappy(duration: 0.3), value: model.onSplitHome ? nil : model.ticket?.id)
         .animation(.snappy(duration: 0.25), value: model.reply?.id)
     }
+}
+
+/// v9t: the tabs of the system tab bar. A tab is a page at the bottom of the path; every other page (a customer, the
+/// day's close, an order, the dues list) is pushed over the counter as before.
+enum HomeTab: Hashable {
+    case home, customers, calendar, menu, settings
+
+    /// The page the tab shows; nil for the counter.
+    var root: Route? {
+        switch self {
+        case .home: nil
+        case .customers: .customers(byDue: false)
+        case .calendar: .calendar
+        case .menu: .menu
+        case .settings: .settings
+        }
+    }
+
+    static func of(_ path: [Route], restaurant: Bool) -> HomeTab {
+        guard let first = path.first else { return .home }
+        switch first {
+        case .customers(let byDue): return byDue ? .home : .customers
+        case .calendar: return restaurant ? .home : .calendar
+        case .menu: return restaurant ? .menu : .home
+        case .settings: return .settings
+        case .customer, .dayEnd, .order: return .home
+        }
+    }
+
+    static let homeWord: [Lang: String] = [
+        .hi: "होम", .mr: "होम", .en: "Home", .bn: "হোম", .te: "హోమ్", .ta: "முகப்பு", .gu: "હોમ", .kn: "ಹೋಮ್",
+        .or: "ହୋମ", .ml: "ഹോം", .pa: "ਹੋਮ",
+    ]
 }
 
 // MARK: - The live stage while speaking

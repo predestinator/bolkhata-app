@@ -25,22 +25,20 @@ struct VoiceToggle: View {
 }
 
 /// The home screen's top row: the voice line, the voice switch at its end, and under it, while the top half is idle,
-/// the shop detail being asked about (SetupAskLine). The line hangs over the top half rather than taking room from
-/// it, so nothing below moves when it comes or goes.
+/// the shop detail being asked about (SetupAskLine) as one compact line. v9t: the line takes its own room in the bar
+/// instead of hanging over the top half, so it never covers anything; it only comes while the top half is idle.
 struct HomeTopBar<Line: View>: View {
     @ViewBuilder let line: Line
 
     var body: some View {
-        HStack(spacing: 0) {
-            line
-            VoiceToggle()
-                .padding(.trailing, 4)
-        }
-        .overlay(alignment: .bottom) {
+        VStack(spacing: 0) {
+            HStack(spacing: 0) {
+                line
+                VoiceToggle()
+                    .padding(.trailing, 4)
+            }
             SetupAskLine()
-                .alignmentGuide(.bottom) { d in d[.top] }
         }
-        .zIndex(1)
     }
 }
 

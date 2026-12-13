@@ -26,6 +26,9 @@ enum Theme {
     static let faceHues: [UInt32] = [0x3949AB, 0x8E3B8F, 0xA86B00, 0x4A5A6A, 0x7A4E2D, 0x1E6FB8, 0x6A4BC4, 0x546E7A, 0x8D5A3B, 0x283C86, 0x9C4A6B, 0x5D6B2F]
     static func faceHue(_ no: Int) -> Color { Color(hex: faceHues[abs(no) % faceHues.count]) }
 
+    /// v9t: one corner radius for every card, strip and choice on the counter.
+    static let radius: CGFloat = 16
+
     static func color(for kind: EntryKind) -> Color { kind == .credit ? credit : payment }
     static func wash(for kind: EntryKind) -> Color { kind == .credit ? creditWash : paymentWash }
 }
@@ -104,4 +107,11 @@ extension Lang {
     /// (vowel signs on top, conjuncts and vowel signs underneath), so two lines set at the system font's leading
     /// nearly touch; a few points keep them apart.
     var extraLineSpacing: CGFloat { self == .en ? 0 : 4 }
+}
+
+extension View {
+    /// v9t: the one shadow every card on the counter casts.
+    func cardShadow() -> some View {
+        shadow(color: .black.opacity(0.12), radius: 8, y: 3)
+    }
 }
