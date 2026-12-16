@@ -40,7 +40,12 @@
 //                          "upstream"); 503 {error:"no-ai"}; 502/504. Logs counts, intent, confidence, model and ms: never text.
 //     GET  /api/stream     WebSocket: live listening (Sarvam saaras:v4 realtime + a Gemini reading per utterance). The
 //                          protocol is above streamService() below.
-//     GET  /api/config  { server: true, wispr: bool, ai: bool, gemini: bool, tts: bool, whatsapp: bool, stream: bool, hold: bool }
+//     POST /api/card       JSON { text: 1-500 chars, lang?: our code, prior?: { kind, slots } <= 4 KB } -> 200 { card, source:
+//                          'model' | 'local', tokens: { in, out } } (docs/CARDS.md). Decisions says the kind, Flash-Lite the slots,
+//                          in parallel; src/cards.js builds the card. No key or a refused upstream: the local rules. 400; 405;
+//                          413; 415; 429 (per IP). POST /api/find { q: 1-200 chars } -> 200 { category | null, words }.
+//                          Logs kind, source, tokens and ms: never the words.
+//     GET  /api/config  { server: true, wispr: bool, ai: bool, gemini: bool, tts: bool, whatsapp: bool, stream: bool, hold: bool, cards: true }
 //                       ai = some provider can listen (Sarvam or Gemini); tts = the AI voice (Sarvam) can speak;
 //                       whatsapp = WhatsApp templates can be sent (WHATSAPP_TOKEN and WHATSAPP_PHONE_NUMBER_ID);
 //                       stream = /api/stream works (SARVAM_API_KEY and GEMINI_API_KEY); hold = its press-and-hold works.
@@ -59,6 +64,7 @@ import { createDevLog } from './devlog.js';
 import { LANG, LANG_LIST, isLang, fromAiTag } from './src/langs.js';
 import { cleanScreen, compose, copyOf, screenRequest, readScreen, readUsage, fallbackRequest, readFallback, UI_FALLBACK_MODEL, UI_CAPS } from './src/screen.js';
 import { wordsRequest, readWords, applyWords } from './src/blocks.js';
+import { KINDS as CARD_KINDS, CATEGORIES, SLOT_KEYS, buildCard, cleanSlots, mergePrior, localUnderstand, findFolder } from './src/cards.js';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.txt': 'text/plain; charset=utf-8', '.pptx': 'application/vnd.openxmlformats-officedocument.presentationml.presentation' };
@@ -861,6 +867,84 @@ function readBody(req, max) {
 
 class UpstreamError extends Error {
   constructor(status, body) { super('upstream ' + status); this.upstream = status; this.code = String(body?.error?.status || body?.error?.code || '').slice(0, 40) || undefined; }
+}
+
+// ---------- Cards (docs/CARDS.md): POST /api/card and POST /api/find ----------
+export const CARD_MODEL = 'gemini-3.5-flash-lite';
+export const CARD_CAPS = { textChars: 500, priorBytes: 4096, bodyBytes: 8192, slotChars: 80, queryChars: 200 };
+/** What each kind means, as the Decisions API reads it. Short on purpose: the whole request stays near 450 tokens. */
+export const CARD_CRITERIA = {
+  ride: 'Book a taxi, cab, auto or bike ride somewhere.', train: 'A train or railway ticket.', flight: 'A flight or plane ticket.',
+  bus: 'A bus ticket.', food: 'Order a meal or dish to eat.', grocery: 'Buy everyday groceries (sugar, rice, milk, oil).',
+  shopping: 'Buy other things (clothes, shoes, a phone).', recharge: 'Recharge a mobile or DTH.', bill: 'Pay a bill (electricity, water, gas).',
+  transfer: 'Send money to someone.', udhaar: 'Credit given at the shop to a customer, to be paid later (udhaar, baaki).',
+  payment: 'Money received from someone (jama, paid back).', reminder: 'Remind me of something later.',
+  appointment: 'Book a doctor, salon or meeting appointment.', hotel: 'Book a hotel room.', movie: 'Book movie tickets.',
+  question: 'A question that wants an answer.', note: 'Anything else worth keeping as a note.',
+};
+export const CARD_SYSTEM = 'You read one thing a person in India said to a voice app (any Indian language or English, often mixed). '
+  + 'Fill the schema with short strings copied as said (keep the script: Devanagari stays Devanagari), or null when not said. '
+  + 'title: 3-6 words in the speaker\'s language. amount: digits only. lang: the ISO code of the language spoken. '
+  + 'Never invent places, people, times or prices.';
+export const CARD_SCHEMA = {
+  type: 'OBJECT',
+  properties: { kind: { type: 'STRING', enum: CARD_KINDS }, ...Object.fromEntries(SLOT_KEYS.map((k) => [k, { type: 'STRING', nullable: true }])) },
+  required: ['kind'],
+};
+
+/** Checks a /api/card body: { text, lang, prior } (cleaned) or { error, status }. */
+export function cleanCard(body) {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return { error: 'body must be a JSON object', status: 400 };
+  const text = typeof body.text === 'string' ? plain(body.text, CARD_CAPS.textChars + 1) : '';
+  if (!text || text.length > CARD_CAPS.textChars) return { error: `text must be 1-${CARD_CAPS.textChars} characters`, status: 400 };
+  if (body.lang != null && body.lang !== '' && !isLang(body.lang)) return { error: 'unsupported lang', status: 400 };
+  let prior = null;
+  if (body.prior != null) {
+    if (Buffer.byteLength(JSON.stringify(body.prior)) > CARD_CAPS.priorBytes) return { error: 'prior too large', status: 413 };
+    if (typeof body.prior !== 'object' || !CARD_KINDS.includes(body.prior.kind)) return { error: 'prior must be { kind, slots }', status: 400 };
+    prior = { kind: body.prior.kind, slots: cleanSlots(body.prior.slots) };
+  }
+  return { text, lang: isLang(body.lang) ? body.lang : null, prior };
+}
+
+/** The Decisions question "what kind of thing is this?": one choice over the card kinds. */
+export function cardDecisionRequest(text, priorKind = null) {
+  const before = CARD_KINDS.includes(priorKind) ? ` The card on screen before this was a ${priorKind} card; a short follow-up may change it.` : '';
+  return {
+    model: DECISION_MODEL,
+    input: { type: 'text', text: `A person in India said this to a voice app (any Indian language or English, often mixed).${before}\n«${text}»` },
+    questions: { kind: { type: 'choice', instructions: 'What kind of thing does the person want?', criteria: CARD_CRITERIA } },
+  };
+}
+
+/** Flash-Lite slots: one flat schema of short nullable strings. thinking is one of READ_THINKING. */
+export function cardSlotsRequest(text, lang = null, prior = null, { thinking = READ_THINKING[0] } = {}) {
+  const parts = [{ text: `Said${lang ? ` (app language ${LANG[lang].english})` : ''}: «${text}»` }];
+  if (prior) parts.push({ text: `The card before (a follow-up may change it): ${JSON.stringify({ kind: prior.kind, slots: Object.fromEntries(Object.entries(prior.slots).filter(([, v]) => v != null)) })}` });
+  return {
+    systemInstruction: { parts: [{ text: CARD_SYSTEM }] },
+    contents: [{ role: 'user', parts }],
+    generationConfig: { temperature: 0, maxOutputTokens: 80, responseMimeType: 'application/json', responseSchema: CARD_SCHEMA,
+      ...(thinking ? { thinkingConfig: thinking } : {}) },
+  };
+}
+
+/** Flash-Lite output -> { kind | null, slots } or null when it is not the JSON asked for. */
+export function readCardSlots(raw) {
+  let o; try { o = JSON.parse(raw); } catch { return null; }
+  if (!o || typeof o !== 'object' || Array.isArray(o)) return null;
+  const slots = cleanSlots(Object.fromEntries(SLOT_KEYS.map((k) => [k, typeof o[k] === 'string' ? plain(o[k], CARD_CAPS.slotChars) : null])));
+  if (slots.amount) slots.amount = slots.amount.replace(/[^\d.]/g, '') || null;
+  return { kind: CARD_KINDS.includes(o.kind) ? o.kind : null, slots };
+}
+
+/** The Decisions question "which folder is this search about?". */
+export function findRequest(q) {
+  const criteria = { travel: 'Trips: cabs, trains, flights, buses, hotels.', food: 'Food orders.', shopping: 'Groceries and shopping.',
+    bills: 'Bills and recharges.', money: 'Money sent or received.', udhaar: 'Udhaar (credit) in the shop khata.',
+    reminders: 'Reminders and appointments.', other: 'Notes, questions, movies, anything else.', none: 'No folder in particular.' };
+  return { model: DECISION_MODEL, input: { type: 'text', text: `Someone searches their past activity in a voice app for: «${q}»` },
+    questions: { category: { type: 'choice', instructions: 'Which folder are they looking for?', criteria } } };
 }
 
 // ---------- WhatsApp Cloud API (Meta, direct, no BSP) ----------
@@ -1705,7 +1789,7 @@ export function createServer({ key = process.env.WISPR_API_KEY || '', wisprUrl =
   logReaders = String(process.env.LOG_READERS || '').split(','), githubFetch = fetch, readDecisions = process.env.READ_DECISIONS !== '0',
   geminiKey = String(process.env.GEMINI_API_KEY || '').trim(), geminiBase = process.env.GEMINI_API_URL || GEMINI_HOST,
   langLimit = 240, understandLimit = 600, decideTimeoutMs = 2500, geminiTimeoutMs = 15000, askLimit = 60, askTimeoutMs = 15000,
-  parseLimit = 300, parseTimeoutMs = 6000, readLimit = 300, readTimeoutMs = 6000, readModels = READ_MODELS,
+  parseLimit = 300, parseTimeoutMs = 6000, cardLimit = 120, findLimit = 120, readLimit = 300, readTimeoutMs = 6000, readModels = READ_MODELS,
   sarvamWsBase = process.env.SARVAM_WS_URL || SARVAM_WS, streamOrigins = String(process.env.STREAM_ORIGINS || '').split(',').map((x) => x.trim()).filter(Boolean),
   streamConcurrent = 4, streamLimit = 30, streamWindowMs = 600000, streamMaxMs = 600000, streamConnectTimeoutMs = 5000,
   streamStopTimeoutMs = 4000, streamPingMs = 25000, readDebounceMs = 450, readMaxWaitMs = 1000, holdMaxMs = HOLD.maxMs, holdFlushMs = HOLD.flushWaitMs,
@@ -1738,6 +1822,8 @@ export function createServer({ key = process.env.WISPR_API_KEY || '', wisprUrl =
   const parseTake = rateLimiter(parseLimit, aiWindowMs);
   // A typed or queued sentence read in its deal context (POST /api/read): readLimit per IP per window.
   const readTake = rateLimiter(readLimit, aiWindowMs);
+  // A card is one Decisions call and one Flash-Lite call (POST /api/card); a folder search one Decisions call (POST /api/find).
+  const cardTake = rateLimiter(cardLimit, aiWindowMs), findTake = rateLimiter(findLimit, aiWindowMs);
   const speaker = pickSpeaker(ttsSpeaker);
   const ttsCache = lruCache(ttsCacheEntries, ttsCacheBytes);
   const inflight = new Map(); // cache key -> Promise, so a prefetch and the real request pay once
@@ -1952,6 +2038,61 @@ export function createServer({ key = process.env.WISPR_API_KEY || '', wisprUrl =
     readUtterance, transcribeHeld, holdMaxBytes: Math.round(holdMaxMs * PCM_BYTES_PER_MS), holdFlushMs,
     holdTimeoutMs: timeouts.stt + holdFlushMs, logger: quiet ? () => {} : logger });
   /** One utterance -> a screen choice. Decisions first. Flash-Lite only on 429, 404 or 503. */
+  /** Flash-Lite with the no-thinking fallback: a 400 asks again with the next READ_THINKING. Resolves the JSON reply. */
+  async function liteJson(build, ms) {
+    const pathname = `/v1beta/models/${CARD_MODEL}:generateContent`, t0 = performance.now();
+    for (const thinking of READ_THINKING) {
+      try { return (await gemini(pathname, build(thinking), Math.max(1, Math.round(ms - (performance.now() - t0))))).j; }
+      catch (e) { if (e?.upstream !== 400 || thinking === null || ms - (performance.now() - t0) < 300) throw e; }
+    }
+    return null;
+  }
+
+  /**
+   * A card: the Decisions kind and the Flash-Lite slots in parallel, the card built here. The kind is the Decisions choice
+   * when it is 0.5 or more sure, else Flash-Lite's, else the local rules'; slots from Flash-Lite, else local.
+   */
+  async function cardFromModel(q) {
+    const tokens = { in: 0, out: 0 };
+    const local = localUnderstand(q.text, q.lang);
+    let kind = null, slots = null, source = 'local';
+    if (geminiKey) {
+      const [d, l] = await Promise.allSettled([
+        gemini('/v1beta/decisions', cardDecisionRequest(q.text, q.prior?.kind), timeouts.decide),
+        liteJson((thinking) => cardSlotsRequest(q.text, q.lang, q.prior, { thinking }), 4000),
+      ]);
+      if (d.status === 'fulfilled') {
+        const used = readUsage(d.value.j); tokens.in += used.in; tokens.out += used.out;
+        const c = readChoice(d.value.j?.answers?.kind, CARD_KINDS);
+        if (c && c.prob >= 0.5) { kind = c.choice; source = 'model'; }
+      }
+      if (l.status === 'fulfilled' && l.value) {
+        const used = readUsage(l.value); tokens.in += used.in; tokens.out += used.out;
+        const raw = (l.value?.candidates?.[0]?.content?.parts || []).filter((p) => !p?.thought).map((p) => (typeof p?.text === 'string' ? p.text : '')).join('');
+        const got = readCardSlots(raw);
+        if (got) { slots = got.slots; source = 'model'; if (!kind && got.kind) kind = got.kind; }
+      }
+    }
+    // Offline, a bare follow-up ("make it a sedan") keeps the card it follows.
+    if (!kind) kind = local.kind === 'note' && q.prior ? q.prior.kind : local.kind;
+    if (!slots) slots = local.slots;
+    const merged = q.prior?.kind === kind ? mergePrior(q.prior, kind, slots) : cleanSlots(slots);
+    const card = buildCard(kind, merged, { text: q.text, lang: q.lang || merged.lang, now: now() });
+    return { card, source, tokens };
+  }
+
+  /** The folder a search is about: the Decisions choice when sure, else the local words. */
+  async function findFromModel(text) {
+    const local = findFolder(text);
+    if (!geminiKey) return { ...local, source: 'local' };
+    try {
+      const { j } = await gemini('/v1beta/decisions', findRequest(text), timeouts.decide);
+      const c = readChoice(j?.answers?.category, [...CATEGORIES, 'none']);
+      if (c && c.prob >= 0.5) return { category: c.choice === 'none' ? null : c.choice, words: local.words, source: 'model' };
+    } catch { /* the local words stay */ }
+    return { ...local, source: 'local' };
+  }
+
   async function screenFromModel(q) {
     const priorScreen = q.prior?.screen || null;
     const empty = { decision: null, tokens: { in: 0, out: 0 }, source: 'local', model: null };
@@ -2004,7 +2145,7 @@ export function createServer({ key = process.env.WISPR_API_KEY || '', wisprUrl =
     };
     try {
       if (url.pathname === '/healthz') return send(200, 'ok', 'text/plain; charset=utf-8', NO_STORE);
-      if (url.pathname === '/api/config') return send(200, JSON.stringify({ server: true, wispr: !!key, ai: canListen(), gemini: !!geminiKey, tts: !!sarvamKey, whatsapp: wa.configured, stream: stream.configured(), hold: stream.configured() }), JSON_T, NO_STORE);
+      if (url.pathname === '/api/config') return send(200, JSON.stringify({ server: true, wispr: !!key, ai: canListen(), gemini: !!geminiKey, tts: !!sarvamKey, whatsapp: wa.configured, stream: stream.configured(), hold: stream.configured(), cards: true }), JSON_T, NO_STORE);
       if (url.pathname.startsWith('/api/whatsapp/')) return await wa.handle(req, url, { send, meta, ip: clientIp(req) });
       if (url.pathname === '/api/lang') {
         if (req.method !== 'POST') return send(405, JSON.stringify({ error: 'POST only' }), JSON_T, { Allow: 'POST' });
@@ -2109,6 +2250,31 @@ export function createServer({ key = process.env.WISPR_API_KEY || '', wisprUrl =
         Object.assign(meta, { intent: got.reading.intent, confidence: got.reading.confidence, model: got.model, upstreamMs: got.ms,
           ...(got.dropped ? { dropped: got.dropped } : {}), ...(got.tries > 1 ? { tries: got.tries } : {}) });
         return send(200, JSON.stringify(got.reading), JSON_T, NO_STORE);
+      }
+      if (url.pathname === '/api/card' || url.pathname === '/api/find') {
+        if (req.method !== 'POST') return send(405, JSON.stringify({ error: 'POST only' }), JSON_T, { Allow: 'POST' });
+        if (!String(req.headers['content-type'] || '').startsWith(JSON_T)) return send(415, JSON.stringify({ error: 'JSON only' }));
+        const buf = await readBody(req, CARD_CAPS.bodyBytes);
+        if (!buf) return send(413, JSON.stringify({ error: 'too large' }));
+        let body; try { body = JSON.parse(buf.toString('utf8')); } catch { return send(400, JSON.stringify({ error: 'bad JSON' })); }
+        if (url.pathname === '/api/find') {
+          const q = typeof body?.q === 'string' ? plain(body.q, CARD_CAPS.queryChars + 1) : '';
+          if (!q || q.length > CARD_CAPS.queryChars) return send(400, JSON.stringify({ error: `q must be 1-${CARD_CAPS.queryChars} characters` }));
+          const wait = findTake(clientIp(req));
+          if (wait) return send(429, JSON.stringify({ error: 'rate-limited' }), JSON_T, { ...NO_STORE, 'Retry-After': String(wait) });
+          const got = await findFromModel(q);
+          Object.assign(meta, { chars: q.length, category: got.category, source: got.source });
+          return send(200, JSON.stringify({ category: got.category, words: got.words }), JSON_T, NO_STORE);
+        }
+        const q = cleanCard(body);
+        if (q.error) return send(q.status, JSON.stringify({ error: q.error }));
+        const wait = cardTake(clientIp(req));
+        if (wait) return send(429, JSON.stringify({ error: 'rate-limited' }), JSON_T, { ...NO_STORE, 'Retry-After': String(wait) });
+        const t1 = performance.now();
+        const got = await cardFromModel(q);
+        Object.assign(meta, { kind: got.card.kind, source: got.source, tokensIn: got.tokens.in, tokensOut: got.tokens.out,
+          upstreamMs: Math.round(performance.now() - t1), prior: q.prior?.kind || null });
+        return send(200, JSON.stringify(got), JSON_T, NO_STORE);
       }
       if (url.pathname === '/api/ui') {
         if (req.method !== 'POST') return send(405, JSON.stringify({ error: 'POST only' }), JSON_T, { Allow: 'POST' });

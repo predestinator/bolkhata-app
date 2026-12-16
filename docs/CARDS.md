@@ -58,7 +58,10 @@ the prior kind and slots, and a reply that keeps the kind merges its non-null sl
   pick: 0,                                // the option chosen by default
   total: number | null,                   // rupees, demo
   action: { label, confirm: 'slide' | 'tap' } | null,
-  session: { label, icon, steps: [{ text, ms }] } | null   // what happens after confirm, played on the client
+  session: { label, icon, steps: [{ text, ms }] } | null   // what happens after confirm, played on the client;
+                                                           // the last step is the done state: { text, ms: 0, done: true }
+  slots,              // the cleaned slots the card was built from: send back as prior: { kind, slots } for a follow-up
+  ledger?,            // udhaar and payment only: { who, amount, kind: 'credit' | 'payment' } for st.entries
 }
 ```
 
