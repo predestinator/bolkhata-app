@@ -27,7 +27,9 @@ const sumOf = (rows) => {
 
 function head(spec) {
   const h = el('header', 'mast');
-  h.append(el('p', 'shop', spec.labels?.shop || 'BolKhata'));
+  const shop = el('p', 'shop', spec.labels?.shop || 'BolKhata');
+  if (spec.demo) shop.append(el('span', 'demo', spec.labels?.demo || 'Demo'));
+  h.append(shop);
   h.append(el('h1', 'title', spec.title || ''));
   if (spec.subtitle) h.append(el('p', 'sub', spec.subtitle));
   return h;
@@ -241,7 +243,136 @@ function actions(spec) {
   return row;
 }
 
+function itemLine(spec, row, i) {
+  const line = el('div', 'line');
+  line.dataset.i = String(i);
+  const top = el('div', 'line-top');
+  top.append(el('b', 'line-name', row.name));
+  top.append(el('b', 'line-amt', rupee(row.amount)));
+  line.append(top);
+  const meta = el('div', 'line-meta');
+  if (row.rate != null && row.qty != null) meta.append(el('span', 'rate', `${rupee(row.rate)} × ${qtyText(row)}`));
+  else if (row.qty != null) meta.append(el('span', 'rate', qtyText(row)));
+  if (row.qty != null) {
+    const steps = el('span', 'steps');
+    const minus = el('button', 'step', '–'); minus.type = 'button'; minus.dataset.step = 'dec'; minus.setAttribute('aria-label', '–');
+    const plus = el('button', 'step', '+'); plus.type = 'button'; plus.dataset.step = 'inc'; plus.setAttribute('aria-label', '+');
+    steps.append(minus, el('span', 'qty', qtyText(row)), plus);
+    meta.append(steps);
+  }
+  if (row.low) meta.append(el('span', 'low', spec.labels?.low || 'Low'));
+  line.append(meta);
+  return line;
+}
+
+function drawBlocks(spec) {
+  const sheet = el('article', `sheet blocks ${spec.screen || ''}`);
+  sheet.append(head(spec));
+  const at = spec.act ? spec.act.at || 0 : 0;
+  for (const block of spec.blocks || []) {
+    if (spec.act && block.show > at) continue;
+    sheet.append(blockNode(spec, block, at));
+  }
+  if (spec.actions?.length) sheet.append(actions(spec));
+  return sheet;
+}
+
+function blockNode(spec, block, at) {
+  if (block.k === 'steps') {
+    const ol = el('ol', 'progress');
+    (block.items || []).forEach((label, i) => {
+      const li = el('li', i < at ? 'done' : i === at ? 'now' : '', label);
+      ol.append(li);
+    });
+    return ol;
+  }
+  if (block.k === 'items' || block.k === 'cart') {
+    const list = el('div', 'lines');
+    (block.rows || []).forEach((row, i) => list.append(itemLine(spec, row, i)));
+    return list;
+  }
+  if (block.k === 'list') {
+    const list = el('div', 'people');
+    (block.rows || []).forEach((row) => {
+      const line = el('div', 'person');
+      line.append(el('span', 'person-name', row.name));
+      const extra = [row.meta || '', row.unit ? `${row.qty ?? ''} ${row.unit}`.trim() : '', row.rate != null ? rupee(row.rate) : ''].filter(Boolean).join(' · ');
+      if (extra) line.append(el('span', 'rate', extra));
+      line.append(el('b', 'person-amt', rupee(row.amount)));
+      list.append(line);
+    });
+    return list;
+  }
+  if (block.k === 'sum') {
+    const bar = el('div', 'totalbar');
+    bar.append(el('span', 'total-l', block.label || spec.labels?.total || ''));
+    bar.append(el('b', 'total-n', rupee(block.amount)));
+    return bar;
+  }
+  if (block.k === 'chips') {
+    const row = el('div', 'chips');
+    (block.options || []).forEach((label, i) => {
+      const b = el('button', i === 0 ? 'chip on' : 'chip', label);
+      b.type = 'button';
+      b.dataset.chip = label;
+      row.append(b);
+    });
+    return row;
+  }
+  if (block.k === 'fields') {
+    const box = el('div', 'fields');
+    (block.fields || []).forEach((f) => {
+      const field = el('label', 'field');
+      field.append(el('span', 'field-l', f.label));
+      field.append(el('b', 'field-v', f.value || '—'));
+      box.append(field);
+    });
+    return box;
+  }
+  if (block.k === 'when') return el('p', 'when', block.label || '');
+  if (block.k === 'address') {
+    const card = el('div', 'address');
+    card.append(el('p', 'address-k', block.title || ''));
+    (block.lines || []).forEach((line) => card.append(el('p', 'address-l', line)));
+    return card;
+  }
+  if (block.k === 'pay') {
+    const card = el('div', 'paycard');
+    card.append(el('p', 'pay-k', block.who || ''));
+    card.append(el('b', 'pay-amt', rupee(block.amount)));
+    if (block.vpa) card.append(el('p', 'pay-vpa', block.vpa));
+    if (block.text) card.append(el('p', 'pay-hint', block.text));
+    return card;
+  }
+  if (block.k === 'receipt') {
+    const card = el('div', 'receipt');
+    card.append(el('p', 'receipt-k', block.title || ''));
+    (block.lines || []).forEach((line) => card.append(el('p', 'receipt-l', line)));
+    card.append(el('b', 'receipt-amt', rupee(block.amount)));
+    if (block.text) card.append(el('p', 'receipt-note', block.text));
+    return card;
+  }
+  if (block.k === 'chart') {
+    const wrap = el('div', 'chart');
+    const points = block.points || [];
+    const max = Math.max(...points.map((p) => p.value), 1);
+    points.forEach((p, i) => {
+      const col = el('button', 'tick');
+      col.type = 'button';
+      col.dataset.i = String(i);
+      const bar = el('span', 'bar');
+      bar.style.height = `${Math.max(8, Math.round((p.value / max) * 120))}px`;
+      col.append(bar, el('span', 'tick-l', p.label));
+      wrap.append(col);
+    });
+    return wrap;
+  }
+  if (block.k === 'confirm') return el('p', 'note-body', block.text || '');
+  return el('div', 'block');
+}
+
 function draw(spec) {
+  if (spec?.blocks?.length) return drawBlocks(spec);
   switch (spec?.screen) {
     case 'bill': return bill(spec);
     case 'udhaar':
@@ -266,18 +397,31 @@ export function mount(root) {
   root.addEventListener('click', (e) => {
     const spec = state.spec;
     if (!spec) return;
+    const chip = e.target.closest('[data-chip]');
+    if (chip) {
+      chip.parentElement?.querySelectorAll('.chip').forEach((n) => n.classList.toggle('on', n === chip));
+      return;
+    }
     const step = e.target.closest('[data-step]');
-    if (step && spec.screen === 'bill') {
+    if (step && spec.rows?.length) {
       const i = Number(step.closest('[data-i]')?.dataset.i);
       const row = spec.rows[i];
-      if (!row) return;
+      if (!row || row.qty == null) return;
       const next = Math.max(0, round((row.qty || 0) + (step.dataset.step === 'inc' ? 1 : -1)));
       row.qty = next;
       if (row.rate != null) row.amount = round(row.rate * next);
       spec.total = sumOf(spec.rows);
+      for (const b of spec.blocks || []) if (b.k === 'sum' || b.k === 'pay' || b.k === 'receipt') b.amount = spec.total;
+      if (spec.act) spec.act.amount = spec.total;
       paint();
       return;
     }
+    const actBtn = e.target.closest('[data-act]');
+    if (actBtn && (actBtn.dataset.act === 'pay' || actBtn.dataset.act === 'yes')) {
+      root.dispatchEvent(new CustomEvent('confirm', { bubbles: true }));
+      return;
+    }
+    if (actBtn) { actBtn.classList.toggle('done'); return; }
     const name = e.target.closest('.name-btn');
     if (name && (spec.screen === 'udhaar' || spec.screen === 'list')) {
       const i = Number(name.closest('[data-i]')?.dataset.i);
@@ -303,11 +447,6 @@ export function mount(root) {
       const read = root.querySelector('[data-readout]');
       if (p && read) read.textContent = `${p.label}  ${rupee(p.value)}`;
       root.querySelectorAll('.tick').forEach((n) => n.classList.toggle('on', n === tick || n.dataset.i === tick.dataset.i));
-      return;
-    }
-    const act = e.target.closest('[data-act]');
-    if (act) {
-      act.classList.toggle('done');
       return;
     }
   });

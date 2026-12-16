@@ -2,7 +2,7 @@
 // ships by bumping C. Navigations fall back to the cached voice surface. API calls always go to the network.
 const C = 'bolkhata-v6-3';
 const SHELL = ['./', 'khata', 'studio.html', 'studio.css', 'index.html', 'styles.css', 'manifest.webmanifest', 'icon.svg', 'icons/icon-192.png', 'icons/icon-512.png',
-  'src/studio.js', 'src/screen.js', 'src/render.js',
+  'src/studio.js', 'src/screen.js', 'src/blocks.js', 'src/render.js',
   'src/app.js', 'src/board.js', 'src/session.js', 'src/priors.js', 'src/commands.js', 'src/parser.js', 'src/lexicon.js', 'src/numbers.js', 'src/translit.js', 'src/ledger.js', 'src/categories.js',
   'src/calendar.js', 'src/i18n.js', 'src/icons.js', 'src/stt.js', 'src/deal.js', 'src/cash.js', 'src/ondevice.js', 'src/ai.js', 'src/store.js',
   'src/photos.js', 'src/ui.js', 'src/stage.js', 'src/views.js', 'src/voice.js', 'src/sound.js', 'src/morph.js', 'src/onboard.js', 'src/langs.js',

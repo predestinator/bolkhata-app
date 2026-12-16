@@ -4,7 +4,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { createServer, DECISION_MODEL } from '../server.js';
-import { compose, extractFacts, screenRequest, readScreen, readFallback, fallbackRequest, cleanScreen, applyBook, UI_FALLBACK_MODEL, UI_FALLBACK_TOKENS } from '../src/screen.js';
+import { compose, extractFacts, screenRequest, readScreen, readFallback, fallbackRequest, cleanScreen, applyBook, bookEntry, UI_FALLBACK_MODEL, UI_FALLBACK_TOKENS } from '../src/screen.js';
+import { wordsRequest, readWords } from '../src/blocks.js';
 import { freshState, balanceOf } from '../src/ledger.js';
 
 const listen = (s) => new Promise((r) => s.listen(0, () => r(`http://127.0.0.1:${s.address().port}`)));
@@ -89,18 +90,97 @@ test('a reminder keeps the task, the person and tomorrow at 9', () => {
 });
 
 test('udhaar and sales read the book on the client', () => {
-  const book = freshState(new Date('2026-12-16T15:00:00').getTime());
+  const when = new Date(2026, 11, 16, 0, 30, 0);
+  const book = freshState(when.getTime());
   book.customers.push({ id: 'c8', no: 8, name: 'Sita More', nameDev: 'सीता मोरे', lang: 'mr', phone: '' });
   book.entries.push({ id: 'seed-sita', customerId: 'c8', type: 'credit', amount: 450, items: [], note: '', raw: '', at: '2026-12-14T11:00:00.000Z', cat: 'other' });
-  const spec = applyBook(compose({ text: 'Ramesh aur Sita ka udhaar dikhao', lang: 'hi' }), book);
+  const spec = applyBook(compose({ text: 'Ramesh aur Sita ka udhaar dikhao', lang: 'hi' }), book, when);
   assert.equal(spec.screen, 'udhaar');
   const byName = Object.fromEntries(spec.rows.map((r) => [r.name, r.amount]));
   assert.equal(byName.Ramesh, balanceOf(book.entries, 'c1'));
   assert.equal(byName.Sita, 450);
-  const sales = applyBook(compose({ text: 'aaj ki bikri dikhao', lang: 'hi' }), book);
+  const sales = applyBook(compose({ text: 'aaj ki bikri dikhao', lang: 'hi' }), book, when);
   assert.equal(sales.screen, 'totals');
   assert.equal(sales.rows[0].amount, 45);
   assert.ok(sales.rows.every((r) => typeof r.amount === 'number'));
+  const otherDay = applyBook(compose({ text: 'aaj ki bikri dikhao', lang: 'hi' }), book, new Date(2030, 0, 2, 0, 30, 0));
+  assert.equal(otherDay.rows[0].amount, 0);
+});
+
+test('a new udhaar keeps the amount written and records the balance after', () => {
+  const when = new Date(2026, 11, 16, 15, 0, 0);
+  const book = freshState(when.getTime());
+  const before = balanceOf(book.entries, 'c1');
+  const spec = applyBook(compose({ text: 'रमेश को 200 रुपये उधार लिखो', lang: 'hi' }), book, when);
+  assert.equal(spec.screen, 'udhaar');
+  assert.equal(spec.entry.type, 'credit');
+  assert.equal(spec.entry.amount, 200);
+  assert.equal(spec.entry.before, before);
+  assert.equal(spec.entry.after, before + 200);
+  assert.equal(spec.rows[0].amount, 200);
+  assert.equal(spec.rows[0].meta, `₹${before} → ₹${before + 200}`);
+  assert.equal(spec.total, before + 200);
+  const wrote = bookEntry(book, spec);
+  assert.equal(wrote.person, null);
+  assert.equal(wrote.entry.customerId, 'c1');
+  assert.equal(wrote.entry.type, 'credit');
+  assert.equal(wrote.entry.amount, 200);
+  book.entries.push(wrote.entry);
+  assert.equal(balanceOf(book.entries, 'c1'), before + 200);
+  assert.equal(bookEntry(book, spec), null);
+  const shown = applyBook(compose({ text: 'Ramesh ka udhaar dikhao', lang: 'hi' }), book, when);
+  assert.equal(shown.entry, undefined);
+  assert.equal(shown.rows[0].amount, before + 200);
+});
+
+test('an order, a bill and a supplier payment become a demo the app can walk', () => {
+  const order = compose({ text: 'order 2 kg sugar and oil and pay', lang: 'en' });
+  assert.equal(order.demo, true);
+  assert.equal(order.act.kind, 'order');
+  assert.equal(order.act.hold, 2);
+  assert.equal(order.total, 250);
+  assert.deepEqual(order.blocks.map((b) => b.k), ['steps', 'items', 'sum', 'address', 'pay', 'receipt']);
+  const book = freshState(new Date(2026, 11, 16, 15, 0, 0).getTime());
+  const bill = applyBook(compose({ text: 'bill Ramesh and send it on WhatsApp', lang: 'en' }), book, new Date(2026, 11, 16, 15, 0, 0));
+  assert.equal(bill.act.kind, 'bill');
+  assert.equal(bill.customer, 'Ramesh');
+  assert.equal(bill.total, balanceOf(book.entries, 'c1'));
+  const pay = compose({ text: 'pay the milk supplier 500', lang: 'en' });
+  assert.equal(pay.act.kind, 'pay');
+  assert.equal(pay.act.amount, 500);
+  assert.equal(pay.act.who, 'Milk supplier');
+});
+
+test('follow-ups edit the open screen', () => {
+  let spec = compose({ text: 'make a bill for 2 kg sugar and 1 litre oil', lang: 'en' });
+  spec = compose({ text: 'ek aur cheeni', lang: 'hi', prior: spec });
+  assert.equal(spec.rows.find((r) => r.key === 'sugar').qty, 3);
+  spec = compose({ text: 'remove oil', lang: 'en', prior: spec });
+  assert.equal(spec.rows.some((r) => r.key === 'oil'), false);
+  spec = compose({ text: 'change to 3 kg', lang: 'en', prior: spec });
+  assert.equal(spec.rows[0].qty, 3);
+  assert.equal(spec.rows[0].amount, 132);
+  spec = compose({ text: 'Sita ke naam pe likho', lang: 'hi', prior: spec });
+  assert.equal(spec.customer, 'Sita');
+  assert.equal(compose({ text: 'cancel', lang: 'en', prior: spec }).screen, 'confirm');
+});
+
+test('open requests become blocks, and a words call stays under 150 tokens', () => {
+  const party = compose({ text: 'a menu for a party', lang: 'en' });
+  assert.equal(party.open, false);
+  assert.equal(party.rows.length, 3);
+  assert.equal(party.total, 700);
+  const loan = compose({ text: 'loan calculator 50000 at 12 percent', lang: 'en' });
+  assert.equal(loan.screen, 'form');
+  assert.equal(loan.total, 4442.44);
+  const cmp = compose({ text: 'compare sugar and jaggery', lang: 'en' });
+  assert.equal(cmp.subtitle, 'Cheaper: Sugar');
+  const req = wordsRequest({ text: 'plan three evening snacks', lang: 'en' });
+  assert.equal(req.generationConfig.maxOutputTokens, 120);
+  assert.ok(req.generationConfig.maxOutputTokens < 150);
+  const words = readWords('{"title":"Snacks","items":[{"name":"Bhaji","qty":2,"amount":40},{"name":"<b>no</b>"}]}');
+  assert.equal(words.items.length, 1);
+  assert.equal(words.items[0].name, 'Bhaji');
 });
 
 test('the Decisions rubric stays small and the fallback cannot write a design', () => {
@@ -149,6 +229,10 @@ function fakeGemini() {
       }, usage: { total_input_tokens: 188, total_output_tokens: 0 } });
     }
     if (String(req.url).includes('generateContent')) {
+      if (body.generationConfig?.maxOutputTokens === 120) {
+        return json(200, { candidates: [{ content: { parts: [{ text: '{"title":"Snacks","items":[{"name":"Bhaji","qty":2,"amount":40}]}' }] }, finishReason: 'STOP' }],
+          usageMetadata: { promptTokenCount: 90, candidatesTokenCount: 36 } });
+      }
       return json(200, { candidates: [{ content: { parts: [{ text: '{"screen":"stock","tone":"alert","chart":"none","period":"none","refine":false}' }] }, finishReason: 'STOP' }],
         usageMetadata: { promptTokenCount: 40, candidatesTokenCount: 18 } });
     }
@@ -221,6 +305,23 @@ test('a refused Decisions call falls back to Flash-Lite once, then the spec is s
     assert.equal(res2.status, 415);
     const res3 = await fetch(r.base + '/api/ui', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: '' }) });
     assert.equal(res3.status, 400);
+  } finally { r.close(); }
+});
+
+test('an open request may ask for a short item list and reports those tokens', async () => {
+  const r = await rig('AIza-GEMINI-SECRET-9137');
+  try {
+    r.up.screen = 'note';
+    const res = await fetch(r.base + '/api/ui', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: 'please show me this', lang: 'en' }) });
+    const body = await res.json();
+    assert.equal(res.status, 200);
+    const words = r.up.calls.filter((c) => String(c.url).includes('generateContent'));
+    assert.equal(words.length, 1);
+    assert.equal(words[0].body.generationConfig.maxOutputTokens, 120);
+    assert.equal(body.tokens.out, 36);
+    assert.equal(body.spec.rows[0].name, 'Bhaji');
+    assert.equal(body.spec.open, false);
+    assert.equal(JSON.stringify(body).includes('GEMINI-SECRET'), false);
   } finally { r.close(); }
 });
 

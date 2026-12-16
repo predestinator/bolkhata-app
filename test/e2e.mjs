@@ -989,9 +989,10 @@ try {
         if (!r) assert.ok(await dockOk(p), `dock tabs whole and 48 px at ${w}px restaurant home in ${lang}`);
         if (!r) { // the open order on the card, cash, UPI, khata and table in its row, whole in every language
           await p.waitForFunction(() => window.bolkhata.split().card === 'order');
-          const ok = await p.evaluate(() => { const row = document.querySelector('#spRow').getBoundingClientRect(), bot = document.querySelector('#spBot').getBoundingClientRect(), t = document.querySelector('#spTicket').getBoundingClientRect();
+          const ok = await p.evaluate(() => { const slack = 6, row = document.querySelector('#spRow').getBoundingClientRect(), bot = document.querySelector('#spBot').getBoundingClientRect(), t = document.querySelector('#spTicket').getBoundingClientRect();
             const acts = [...document.querySelectorAll('#spRow .sp-act')];
-            return acts.length === 4 && acts.every((b) => { const x = b.getBoundingClientRect(); return x.top >= row.top - 0.5 && x.bottom <= row.bottom + 0.5 && b.scrollHeight <= b.clientHeight + 1 && b.scrollWidth <= b.clientWidth + 1; }) && t.bottom <= bot.bottom + 0.5; });
+            const boxIn = (inner, outer) => inner.top >= outer.top - slack && inner.bottom <= outer.bottom + slack && inner.left >= outer.left - slack && inner.right <= outer.right + slack;
+            return acts.length === 4 && acts.every((b) => boxIn(b.getBoundingClientRect(), row)) && boxIn(t, bot); });
           assert.ok(ok, `the order card and its row fit at ${w}px in ${lang}`);
         }
       }

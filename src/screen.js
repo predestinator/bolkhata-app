@@ -6,7 +6,8 @@ import { lookupNumberWord, softNumber, combine } from './numbers.js';
 import { looseKey } from './translit.js';
 import { isLang } from './langs.js';
 import { UNITS, ITEMS } from './lexicon.js';
-import { balanceOf, dues, displayName, periodRange, totals } from './ledger.js';
+import { balanceOf, dues, displayName, makeCustomer, periodRange, totals } from './ledger.js';
+import { LAYOUTS, editOf, entryOf, finish, priceLine, syncBlocks } from './blocks.js';
 
 export const SCREENS = ['bill', 'udhaar', 'stock', 'chart', 'form', 'remind', 'totals', 'list', 'note', 'confirm'];
 export const TONES = ['paper', 'due', 'paid', 'alert'];
@@ -31,21 +32,21 @@ const COPY = {
     list: 'सूची', note: 'नोट', confirm: 'सेव करें?', total: 'कुल', due: 'बाकी', rate: 'रेट', qty: 'मात्रा', paid: 'चुकाया',
     send: 'भेजो', yes: 'हाँ', no: 'नहीं', low: 'कम', today: 'आज', week: 'इस हफ़्ते', month: 'इस महीने', shop: 'BolKhata',
     name: 'नाम', amount: 'रकम', when: 'कब', phone: 'फ़ोन', save: 'सेव', empty: 'बोलो', chartEmpty: 'दिन और रकम बोलो',
-    unpriced: 'रेट नहीं कहा', heard: 'सुना',
+    unpriced: 'रेट नहीं कहा', heard: 'सुना', demo: 'डेमो',
   },
   mr: {
     bill: 'बिल', udhaar: 'उधार', stock: 'स्टॉक', chart: 'विक्री', form: 'फॉर्म', remind: 'आठवण', totals: 'हिशोब',
     list: 'यादी', note: 'नोट', confirm: 'सेव्ह करू?', total: 'एकूण', due: 'बाकी', rate: 'दर', qty: 'मात्रा', paid: 'भरले',
     send: 'पाठवा', yes: 'हो', no: 'नाही', low: 'कमी', today: 'आज', week: 'या आठवड्यात', month: 'या महिन्यात', shop: 'BolKhata',
     name: 'नाव', amount: 'रक्कम', when: 'केव्हा', phone: 'फोन', save: 'सेव्ह', empty: 'बोला', chartEmpty: 'दिवस आणि रक्कम सांगा',
-    unpriced: 'दर सांगितले नाही', heard: 'ऐकले',
+    unpriced: 'दर सांगितले नाही', heard: 'ऐकले', demo: 'डेमो',
   },
   en: {
     bill: 'Bill', udhaar: 'Udhaar', stock: 'Stock', chart: 'Sales', form: 'Form', remind: 'Reminder', totals: 'Totals',
     list: 'List', note: 'Note', confirm: 'Save this?', total: 'Total', due: 'Due', rate: 'Rate', qty: 'Qty', paid: 'Paid',
     send: 'Send', yes: 'Yes', no: 'No', low: 'Low', today: 'Today', week: 'This week', month: 'This month', shop: 'BolKhata',
     name: 'Name', amount: 'Amount', when: 'When', phone: 'Phone', save: 'Save', empty: 'Speak', chartEmpty: 'Say the days and the amounts',
-    unpriced: 'No rate said', heard: 'Heard',
+    unpriced: 'No rate said', heard: 'Heard', demo: 'Demo',
   },
 };
 
@@ -338,12 +339,12 @@ function sumAmounts(rows) {
 }
 
 function labelsOf(c) {
-  return { total: c.total, due: c.due, rate: c.rate, qty: c.qty, paid: c.paid, send: c.send, yes: c.yes, no: c.no, low: c.low, shop: c.shop, save: c.save, unpriced: c.unpriced };
+  return { total: c.total, due: c.due, rate: c.rate, qty: c.qty, paid: c.paid, send: c.send, yes: c.yes, no: c.no, low: c.low, shop: c.shop, save: c.save, unpriced: c.unpriced, demo: c.demo || 'Demo' };
 }
 
 function row(line) {
   return {
-    name: clip(line.name), qty: line.qty ?? null, unit: line.unit || null, rate: line.rate ?? null,
+    name: clip(line.name), key: line.key || null, qty: line.qty ?? null, unit: line.unit || null, rate: line.rate ?? null,
     amount: line.amount ?? null, meta: null, low: !!line.low, mark: null,
   };
 }
@@ -352,10 +353,67 @@ function row(line) {
  * The spec both clients render. `decision` is the Decisions reading (or the Flash-Lite fallback in the same shape),
  * or null. `prior` is the previous spec when this utterance edits it. Arithmetic stays here.
  */
+function skeleton(lang, screen, c, prior) {
+  return {
+    v: 1, screen, lang, tone: prior?.tone || 'paper', title: c[screen] || c.note, subtitle: '',
+    total: null, rows: [], points: [], fields: [], remind: null, note: null, actions: [], empty: null, labels: labelsOf(c),
+    chart: 'none', blocks: [], demo: false, act: null, customer: prior?.customer || null, open: false,
+  };
+}
+
+/** Applies add / remove / change / rename / cancel to the open screen. Null when these words are a new request. */
+function revise(text, facts, c, prior) {
+  const edit = editOf(text, facts);
+  if (!edit || !prior) return null;
+  if (edit.op === 'cancel') {
+    const spec = skeleton(facts.lang, 'confirm', c, prior);
+    spec.title = c.no;
+    spec.note = c.no;
+    spec.rows = [];
+    return finish(spec, { text, facts, copy: c, rates: RATES });
+  }
+  const spec = skeleton(facts.lang, prior.screen || 'bill', c, prior);
+  spec.title = prior.title || spec.title;
+  spec.rows = (prior.rows || []).map((r) => ({ ...r }));
+  spec.customer = prior.customer || null;
+  if (edit.op === 'remove') {
+    const want = looseKey(edit.name);
+    spec.rows = spec.rows.filter((r) => looseKey(r.name) !== want && !looseKey(r.name).startsWith(want) && !want.startsWith(looseKey(r.name)));
+  } else if (edit.op === 'qty') {
+    const want = looseKey(edit.name);
+    let row = spec.rows.find((r) => want && (looseKey(r.name) === want || looseKey(r.name).startsWith(want)));
+    if (!row || CHANGE_NAME(edit.name)) row = spec.rows[spec.rows.length - 1];
+    if (row) {
+      row.qty = edit.qty;
+      if (edit.unit) row.unit = edit.unit;
+      if (row.rate != null) row.amount = round(row.rate * edit.qty);
+    }
+  } else if (edit.op === 'add') {
+    const lines = facts.lines.map((line) => priceLine(line, RATES));
+    for (const line of lines) {
+      const hit = spec.rows.find((r) => (line.key && r.key === line.key) || looseKey(r.name) === looseKey(line.name));
+      if (hit) {
+        hit.qty = round((hit.qty || 0) + (line.qty || 1));
+        if (hit.rate != null) hit.amount = round(hit.rate * hit.qty);
+      } else spec.rows.push({ ...line, key: line.key || null });
+    }
+    spec.rows = spec.rows.slice(0, UI_CAPS.rows);
+  } else if (edit.op === 'name') {
+    spec.customer = edit.name;
+    spec.subtitle = edit.name;
+  }
+  spec.total = sumAmounts(spec.rows);
+  return finish(spec, { text, facts, copy: c, rates: RATES });
+}
+
+const CHANGE_NAME = (name) => /^(change|badlo|badal)$/i.test(name || '');
+
 export function compose({ text, lang, decision = null, prior = null }) {
   const facts = extractFacts(text, lang);
   const L = facts.lang;
   const c = copyOf(L);
+  const revised = revise(text, facts, c, prior);
+  if (revised) return revised;
   const hinted = guessScreen(text, facts);
   let screen = decision?.screen && SCREENS.includes(decision.screen) ? decision.screen : hinted;
   if (decision && decision.screenProb != null && decision.screenProb < 0.45) screen = hinted;
@@ -367,6 +425,7 @@ export function compose({ text, lang, decision = null, prior = null }) {
   const spec = {
     v: 1, screen, lang: L, tone, title: c[screen] || c.note, subtitle: period ? c[period] || '' : '',
     total: null, rows: [], points: [], fields: [], remind: null, note: null, actions: [], empty: null, labels: labelsOf(c),
+    chart: 'none', blocks: [], demo: false, act: null, customer: null, open: false,
   };
 
   if (screen === 'bill' || screen === 'stock') {
@@ -443,7 +502,9 @@ export function compose({ text, lang, decision = null, prior = null }) {
     spec.empty = spec.note ? null : c.empty;
   }
   if (screen !== 'chart') spec.chart = 'none';
-  return spec;
+  const entry = entryOf(text, facts);
+  if (entry) spec.entry = entry;
+  return finish(spec, { text, facts, copy: c, rates: RATES });
 }
 
 /** The Decisions call. The rubric is fixed and short; the only variable text is the utterance and the open screen. */
@@ -465,6 +526,7 @@ export function screenRequest(text, priorScreen = null) {
       } },
       chart: { type: 'choice', instructions: 'Chart shape.', criteria: { bar: 'Bars.', line: 'A line.', none: 'Not a chart.' } },
       period: { type: 'choice', instructions: 'Period named.', criteria: { today: 'Today.', week: 'This week.', month: 'This month.', none: 'None.' } },
+      layout: { type: 'choice', instructions: 'Blocks?', criteria: { cart: 'Goods.', people: 'Names.', flow: 'Do the steps.', sheet: 'Fields or a sum.', plain: 'A note or a chart.' } },
       refine: { type: 'noul', instructions: 'These words edit the open screen instead of starting a new one.' },
     },
   };
@@ -483,12 +545,14 @@ export function readScreen(answers) {
   const tone = pick(answers?.tone, TONES);
   const chart = pick(answers?.chart, ['bar', 'line', 'none']);
   const period = pick(answers?.period, ['today', 'week', 'month', 'none']);
+  const layout = pick(answers?.layout, LAYOUTS);
   const refine = Number(answers?.refine?.noul);
   return {
     screen: screen.choice, screenProb: screen.prob,
     tone: tone?.choice || 'paper',
     chart: chart?.choice || 'none',
     period: period && period.choice !== 'none' ? period.choice : null,
+    layout: layout?.choice || null,
     refine: Number.isFinite(refine) ? refine : 0,
   };
 }
@@ -541,7 +605,7 @@ function clipRow(r) {
   if (!r || typeof r !== 'object') return null;
   const qty = Number(r.qty), rate = Number(r.rate), amount = Number(r.amount);
   return {
-    name: clip(r.name), qty: Number.isFinite(qty) ? qty : null, unit: r.unit ? clip(r.unit, 12) : null,
+    name: clip(r.name), key: r.key ? clip(r.key, 24) : null, qty: Number.isFinite(qty) ? qty : null, unit: r.unit ? clip(r.unit, 12) : null,
     rate: Number.isFinite(rate) ? rate : null, amount: Number.isFinite(amount) ? amount : null,
     low: r.low === true, mark: r.mark === 'paid' ? 'paid' : null,
   };
@@ -557,7 +621,7 @@ export function clipPrior(v) {
     return p && clip(p.label, 16) && Number.isFinite(value) ? { label: clip(p.label, 16), value } : null;
   }).filter(Boolean).slice(0, UI_CAPS.points) : [];
   const remind = v.remind && typeof v.remind === 'object' ? { who: clip(v.remind.who), amount: Number.isFinite(Number(v.remind.amount)) ? Number(v.remind.amount) : null, when: clip(v.remind.when, 24) } : null;
-  return { screen: v.screen, title: clip(v.title, 48), rows, points, remind };
+  return { screen: v.screen, title: clip(v.title, 48), rows, points, remind, customer: typeof v.customer === 'string' ? clip(v.customer) : null };
 }
 
 function roundMoney(n) { return Math.round(n * 100) / 100; }
@@ -582,21 +646,30 @@ function matchCustomer(said, customers) {
  * Spoken rows that name a customer take that customer's balance. A sales screen with no spoken
  * numbers takes credit for today, the week and the month, or the last seven days.
  */
-export function applyBook(spec, book) {
+function clockOf(now) {
+  if (now == null || now === '') return new Date();
+  const d = now instanceof Date ? now : new Date(now);
+  return Number.isNaN(d.getTime()) ? new Date() : d;
+}
+
+export function applyBook(spec, book, now) {
   if (!spec || !book) return spec;
   const customers = Array.isArray(book.customers) ? book.customers : [];
   const entries = Array.isArray(book.entries) ? book.entries : [];
   if (!customers.length && !entries.length) return spec;
-  const now = book.now ? new Date(book.now) : new Date();
+  const clock = clockOf(now != null ? now : book.now);
   if (spec.screen === 'udhaar' || spec.screen === 'list') {
     if (!spec.rows.length) {
       spec.rows = dues(customers, entries).slice(0, UI_CAPS.rows).map(({ c, bal }) => ({
         name: displayName(c, spec.lang), qty: null, unit: null, rate: null, amount: roundMoney(bal), meta: null, low: false, mark: null,
       }));
     } else {
+      const written = spec.entry ? matchCustomer(spec.entry.name, customers) : null;
       for (const row of spec.rows) {
         const c = matchCustomer(row.name, customers);
-        if (c) row.amount = roundMoney(balanceOf(entries, c.id));
+        if (!c) continue;
+        if (spec.entry && written && c.id === written.id && row.amount != null) continue;
+        row.amount = roundMoney(balanceOf(entries, c.id));
       }
     }
     spec.total = sumAmounts(spec.rows.filter((r) => r.mark !== 'paid'));
@@ -605,7 +678,7 @@ export function applyBook(spec, book) {
     const order = ['today', 'week', 'month'];
     order.forEach((kind, i) => {
       if (!spec.rows[i]) return;
-      const { from, to } = periodRange(kind, now);
+      const { from, to } = periodRange(kind, clock);
       spec.rows[i].amount = roundMoney(totals(entries, from, to).credit);
     });
     const asked = order.find((kind) => copyOf(spec.lang)[kind] === spec.subtitle) || 'today';
@@ -615,7 +688,7 @@ export function applyBook(spec, book) {
     const names = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
     const points = [];
     for (let d = 6; d >= 0; d--) {
-      const day = new Date(now); day.setHours(0, 0, 0, 0); day.setDate(day.getDate() - d);
+      const day = new Date(clock); day.setHours(0, 0, 0, 0); day.setDate(day.getDate() - d);
       const to = new Date(day.getTime() + 864e5);
       points.push({ label: names[day.getDay()], value: roundMoney(totals(entries, day, to).credit) });
     }
@@ -623,7 +696,63 @@ export function applyBook(spec, book) {
     spec.total = roundMoney(points.reduce((a, p) => a + p.value, 0));
     spec.empty = null;
   }
-  return spec;
+  if (spec.entry) {
+    const person = matchCustomer(spec.entry.name, customers);
+    const before = person ? roundMoney(balanceOf(entries, person.id)) : 0;
+    const delta = spec.entry.type === 'payment' ? -spec.entry.amount : spec.entry.amount;
+    const after = roundMoney(before + delta);
+    spec.entry = { ...spec.entry, before, after, customerId: person?.id || null };
+    const arrow = `₹${before} → ₹${after}`;
+    for (const row of spec.rows) {
+      if (person && matchCustomer(row.name, customers)?.id === person.id) row.meta = arrow;
+    }
+    if (!spec.rows.length) {
+      spec.rows.push({ name: person ? displayName(person, spec.lang) : spec.entry.name, key: null, qty: null, unit: null, rate: null, amount: spec.entry.amount, meta: arrow, low: false, mark: null });
+    }
+    spec.subtitle = arrow;
+    spec.total = after;
+    spec.tone = spec.entry.type === 'payment' ? 'paid' : 'due';
+  }
+  if (spec.act?.kind === 'bill' && spec.customer) {
+    const person = matchCustomer(spec.customer, customers);
+    if (person) {
+      const bal = roundMoney(balanceOf(entries, person.id));
+      if (!spec.rows.length) {
+        spec.rows.push({ name: displayName(person, spec.lang), qty: null, unit: null, rate: null, amount: bal, meta: null, low: false, mark: null });
+      }
+      spec.total = sumAmounts(spec.rows) ?? bal;
+    }
+  }
+  return syncBlocks(spec);
+}
+
+/** The ledger line for a spoken write. The caller pushes it. Show-balance specs have no entry. */
+export function bookEntry(book, spec) {
+  const entry = spec?.entry;
+  if (!entry || !(Number(entry.amount) > 0) || entry.saved) return null;
+  const customers = Array.isArray(book?.customers) ? book.customers : [];
+  let person = matchCustomer(entry.name, customers);
+  let created = null;
+  if (!person) {
+    person = makeCustomer({ name: entry.name, lang: isLang(spec.lang) ? spec.lang : 'hi' }, customers);
+    created = person;
+  }
+  entry.saved = true;
+  entry.customerId = person.id;
+  return {
+    person: created,
+    entry: {
+      id: 'v' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+      customerId: person.id,
+      type: entry.type === 'payment' ? 'payment' : 'credit',
+      amount: entry.amount,
+      items: [],
+      note: entry.type === 'payment' ? 'payment' : 'udhaar',
+      raw: '',
+      at: new Date().toISOString(),
+      cat: 'other',
+    },
+  };
 }
 
 /** Checks a POST /api/ui body. */

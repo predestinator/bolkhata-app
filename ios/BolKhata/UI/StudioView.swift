@@ -19,6 +19,11 @@ struct StudioSpec: Decodable, Equatable {
     var empty: String?
     var labels: [String: String]
     var chart: String
+    var blocks: [Block]
+    var demo: Bool
+    var act: Act?
+    var customer: String?
+    var entry: Entry?
 
     struct Row: Decodable, Equatable {
         var name: String
@@ -100,8 +105,89 @@ struct StudioSpec: Decodable, Equatable {
         }
     }
 
+    struct Block: Decodable, Equatable {
+        var k: String
+        var title: String?
+        var text: String?
+        var label: String?
+        var amount: Double?
+        var who: String?
+        var vpa: String?
+        var demo: Bool?
+        var show: Int?
+        var shape: String?
+        var items: [String]?
+        var lines: [String]?
+        var options: [String]?
+        var rows: [Row]?
+        var points: [Point]?
+        var fields: [Field]?
+        enum CodingKeys: String, CodingKey {
+            case k, title, text, label, amount, who, vpa, demo, show, shape, items, lines, options, rows, points, fields
+        }
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            k = (try? c.decode(String.self, forKey: .k)) ?? ""
+            title = try? c.decode(String.self, forKey: .title)
+            text = try? c.decode(String.self, forKey: .text)
+            label = try? c.decode(String.self, forKey: .label)
+            amount = try? c.decode(Double.self, forKey: .amount)
+            who = try? c.decode(String.self, forKey: .who)
+            vpa = try? c.decode(String.self, forKey: .vpa)
+            demo = try? c.decode(Bool.self, forKey: .demo)
+            show = try? c.decode(Int.self, forKey: .show)
+            shape = try? c.decode(String.self, forKey: .shape)
+            items = try? c.decode([String].self, forKey: .items)
+            lines = try? c.decode([String].self, forKey: .lines)
+            options = try? c.decode([String].self, forKey: .options)
+            rows = try? c.decode([Row].self, forKey: .rows)
+            points = try? c.decode([Point].self, forKey: .points)
+            fields = try? c.decode([Field].self, forKey: .fields)
+        }
+    }
+
+    struct Entry: Decodable, Equatable {
+        var name: String
+        var amount: Double
+        var type: String
+        var before: Double?
+        var after: Double?
+        var saved: Bool
+        enum CodingKeys: String, CodingKey { case name, amount, type, before, after }
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            name = (try? c.decode(String.self, forKey: .name)) ?? ""
+            amount = (try? c.decode(Double.self, forKey: .amount)) ?? 0
+            type = (try? c.decode(String.self, forKey: .type)) ?? "credit"
+            before = try? c.decode(Double.self, forKey: .before)
+            after = try? c.decode(Double.self, forKey: .after)
+            saved = false
+        }
+    }
+
+    struct Act: Decodable, Equatable {
+        var kind: String
+        var steps: [String]
+        var at: Int
+        var hold: Int
+        var who: String
+        var amount: Double?
+        var wait: Bool
+        enum CodingKeys: String, CodingKey { case kind, steps, at, hold, who, amount }
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            kind = (try? c.decode(String.self, forKey: .kind)) ?? ""
+            steps = (try? c.decode([String].self, forKey: .steps)) ?? []
+            at = (try? c.decode(Int.self, forKey: .at)) ?? 0
+            hold = (try? c.decode(Int.self, forKey: .hold)) ?? 0
+            who = (try? c.decode(String.self, forKey: .who)) ?? ""
+            amount = try? c.decode(Double.self, forKey: .amount)
+            wait = false
+        }
+    }
+
     enum CodingKeys: String, CodingKey {
-        case screen, lang, tone, title, subtitle, total, rows, points, fields, remind, note, actions, empty, labels, chart
+        case screen, lang, tone, title, subtitle, total, rows, points, fields, remind, note, actions, empty, labels, chart, blocks, demo, act, customer, entry
     }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -120,6 +206,11 @@ struct StudioSpec: Decodable, Equatable {
         empty = try? c.decode(String.self, forKey: .empty)
         labels = (try? c.decode([String: String].self, forKey: .labels)) ?? [:]
         chart = (try? c.decode(String.self, forKey: .chart)) ?? "bar"
+        blocks = (try? c.decode([Block].self, forKey: .blocks)) ?? []
+        demo = (try? c.decode(Bool.self, forKey: .demo)) ?? false
+        act = try? c.decode(Act.self, forKey: .act)
+        customer = try? c.decode(String.self, forKey: .customer)
+        entry = try? c.decode(Entry.self, forKey: .entry)
     }
 
     func label(_ key: String, _ fallback: String) -> String { labels[key] ?? fallback }
@@ -139,6 +230,9 @@ final class StudioModel {
     private var turn = 0
     private var container: ModelContainer?
     private var ledger: Ledger?
+    private var playTask: Task<Void, Never>?
+    private var waiting = false
+    private var held: StudioSpec?
 
     var idle: String { lang == .mr ? "बोला" : lang == .en ? "Speak" : "बोलो" }
 
@@ -176,6 +270,7 @@ final class StudioModel {
         }
         guard !text.isEmpty else { return }
         heard = text
+        if answerHeld(text) { return }
         await compose(text)
     }
 
@@ -184,7 +279,67 @@ final class StudioModel {
         draft = ""
         guard !text.isEmpty else { return }
         heard = text
+        if answerHeld(text) { return }
         await compose(text)
+    }
+
+    private func answerHeld(_ text: String) -> Bool {
+        guard waiting else { return false }
+        let word = text.lowercased().split(whereSeparator: \.isWhitespace).first.map(String.init) ?? ""
+        let yes: Set = ["yes", "haan", "han", "ha", "ho", "ok", "okay", "theek", "thik", "हाँ", "हां", "हो", "ठीक"]
+        let no: Set = ["no", "nahi", "nahin", "cancel", "नहीं", "नाही", "रद्द"]
+        if yes.contains(word) { confirmHeld(); return true }
+        if no.contains(word) { waiting = false; held = nil; playTask?.cancel(); spec = nil; return true }
+        waiting = false
+        held = nil
+        return false
+    }
+
+    private func startPlay(_ incoming: StudioSpec) {
+        playTask?.cancel()
+        waiting = false
+        held = nil
+        spec = incoming
+        guard let act = incoming.act, !act.steps.isEmpty else { return }
+        playTask = Task { [weak self] in
+            var at = 0
+            while !Task.isCancelled {
+                var next = incoming
+                next.act?.at = at
+                self?.spec = next
+                if at == act.hold {
+                    self?.waiting = true
+                    self?.held = next
+                    return
+                }
+                if at >= act.steps.count - 1 { return }
+                try? await Task.sleep(for: .milliseconds(700))
+                if Task.isCancelled { return }
+                at += 1
+            }
+        }
+    }
+
+    private func confirmHeld() {
+        guard waiting, var next = held else { return }
+        waiting = false
+        held = nil
+        writeAct(&next)
+        next.act?.at = max(0, (next.act?.steps.count ?? 1) - 1)
+        spec = next
+    }
+
+    private func writeAct(_ spec: inout StudioSpec) {
+        guard let act = spec.act, act.kind != "bill", let ledger else { return }
+        let name = act.who.isEmpty ? (act.kind == "order" ? "Counter" : "Supplier") : act.who
+        let person = match(name, ledger.customers()) ?? (try? ledger.addCustomer(name: name, nameDev: nil, phone: "", lang: lang))
+        guard let person, let amount = act.amount, amount > 0 else { return }
+        if act.kind == "order" {
+            ledger.addEntry(customer: person, kind: .credit, amount: amount, items: [], note: "demo order", raw: "", cat: "other")
+            ledger.addEntry(customer: person, kind: .payment, amount: amount, items: [], note: "demo order", raw: "", cat: "other")
+        } else {
+            ledger.addEntry(customer: person, kind: .payment, amount: amount, items: [], note: "demo payment", raw: "", cat: "other")
+        }
     }
 
     func step(_ index: Int, by dir: Int) {
@@ -219,8 +374,8 @@ final class StudioModel {
                   var decoded = try? JSONDecoder().decode(StudioSpec.self, from: specData)
             else { return }
             fill(&decoded)
-            spec = decoded
             if let next = Lang(rawValue: decoded.lang) { lang = next }
+            startPlay(decoded)
         } catch {
             heard = text
         }
@@ -256,7 +411,31 @@ final class StudioModel {
         guard let ledger else { return }
         let people = ledger.customers()
         let now = Date()
-        if spec.screen == "udhaar" || spec.screen == "list" {
+        if let entry = spec.entry, entry.amount > 0, !entry.saved {
+            let person = match(entry.name, people)
+            let before = ((person?.balance ?? 0) * 100).rounded() / 100
+            let delta = entry.type == "payment" ? -entry.amount : entry.amount
+            let after = ((before + delta) * 100).rounded() / 100
+            spec.entry?.before = before
+            spec.entry?.after = after
+            spec.subtitle = "₹\(Self.plain(before)) → ₹\(Self.plain(after))"
+            spec.total = after
+            let spoken = Lang(rawValue: spec.lang) ?? lang
+            if spec.rows.isEmpty {
+                spec.rows = [StudioSpec.Row(name: person?.displayName(spoken) ?? entry.name, amount: entry.amount)]
+            }
+            for i in spec.rows.indices {
+                guard let c = match(spec.rows[i].name, people) else { continue }
+                if person?.id == c.id, spec.rows[i].amount != nil { continue }
+                spec.rows[i].amount = (c.balance * 100).rounded() / 100
+            }
+            let who = person ?? (try? ledger.addCustomer(name: entry.name, nameDev: nil, phone: "", lang: spoken))
+            if let who {
+                ledger.addEntry(customer: who, kind: entry.type == "payment" ? .payment : .credit, amount: entry.amount, items: [], note: entry.type == "payment" ? "payment" : "udhaar", raw: "", cat: "other")
+            }
+            for i in spec.blocks.indices where spec.blocks[i].k == "sum" { spec.blocks[i].amount = spec.total }
+            spec.entry?.saved = true
+        } else if spec.screen == "udhaar" || spec.screen == "list" {
             if spec.rows.isEmpty {
                 spec.rows = ledger.dues().prefix(12).map { pair in
                     StudioSpec.Row(name: pair.0.displayName(Lang(rawValue: spec.lang) ?? lang), amount: (pair.1 * 100).rounded() / 100)
@@ -268,6 +447,11 @@ final class StudioModel {
             }
             let nums = spec.rows.filter { $0.mark != "paid" }.compactMap(\.amount)
             spec.total = nums.isEmpty ? nil : (nums.reduce(0, +) * 100).rounded() / 100
+        } else if spec.act?.kind == "bill", let who = spec.customer, spec.rows.isEmpty, let c = match(who, people) {
+            let spoken = Lang(rawValue: spec.lang) ?? lang
+            let due = (c.balance * 100).rounded() / 100
+            spec.rows = [StudioSpec.Row(name: c.displayName(spoken), amount: due)]
+            spec.total = due
         } else if spec.screen == "totals", !ledger.entries().isEmpty {
             let asked = spec.rows.firstIndex { $0.amount != nil } ?? 0
             for (i, kind) in ["today", "week", "month"].enumerated() where spec.rows.indices.contains(i) {
@@ -329,6 +513,12 @@ final class StudioModel {
         }
         let points: [[String: Any]] = spec.points.map { ["label": $0.label, "value": $0.value] }
         return try? JSONSerialization.data(withJSONObject: ["screen": spec.screen, "title": spec.title, "rows": rows, "points": points])
+    }
+
+    private static func plain(_ n: Double) -> String {
+        let rounded = (n * 100).rounded() / 100
+        if rounded == rounded.rounded() { return String(Int(rounded)) }
+        return String(format: "%.2f", rounded)
     }
 
     private static func sum(_ rows: [StudioSpec.Row]) -> Double? {
@@ -440,11 +630,21 @@ private struct StudioScreen: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text(verbatim: spec.label("shop", "BolKhata"))
-                .font(.caption.weight(.bold))
-                .tracking(2)
-                .textCase(.uppercase)
-                .foregroundStyle(Theme.accent)
+            HStack {
+                Text(verbatim: spec.label("shop", "BolKhata"))
+                    .font(.caption.weight(.bold))
+                    .tracking(2)
+                    .textCase(.uppercase)
+                    .foregroundStyle(Theme.accent)
+                if spec.demo {
+                    Text(verbatim: spec.label("demo", "Demo"))
+                        .font(.caption.weight(.bold))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 2)
+                        .background(Theme.accent, in: Capsule())
+                        .foregroundStyle(Theme.onAccent)
+                }
+            }
             Text(verbatim: spec.title)
                 .font(.system(size: 44, weight: .semibold))
                 .tracking(-1.2)
@@ -464,6 +664,86 @@ private struct StudioScreen: View {
     }
 
     @ViewBuilder private var content: some View {
+        if !spec.blocks.isEmpty {
+            blocks
+        } else {
+            classic
+        }
+    }
+
+    private var blocks: some View {
+        let at = spec.act?.at ?? 99
+        return VStack(alignment: .leading, spacing: 16) {
+            ForEach(spec.blocks.indices, id: \.self) { i in
+                let block = spec.blocks[i]
+                if (block.show ?? 0) <= at { blockLine(block) }
+            }
+        }
+    }
+
+    @ViewBuilder private func blockLine(_ block: StudioSpec.Block) -> some View {
+        switch block.k {
+        case "steps":
+            HStack(spacing: 8) {
+                ForEach(Array((block.items ?? []).enumerated()), id: \.offset) { i, label in
+                    Text(verbatim: label)
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(i == (spec.act?.at ?? 0) ? Theme.onAccent : Theme.ink)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(i == (spec.act?.at ?? 0) ? Theme.ink : Theme.background, in: Capsule())
+                }
+            }
+        case "items", "cart", "list":
+            VStack(spacing: 8) {
+                ForEach(Array((block.rows ?? spec.rows).enumerated()), id: \.offset) { _, row in
+                    HStack {
+                        Text(verbatim: row.name).font(.title3.weight(.semibold))
+                        Spacer()
+                        Text(verbatim: rupee(row.amount)).font(.title3.weight(.semibold)).monospacedDigit()
+                    }
+                }
+            }
+        case "sum", "pay", "receipt":
+            VStack(alignment: .leading, spacing: 6) {
+                if let text = block.text, !text.isEmpty { Text(verbatim: text).foregroundStyle(Theme.inkSoft) }
+                HStack {
+                    Text(verbatim: block.label ?? block.title ?? spec.label("total", "Total"))
+                    Spacer()
+                    Text(verbatim: rupee(block.amount ?? spec.total)).font(.title.weight(.semibold)).monospacedDigit()
+                }
+                if let who = block.who, !who.isEmpty { Text(verbatim: who).foregroundStyle(Theme.inkSoft) }
+                if block.demo == true { Text(verbatim: spec.label("demo", "Demo")).font(.caption.weight(.bold)).foregroundStyle(Theme.accent) }
+            }
+        case "chips":
+            HStack(spacing: 8) {
+                ForEach(block.options ?? [], id: \.self) { option in
+                    Text(verbatim: option).font(.subheadline.weight(.semibold)).padding(.horizontal, 12).padding(.vertical, 8)
+                        .background(Theme.background, in: Capsule())
+                }
+            }
+        case "fields":
+            VStack(alignment: .leading, spacing: 10) {
+                ForEach(block.fields ?? []) { field in
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(verbatim: field.label).font(.caption).foregroundStyle(Theme.inkSoft)
+                        Text(verbatim: field.value.isEmpty ? " " : field.value).font(.title3)
+                    }
+                }
+            }
+        case "address", "when", "confirm":
+            VStack(alignment: .leading, spacing: 4) {
+                if let title = block.title { Text(verbatim: title).font(.caption).foregroundStyle(Theme.inkSoft) }
+                Text(verbatim: block.text ?? block.lines?.joined(separator: "\n") ?? "").font(.title3)
+            }
+        case "chart":
+            chart
+        default:
+            if let text = block.text { Text(verbatim: text).font(.title3) }
+        }
+    }
+
+    @ViewBuilder private var classic: some View {
         switch spec.screen {
         case "bill": bill
         case "udhaar", "list": names

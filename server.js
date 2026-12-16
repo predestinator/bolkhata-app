@@ -57,7 +57,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { WebSocket, WebSocketServer } from 'ws';
 import { createDevLog } from './devlog.js';
 import { LANG, LANG_LIST, isLang, fromAiTag } from './src/langs.js';
-import { cleanScreen, compose, screenRequest, readScreen, readUsage, fallbackRequest, readFallback, UI_FALLBACK_MODEL, UI_CAPS } from './src/screen.js';
+import { cleanScreen, compose, copyOf, screenRequest, readScreen, readUsage, fallbackRequest, readFallback, UI_FALLBACK_MODEL, UI_CAPS } from './src/screen.js';
+import { wordsRequest, readWords, applyWords } from './src/blocks.js';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.txt': 'text/plain; charset=utf-8', '.pptx': 'application/vnd.openxmlformats-officedocument.presentationml.presentation' };
@@ -2121,9 +2122,31 @@ export function createServer({ key = process.env.WISPR_API_KEY || '', wisprUrl =
         const wait = uiTake(clientIp(req));
         if (wait) return send(429, JSON.stringify({ error: 'rate-limited' }), JSON_T, { ...NO_STORE, 'Retry-After': String(wait) });
         const got = await screenFromModel(q);
-        const spec = compose({ text: q.text, lang: q.lang, decision: got.decision, prior: q.prior });
-        Object.assign(meta, { source: got.source, model: got.model, screen: spec.screen, tokensIn: got.tokens.in, tokensOut: got.tokens.out });
-        return send(200, JSON.stringify({ spec, source: got.source, model: got.model, tokens: got.tokens }), JSON_T, NO_STORE);
+        let spec = compose({ text: q.text, lang: q.lang, decision: got.decision, prior: q.prior });
+        const tokens = { ...got.tokens };
+        if (spec.open && geminiKey) {
+          const path = `/v1beta/models/${UI_FALLBACK_MODEL}:generateContent`;
+          const ask = wordsRequest({ text: q.text, lang: spec.lang });
+          const once = async (payload) => gemini(path, payload, 8000);
+          try {
+            let j;
+            try { j = (await once(ask)).j; }
+            catch (e2) {
+              if (e2?.upstream !== 400) throw e2;
+              const generationConfig = { ...ask.generationConfig };
+              delete generationConfig.thinkingConfig;
+              j = (await once({ ...ask, generationConfig })).j;
+            }
+            const used = readUsage(j);
+            tokens.in += used.in;
+            tokens.out += used.out;
+            const said = (j?.candidates?.[0]?.content?.parts || []).filter((p) => !p?.thought).map((p) => (typeof p?.text === 'string' ? p.text : '')).join('');
+            const words = readWords(said);
+            if (words) spec = applyWords(spec, words, copyOf(spec.lang));
+          } catch { /* the local blocks stay */ }
+        }
+        Object.assign(meta, { source: got.source, model: got.model, screen: spec.screen, tokensIn: tokens.in, tokensOut: tokens.out, open: spec.open === true });
+        return send(200, JSON.stringify({ spec, source: got.source, model: got.model, tokens }), JSON_T, NO_STORE);
       }
       if (url.pathname === '/api/wispr-token') {
         // Short-lived Wispr client token (JWT) so the browser talks to Wispr directly without ever holding the API key.

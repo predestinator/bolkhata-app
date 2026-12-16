@@ -154,3 +154,32 @@ button { cursor: pointer; }
 .type[hidden] { display: none; }
 .type input { flex: 1; border: 1px solid var(--line); background: var(--card); border-radius: 999px; padding: 12px 16px; font-size: 16px; }
 .type button { border: 0; background: var(--ink); color: var(--card); border-radius: 999px; padding: 0 16px; font-weight: 700; }
+.shop { display: flex; align-items: center; gap: 8px; }
+.demo {
+  letter-spacing: .08em; font-size: 11px; border: 1px solid var(--accent); color: var(--accent);
+  border-radius: 999px; padding: 2px 8px;
+}
+.progress { display: flex; gap: 6px; list-style: none; margin: 18px 0 0; padding: 0; }
+.progress li {
+  flex: 1; text-align: center; font-size: 12px; font-weight: 700; color: var(--soft);
+  border-top: 3px solid var(--line); padding-top: 8px;
+}
+.progress li.now { color: var(--ink); border-color: var(--accent); }
+.progress li.done { color: var(--paid); border-color: var(--paid); }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+.chip { border: 1px solid var(--line); background: transparent; border-radius: 999px; padding: 8px 14px; font-weight: 650; }
+.chip.on { background: var(--ink); color: var(--card); border-color: var(--ink); }
+.fields { display: flex; flex-direction: column; gap: 14px; margin-top: 18px; }
+.field { display: flex; flex-direction: column; gap: 4px; }
+.field-l { font-size: 12px; letter-spacing: .12em; text-transform: uppercase; color: var(--soft); font-weight: 700; }
+.field-v { font-size: 22px; border-bottom: 1.5px solid var(--ink); padding-bottom: 4px; }
+.when { margin: 16px 0 0; font-size: 22px; font-weight: 650; }
+.address, .paycard, .receipt {
+  margin-top: 16px; padding: 16px; border-radius: 18px; background: var(--paper); display: flex; flex-direction: column; gap: 4px;
+}
+.address-k, .pay-k, .receipt-k { margin: 0; font-size: 12px; letter-spacing: .14em; text-transform: uppercase; color: var(--soft); font-weight: 700; }
+.address-l, .pay-vpa, .pay-hint, .receipt-l, .receipt-note { margin: 0; }
+.pay-amt, .receipt-amt { font-size: 40px; letter-spacing: -.04em; }
+.person { display: flex; align-items: baseline; gap: 10px; padding: 12px 0; border-top: 1px solid var(--line); }
+.person-name { font-size: 22px; font-weight: 650; }
+.person-amt { margin-left: auto; font-size: 22px; }
