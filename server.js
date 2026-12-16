@@ -62,7 +62,7 @@ import { wordsRequest, readWords, applyWords } from './src/blocks.js';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.txt': 'text/plain; charset=utf-8', '.pptx': 'application/vnd.openxmlformats-officedocument.presentationml.presentation' };
-const PUBLIC = /^\/(app|khata|index\.html|studio\.html|pay\.html|pay|styles\.css|studio\.css|manifest\.webmanifest|sw\.js|icon\.svg|icons\/[\w.-]+\.png|src\/[\w.-]+\.js|docs\/screenshots\/[\w.-]+\.png|deck|deck\/|deck\/index\.html|deck\/deck\.js|deck\/img\/[\w.-]+\.png|deck\/BolKhata\.pptx)?$/;
+const PUBLIC = /^\/(app|khata|studio|index\.html|home\.html|home\.css|studio\.html|pay\.html|pay|styles\.css|studio\.css|manifest\.webmanifest|sw\.js|icon\.svg|icons\/[\w.-]+\.png|src\/[\w.-]+\.js|docs\/screenshots\/[\w.-]+\.png|deck|deck\/|deck\/index\.html|deck\/deck\.js|deck\/img\/[\w.-]+\.png|deck\/BolKhata\.pptx)?$/;
 const WISPR_HOST = 'https://platform-api.wisprflow.ai';
 const SARVAM_HOST = 'https://api.sarvam.ai';
 const GEMINI_HOST = 'https://generativelanguage.googleapis.com';
@@ -2263,8 +2263,10 @@ export function createServer({ key = process.env.WISPR_API_KEY || '', wisprUrl =
       // /deck is the competition deck (deck/index.html); the trailing slash keeps its relative img/ and deck.js paths working.
       if (url.pathname === '/deck') return send(301, undefined, 'text/plain; charset=utf-8', { Location: `/deck/${url.search}` });
       // /pay is the customer-facing UPI pay page that reminders link to (pay.html).
-      // '/' and /app are the voice surface (studio.html). /khata is the earlier ledger, kept for its tests.
-      const page = url.pathname === '/' || url.pathname === '/app' ? 'studio.html'
+      // '/' and /app are the home screen (home.html: cards, sessions, folders). /studio is the earlier voice surface, kept
+      // for comparison; /khata is the earlier ledger, kept for its tests.
+      const page = url.pathname === '/' || url.pathname === '/app' ? 'home.html'
+        : url.pathname === '/studio' ? 'studio.html'
         : url.pathname === '/khata' ? 'index.html'
         : url.pathname === '/pay' ? 'pay.html'
         : url.pathname === '/deck/' ? 'deck/index.html'

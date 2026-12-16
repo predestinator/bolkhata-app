@@ -12,3 +12,4 @@ ios/Support/
 ios/DerivedData/
 docs/screenshots/zz-*
 *.log
+test-output/

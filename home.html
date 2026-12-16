@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="hi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#f1e3d0" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#1b130f" media="(prefers-color-scheme: dark)">
+<meta name="color-scheme" content="light dark">
+<title>BolKhata</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="home.css">
+</head>
+<body>
+<div class="backdrop" aria-hidden="true"></div>
+<svg class="defs" aria-hidden="true" focusable="false" width="0" height="0">
+  <filter id="lg-refract" x="0" y="0" width="100%" height="100%" color-interpolation-filters="sRGB">
+    <feTurbulence type="fractalNoise" baseFrequency="0.008 0.012" numOctaves="2" seed="7" result="noise"/>
+    <feDisplacementMap in="SourceGraphic" in2="noise" scale="14" xChannelSelector="R" yChannelSelector="G"/>
+  </filter>
+</svg>
+
+<div class="rail" id="rail" aria-label="Running now"></div>
+<div class="dock" id="dock" aria-label="Docked"></div>
+
+<main class="stage" id="stage">
+  <p class="idle" id="idle">बोलो</p>
+</main>
+
+<button class="edge" id="edge" type="button" aria-label="Open sessions and transactions" aria-haspopup="dialog" aria-controls="panel"></button>
+
+<footer class="bar glass" id="bar">
+  <p class="heard" id="heard" aria-live="polite"></p>
+  <form class="type" id="type" hidden>
+    <input id="typed" class="field" autocomplete="off" enterkeyhint="send" aria-label="Type what you need" placeholder="Type and press Enter">
+  </form>
+  <div class="bar-buttons">
+    <button class="gbtn round" id="keys" type="button" aria-expanded="false" aria-controls="type" aria-label="Keyboard"></button>
+    <button class="gbtn round mic" id="mic" type="button" aria-pressed="false" aria-label="Microphone"></button>
+  </div>
+</footer>
+
+<dialog class="panel glass" id="panel" aria-labelledby="panelTitle">
+  <div class="panel-top">
+    <h2 id="panelTitle" tabindex="-1" autofocus>Activity</h2>
+    <button class="gbtn round" id="close" type="button" aria-label="Close"></button>
+  </div>
+  <form class="find" id="find" role="search">
+    <input class="field" id="q" type="search" enterkeyhint="search" autocomplete="off" placeholder="Search" aria-label="Search transactions">
+    <p class="empty" id="findNote" aria-live="polite"></p>
+  </form>
+  <section aria-labelledby="hActive">
+    <h3 id="hActive">Active</h3>
+    <ul class="active" id="active"></ul>
+  </section>
+  <section aria-labelledby="hTx">
+    <h3 id="hTx">Transactions</h3>
+    <div class="folders" id="folders"></div>
+  </section>
+  <section class="meme glass" aria-labelledby="hMeme">
+    <h3 id="hMeme">Meme</h3>
+    <p>Coming soon. This is where you will manage the app.</p>
+  </section>
+</dialog>
+
+<p class="toast glass" id="toast" role="status" aria-live="polite"></p>
+<p class="sr" id="said" aria-live="polite"></p>
+<script type="module" src="src/home.js"></script>
+</body>
+</html>

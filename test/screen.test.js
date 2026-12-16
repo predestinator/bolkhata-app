@@ -325,14 +325,16 @@ test('an open request may ask for a short item list and reports those tokens', a
   } finally { r.close(); }
 });
 
-test('the voice surface is what / and /app serve', async () => {
+test('the home screen is what / and /app serve; /studio keeps the voice surface', async () => {
   const srv = createServer({ quiet: true, key: '', sarvamKey: '', geminiKey: '' });
   const base = await listen(srv);
   try {
     const home = await (await fetch(base + '/')).text();
     const app = await (await fetch(base + '/app')).text();
-    assert.match(home, /src\/studio\.js/);
-    assert.match(app, /src\/studio\.js/);
+    assert.match(home, /src\/home\.js/);
+    assert.match(app, /src\/home\.js/);
+    assert.equal((await fetch(base + '/home.css')).status, 200);
+    assert.match(await (await fetch(base + '/studio')).text(), /src\/studio\.js/);
     assert.equal((await fetch(base + '/studio.css')).status, 200);
     assert.match(await (await fetch(base + '/khata')).text(), /src\/app\.js/);
   } finally { srv.close(); }
