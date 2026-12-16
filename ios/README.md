@@ -1,6 +1,22 @@
 # BolKhata for iPhone
 
-The native iOS app: SwiftUI, Swift 6, iOS 26 or newer. The whole screen is one button: tap, say the entry, check it, tap the save half. Parsing is the web app's own engine (`src/`) running in JavaScriptCore, so a sentence means the same thing on both.
+SwiftUI, Swift 6, iOS 26 or newer. The phone opens on one full-screen surface. Hold the talk button and speak; the same server call the web app uses (`POST /api/ui`) returns a small spec, and SwiftUI draws it. A short tap opens a type field. The microphone, the on-device recognizer and `/api/listen` are the ones the app already had.
+
+## Install on a connected iPhone
+
+From the repo root, on a Mac with Xcode signed in to an Apple ID:
+
+```
+bash ios/install.sh
+```
+
+If the script cannot see a team on its own:
+
+```
+DEVELOPMENT_TEAM=ABCDE12345 bash ios/install.sh
+```
+
+`ABCDE12345` is the 10-character Team ID from Xcode › Settings › Accounts. The iPhone needs a cable, Developer Mode (Settings › Privacy & Security › Developer Mode) and, the first time, trust under Settings › General › VPN & Device Management. The script installs XcodeGen if Homebrew is present, generates the project, builds, installs and launches. The server behind the app is https://bolkhata-in.fly.dev, so the new `/api/ui` has to be deployed before a sentence can build a screen.
 
 ## Install on your iPhone (about 2 minutes)
 

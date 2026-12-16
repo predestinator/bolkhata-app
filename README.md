@@ -1,14 +1,16 @@
 # BolKhata (बोलखाता)
 
-The shop's khata, spoken. An iPhone app for Indian shopkeepers: say "रमेश को दो सौ उधार" and the entry builds on screen while
-you speak; "हाँ" or a tap saves it. Built for Scaler × Wispr, India Runs on Voice, 13 December 2026, by Sahil Bhalerao.
+A voice surface for a shop. The screen is empty until someone speaks. What they say becomes a screen: a bill, an udhaar
+list, stock, a chart, a reminder, a form. The words are heard by the same voice pipeline as before. A small Decisions
+call only picks which screen; the layout, the type and the sums are drawn by the app.
+
+Built for Scaler × Wispr, India Runs on Voice, by Sahil Bhalerao.
 
 | Link | |
 |---|---|
-| Submission page | https://bolkhata-in.fly.dev |
+| The voice surface | https://bolkhata-in.fly.dev |
 | Deck (web) | https://bolkhata-in.fly.dev/deck |
 | Deck (PowerPoint) | https://bolkhata-in.fly.dev/deck/BolKhata.pptx |
-| Web build of the app | https://bolkhata-in.fly.dev/app |
 | iPhone app | [`ios/`](ios/README.md), install steps below |
 
 | The board and the card | Asks who | Saved, with receipt | A question, answered |
@@ -26,19 +28,18 @@ widely cited industry estimate) within 6.3 crore MSMEs (NSS 73rd round).
 
 | Step | What happens | Built on |
 |---|---|---|
-| Hear | Live streaming speech-to-text in 11 Indian languages, language detected, customer names sent as key terms. Holding the button marks the words as primary; the whole held clip (with 0.6 s before the press) is transcribed again in the language actually heard | Sarvam saaras:v4 realtime + REST |
-| Read | Each sentence becomes structure: intent, who, credit or payment, amount, items, corrections | Gemini 3.5 Flash-Lite (structured output), with the Gemini Decisions API settling the closed choices (yes/no, credit/paid) in parallel |
-| Decide | The app's own deal rules build the card: context carries ("usko 1000 udhaar" knows who), corrections by voice ("Ramesh nahi, Ganesh"), unclear words get "say that again", large amounts and doubles need a spoken "haan" | [`src/session.js`](src/session.js), the same file on iPhone (JavaScriptCore) and web |
-| Show | Top half: the app thinking out loud, as faces, credit/paid buttons and amounts you can tap. Bottom half: the final card, which waits for "haan" or a tap | SwiftUI, Core Haptics (a 3D hold button) |
-| Follow up | Questions answered as pictures (dues, today's totals); WhatsApp reminders and receipts with a UPI pay link | WhatsApp Cloud API, UPI deep links |
+| Hear | Tap the talk button. Live speech-to-text in the Indian languages the app already hears, language detected as you speak. Typing is there when the mic is refused. | The existing voice pipeline (Sarvam, with the on-device recognizer behind it) |
+| Choose | One Gemini Decisions call (`gemini-decision-1`) picks a screen from a fixed list: bill, udhaar, stock, chart, form, reminder, totals, list, note, confirm. It returns no text. Output tokens are 0. | `POST /api/ui` |
+| Count | Names, quantities and amounts are read from the words in code. A line with no price uses the shop rate card (2 kg sugar is ₹44 × 2). A follow-up adds to the open screen. | [`src/screen.js`](src/screen.js) |
+| Show | The whole display is that screen. Bills, lists, stock, charts and forms are drawn by the app, not by a model. On iPhone the same spec is SwiftUI. | [`src/render.js`](src/render.js), [`ios/BolKhata/UI/StudioView.swift`](ios/BolKhata/UI/StudioView.swift) |
 
-The principle: **AI proposes. The shopkeeper decides. The book remembers.** Nothing saves without "haan" or a tap.
+Flash-Lite (`gemini-3.5-flash-lite`) runs only when Decisions answers 429, 404 or 503, and only to pick the same screen fields, with output capped at 64 tokens. The earlier ledger is still at `/khata`.
 
 ## What we built on top of the APIs
 
 - One deal rules engine for every surface, deterministic and tested ([`src/session.js`](src/session.js), [`test/session.test.js`](test/session.test.js)).
 - A live voice server ([`server.js`](server.js)): WebSocket stream to Sarvam, readings for settled partials and every final, press-and-hold segments, a silence gate, a model fallback chain, device logs ([`devlog.js`](devlog.js)).
-- The iPhone app ([`ios/BolKhata`](ios/BolKhata)): hands-free listening with hold-to-talk, the board and the card, voice corrections, context, WhatsApp and UPI, offline voice notes.
+- The iPhone app ([`ios/BolKhata`](ios/BolKhata)): the same full-screen surface, hold to talk, SwiftUI for every screen the spec names.
 - A phone-free "brain check" that runs the spoken test script through live Gemini and the rules ([`scripts/brain-check.mjs`](scripts/brain-check.mjs)), and a simulator voice test that feeds spoken lines straight into the app ([`ios/scripts/voice-qa.sh`](ios/scripts/voice-qa.sh)).
 - Tests: 485 server and rules tests (`npm test`), 335 iOS tests (`bash ios/scripts/ci.sh` on a Mac).
 
@@ -61,8 +62,8 @@ The principle: **AI proposes. The shopkeeper decides. The book remembers.** Noth
 4. Plug in the iPhone with Developer Mode on (Settings › Privacy & Security › Developer Mode) and press Run.
 5. On the iPhone, trust the developer under Settings › General › VPN & Device Management.
 
-Or in one command: `DEVELOPMENT_TEAM=<Team ID> bash ios/install.sh`. Free-team installs last 7 days. Without a Mac, try the web
-build at https://bolkhata-in.fly.dev/app in Safari or Chrome.
+Or in one command: `DEVELOPMENT_TEAM=<Team ID> bash ios/install.sh`. Free-team installs last 7 days. Without a Mac, open
+https://bolkhata-in.fly.dev in Safari or Chrome.
 
 ## Run the server
 
@@ -79,7 +80,7 @@ Keys live in fly.io secrets, never in the repository. Deploys: `fly deploy --rem
 | Path | What |
 |---|---|
 | `ios/` | The iPhone app (SwiftUI, Swift 6, XcodeGen) |
-| `src/` | The shared engine (deal rules, languages, ledger) and the web build |
+| `src/` | The shared engine, and the voice surface (`studio.html`, `src/screen.js`, `src/render.js`) |
 | `server.js`, `devlog.js` | The voice server and device logs |
 | `deck/`, `site/` | The deck (web + PowerPoint) and the submission page |
 | `docs/` | Contracts, project notes, operations |

@@ -611,6 +611,26 @@ final class Server {
             throw error
         }
     }
+
+    /// POST /api/ui. The body is the utterance; the reply is the screen spec. `prior` is the previous spec, so a
+    /// follow-up can edit it. Returns the raw JSON (the spec is inside `spec`).
+    func composeScreen(text: String, lang: String, prior: Data?) async throws -> Data {
+        let said = String(text.split(whereSeparator: \.isWhitespace).joined(separator: " ").prefix(500))
+        guard !said.isEmpty else { throw Failure.badResponse }
+        var body: [String: Any] = ["text": said, "lang": lang]
+        if let prior, let obj = try? JSONSerialization.jsonObject(with: prior) { body["prior"] = obj }
+        var request = URLRequest(url: Self.base.appending(path: "api/ui"), timeoutInterval: 8)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        let (data, http) = try await send(request)
+        switch http.statusCode {
+        case 200: return data
+        case 503: throw Failure.notConfigured
+        default: throw Failure.http(http.statusCode)
+        }
+    }
 }
 
 /// multipart/form-data (RFC 7578) built in memory; the largest part is a ≤2 MB recording.
