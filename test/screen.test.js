@@ -4,7 +4,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { createServer, DECISION_MODEL } from '../server.js';
-import { compose, extractFacts, screenRequest, readScreen, readFallback, fallbackRequest, cleanScreen, UI_FALLBACK_MODEL, UI_FALLBACK_TOKENS } from '../src/screen.js';
+import { compose, extractFacts, screenRequest, readScreen, readFallback, fallbackRequest, cleanScreen, applyBook, UI_FALLBACK_MODEL, UI_FALLBACK_TOKENS } from '../src/screen.js';
+import { freshState, balanceOf } from '../src/ledger.js';
 
 const listen = (s) => new Promise((r) => s.listen(0, () => r(`http://127.0.0.1:${s.address().port}`)));
 
@@ -58,6 +59,48 @@ test('a follow-up adds a line instead of replacing the bill', () => {
 test('a said price wins over the rate card', () => {
   const facts = extractFacts('2 kg sugar 100 rupees', 'en');
   assert.equal(facts.lines[0].amount, 100);
+});
+
+test('the words pick the language, ahead of the page default', () => {
+  const spec = compose({ text: 'आजची विक्री दाखव', lang: 'hi' });
+  assert.equal(spec.lang, 'mr');
+  assert.equal(spec.labels.total, 'एकूण');
+  assert.equal(spec.screen, 'totals');
+});
+
+test('a reminder keeps the task, the person and tomorrow at 9', () => {
+  const decision = { screen: 'note', screenProb: 0.92, tone: 'paper', chart: 'none', period: null, refine: 0.1 };
+  const spec = compose({ text: 'remind me to call the milk supplier tomorrow at 9', lang: 'en', decision });
+  assert.equal(spec.screen, 'remind');
+  assert.match(spec.note, /milk supplier/i);
+  assert.match(spec.remind.who, /milk supplier/i);
+  assert.equal(spec.remind.when, 'Tomorrow 9:00');
+  assert.equal(spec.remind.amount, null);
+  const hi = compose({ text: 'रमेश को कल 9 बजे याद दिलाओ', lang: 'en' });
+  assert.equal(hi.lang, 'hi');
+  assert.equal(hi.screen, 'remind');
+  assert.match(hi.remind.who, /रमेश/);
+  assert.equal(hi.remind.when, 'कल 9:00');
+  const mr = compose({ text: 'उद्या सकाळी 9 वाजता दूधवाल्याला फोन करायची आठवण', lang: 'hi' });
+  assert.equal(mr.lang, 'mr');
+  assert.equal(mr.screen, 'remind');
+  assert.match(mr.remind.when, /उद्या 9:00/);
+  assert.match(mr.note, /दूध/);
+});
+
+test('udhaar and sales read the book on the client', () => {
+  const book = freshState(new Date('2026-12-16T15:00:00').getTime());
+  book.customers.push({ id: 'c8', no: 8, name: 'Sita More', nameDev: 'सीता मोरे', lang: 'mr', phone: '' });
+  book.entries.push({ id: 'seed-sita', customerId: 'c8', type: 'credit', amount: 450, items: [], note: '', raw: '', at: '2026-12-14T11:00:00.000Z', cat: 'other' });
+  const spec = applyBook(compose({ text: 'Ramesh aur Sita ka udhaar dikhao', lang: 'hi' }), book);
+  assert.equal(spec.screen, 'udhaar');
+  const byName = Object.fromEntries(spec.rows.map((r) => [r.name, r.amount]));
+  assert.equal(byName.Ramesh, balanceOf(book.entries, 'c1'));
+  assert.equal(byName.Sita, 450);
+  const sales = applyBook(compose({ text: 'aaj ki bikri dikhao', lang: 'hi' }), book);
+  assert.equal(sales.screen, 'totals');
+  assert.equal(sales.rows[0].amount, 45);
+  assert.ok(sales.rows.every((r) => typeof r.amount === 'number'));
 });
 
 test('the Decisions rubric stays small and the fallback cannot write a design', () => {

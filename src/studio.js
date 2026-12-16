@@ -3,7 +3,20 @@ import { st, save } from './store.js';
 import { isLang } from './langs.js';
 import { initVoice, startContinuous, pauseContinuous, resumeContinuous, listeningState, restartIn } from './voice.js';
 import { mount } from './render.js';
-import { copyOf } from './screen.js';
+import { applyBook, copyOf } from './screen.js';
+
+const SEED_IDS = new Set(['c1', 'c2', 'c3', 'c4', 'c5', 'c6', 'c7']);
+function ensureDemo() {
+  if (!st.customers.length || !st.customers.every((c) => SEED_IDS.has(c.id))) return;
+  if (!st.entries.every((e) => String(e.id).startsWith('seed'))) return;
+  if (st.customers.some((c) => /^sita\b/i.test(c.name) || (c.nameDev || '').includes('सीता'))) return;
+  st.customers.push({ id: 'c8', no: 8, name: 'Sita More', nameDev: 'सीता मोरे', lang: 'mr', phone: '9800000008' });
+  const at = new Date();
+  at.setHours(Math.min(11, at.getHours()), 0, 0, 0);
+  st.entries.push({ id: 'seed-sita', customerId: 'c8', type: 'credit', amount: 450, items: [], note: '', raw: '', at: at.toISOString(), cat: 'other' });
+  save();
+}
+ensureDemo();
 
 const $ = (id) => document.getElementById(id);
 const stage = $('stage');
@@ -46,11 +59,12 @@ async function ask(text, lang) {
     });
     const body = await res.json().catch(() => null);
     if (!res.ok || !body?.spec) { heard.textContent = body?.error || '…'; return; }
-    prior = body.spec;
+    const spec = applyBook(body.spec, { customers: st.customers, entries: st.entries });
+    prior = spec;
     const idle = $('idle');
     if (idle) idle.remove();
-    view.show(body.spec);
-    if (isLang(body.spec.lang)) document.documentElement.lang = body.spec.lang;
+    view.show(spec);
+    if (isLang(spec.lang)) setLang(spec.lang);
   } catch {
     heard.textContent = '…';
   } finally { busy = false; }

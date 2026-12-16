@@ -19,5 +19,12 @@ test('sw.js is served with a content-hash cache name, stable between requests', 
     assert.equal(a.headers.get('cache-control'), 'no-cache');
     const etag = a.headers.get('etag');
     assert.equal((await fetch(`${base}/sw.js`, { headers: { 'if-none-match': etag } })).status, 304);
+    const shell = [...readFileSync(new URL('../sw.js', import.meta.url), 'utf8').match(/const SHELL = \[([\s\S]*?)\];/)[1].matchAll(/'([^']+)'/g)].map((m) => m[1]);
+    for (const f of shell) {
+      const path = f === './' ? '/' : '/' + f.replace(/^\.\//, '');
+      const res = await fetch(base + path);
+      assert.equal(res.status, 200, `${path} is in the app shell, so the server has to serve it or install never finishes`);
+      await res.arrayBuffer();
+    }
   } finally { srv.close(); }
 });

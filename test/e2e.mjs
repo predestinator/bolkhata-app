@@ -16,7 +16,8 @@ import path from 'node:path';
 
 const PORT = process.env.PORT || 8099;
 const URL = process.env.URL || `http://localhost:${PORT}/khata`;
-const CHROME = process.env.CHROME || (process.platform === 'win32' ? 'C:/Program Files/Google/Chrome/Application/chrome.exe' : '/usr/bin/google-chrome');
+const CHROME = [process.env.CHROME, process.platform === 'win32' ? 'C:/Program Files/Google/Chrome/Application/chrome.exe' : '', '/usr/bin/google-chrome', '/usr/local/bin/google-chrome'].find((p) => p && fs.existsSync(p));
+if (!CHROME) throw new Error('Chrome not found. Set CHROME to the browser path.');
 const shots = process.argv.includes('--shots') ? process.argv[process.argv.indexOf('--shots') + 1] : null;
 const srv = process.env.URL ? null : spawn(process.execPath, ['server.js'], { env: { ...process.env, PORT: String(PORT), WISPR_API_KEY: '', SARVAM_API_KEY: '', GEMINI_API_KEY: '', WHATSAPP_TOKEN: '', WHATSAPP_PHONE_NUMBER_ID: '', WHATSAPP_WABA_ID: '', WHATSAPP_VERIFY_TOKEN: '', WHATSAPP_APP_SECRET: '' }, stdio: 'ignore' });
 await new Promise((r) => setTimeout(r, 700));
@@ -31,6 +32,8 @@ const silence = path.join(os.tmpdir(), 'bolkhata-e2e-silence.wav');
 }
 
 const FAKES = () => {
+  // The ledger's everyday home is the board. This run checks the two-half home the rest of the file drives.
+  window.__splitHome = true;
   window.__recs = [];
   class FakeSR {
     constructor() { this.processLocally = false; this.phrases = []; window.__recs.push(this); }
@@ -624,7 +627,7 @@ try {
     try {
       const UPI = await import('../src/upi.js'), QR = await import('../src/qr.js');
       const pay = { vpa: 'shreeganesh@upi', payee: 'Shree Ganesh Kirana', amount: 1240.5 };
-      await pp.goto(UPI.payLink({ ...pay, lang: 'hi', base: URL })); await pp.waitForSelector('#pay[data-state=ok]');
+      await pp.goto(UPI.payLink({ ...pay, lang: 'hi', base: new U(URL).origin })); await pp.waitForSelector('#pay[data-state=ok]');
       const deep = UPI.upiLink(pay);
       assert.equal(await pp.getAttribute('#payBtn', 'href'), deep, 'the button opens the UPI deep link');
       assert.equal(await pp.textContent('#payAmt'), '₹1,240.50');

@@ -247,7 +247,7 @@ function render() {
   else if (r.name === 'register') { draft ||= blankReg(); SPLIT.stopCountdown(); v.innerHTML = viewRegister(draft, pending?.kind === 'register'); }
   else { view = 'home'; }
   // Home is the board (src/board.js, as on iOS): two halves and the talk button, wired to the session and the live stream.
-  if (view === 'home' && !ob) BOARD.mount(v, boardDeps); else { BOARD.unmount(); if (view === 'home') v.innerHTML = viewHome(); }
+  if (view === 'home' && !ob && !globalThis.__splitHome) BOARD.mount(v, boardDeps); else { BOARD.unmount(); if (view === 'home') v.innerHTML = viewHome(); }
   document.body.dataset.view = view;
   document.body.dataset.biz = isRestaurant() ? 'restaurant' : 'kirana';
   if (view === 'home') { stageShow(false); if (!BOARD.active()) { repaintCard(); SPLIT.mount(); LIVE.renderRail(true); } }

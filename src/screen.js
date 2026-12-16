@@ -6,6 +6,7 @@ import { lookupNumberWord, softNumber, combine } from './numbers.js';
 import { looseKey } from './translit.js';
 import { isLang } from './langs.js';
 import { UNITS, ITEMS } from './lexicon.js';
+import { balanceOf, dues, displayName, periodRange, totals } from './ledger.js';
 
 export const SCREENS = ['bill', 'udhaar', 'stock', 'chart', 'form', 'remind', 'totals', 'list', 'note', 'confirm'];
 export const TONES = ['paper', 'due', 'paid', 'alert'];
@@ -73,7 +74,7 @@ const STOP = new Set(`  show me my please make this with on in at is are was wha
   haan nahi ho aaj aajcha hisaab hishob kitna kiti naam name number no litre liter kilo kg packet piece bottle
   ko ka ki ke ne se par mein me yaad dilao dilana bhejo pathva पाठवा भेजो याद दिलाओ दिलाना
   बनाओ दिखाओ दिखा दो लिखो बोलो आज का की के को ने में से पर है हैं या तो भी ये वो एक
-  दाखवा सांगा लिहा आजचा आहे नाही काय`.split(/\s+/).map(looseKey));
+  दाखवा सांगा लिहा आजचा आहे नाही काय dikhao dikha dikhava dakhav bikri vikri`.split(/\s+/).map(looseKey));
 
 const round = (n) => Math.round(n * 100) / 100;
 const clip = (s, n = UI_CAPS.name) => String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, n);
@@ -135,7 +136,7 @@ function readNumbers(tokens) {
  */
 export function extractFacts(text, langHint) {
   const tokens = tokenize(text);
-  const lang = isLang(langHint) ? langHint : detectLang(text, tokens, 'hi');
+  const lang = detectLang(text, tokens, isLang(langHint) ? langHint : 'hi');
   const numbers = readNumbers(tokens);
   const used = new Set();
   for (const n of numbers) for (let i = n.from; i < n.to; i++) used.add(i);
@@ -252,7 +253,7 @@ const SCREEN_HINTS = [
   ['form', ['form', 'फॉर्म', 'फॉर्म']],
   ['bill', ['bill', 'invoice', 'receipt', 'बिल', 'रसीद', 'बिल']],
   ['udhaar', ['udhaar', 'udhar', 'बाकी', 'उधार', 'उधारी', 'dues', 'khata', 'खाता']],
-  ['totals', ['total', 'totals', 'hisaab', 'हिसाब', 'हिशोब', 'sales', 'बिक्री', 'विक्री']],
+  ['totals', ['total', 'totals', 'hisaab', 'हिसाब', 'हिशोब', 'sales', 'बिक्री', 'विक्री', 'bikri', 'vikri']],
   ['list', ['list', 'सूची', 'यादी']],
   ['confirm', ['confirm', 'save', 'सेव']],
   ['note', ['note', 'नोट']],
@@ -267,6 +268,68 @@ export function guessScreen(text, facts) {
   if (facts?.people?.length) return 'udhaar';
   if (facts?.amounts?.length) return 'totals';
   return 'note';
+}
+
+const FRAME = new Set(`remind reminder me to please yaad dilao dilana aathvan aathva aathavane karo kara kar
+  ko ka ki ke ne याद दिलाओ दिलाना आठवण आठवा आठवणे स्मरण मुझे मला को की कि करो करा`.split(/\s+/).map(looseKey));
+const CALL = new Set(['call', 'phone', 'fon', 'कॉल', 'फोन', 'बोलवा', 'बोलावा'].map(looseKey));
+const ART = new Set(['the', 'a', 'an'].map(looseKey));
+const TOMORROW = new Set(['tomorrow', 'kal', 'कल', 'udya', 'udyaa', 'उद्या'].map(looseKey));
+const TODAYW = new Set(['today', 'aaj', 'आज', 'aajcha', 'aajchi', 'aajche', 'आजचा', 'आजची', 'आजचे'].map(looseKey));
+const TIMECUE = new Set(`at baje baje vajta vajtaam am pm oclock subah shaam sakali sandhyakali raat morning evening night
+  वाजता वाजे सकाळी संध्याकाळी रात्री सुबह शाम बजे`.split(/\s+/).map(looseKey));
+const PM = new Set(['pm', 'shaam', 'evening', 'night', 'raat', 'sandhyakali', 'संध्याकाळी', 'रात्री', 'शाम'].map(looseKey));
+const WHEN_DAY = { tomorrow: { hi: 'कल', mr: 'उद्या', en: 'Tomorrow' }, today: { hi: 'आज', mr: 'आज', en: 'Today' } };
+
+function clockIn(tokens) {
+  const idx = new Set();
+  let hour = null, min = 0;
+  for (let i = 0; i < tokens.length; i++) {
+    const raw = tokens[i];
+    const word = lookupNumberWord(raw);
+    const asNum = word?.kind === 'num' ? word.value : softNumber(raw);
+    const h = asNum != null && asNum <= 23 && asNum >= 0 && Number.isInteger(asNum) ? asNum : null;
+    if (h == null) continue;
+    const prev = looseKey(tokens[i - 1] || '');
+    const next = looseKey(tokens[i + 1] || '');
+    if (!TIMECUE.has(prev) && !TIMECUE.has(next)) continue;
+    if (next && MONEY.has(next)) continue;
+    hour = h; min = 0; idx.add(i);
+    if (TIMECUE.has(prev)) idx.add(i - 1);
+    if (TIMECUE.has(next)) idx.add(i + 1);
+    const minute = tokens[i + 1];
+    if (minute && /^\d{2}$/.test(minute) && Number(minute) < 60 && !TIMECUE.has(next)) { min = Number(minute); idx.add(i + 1); }
+    if ((PM.has(prev) || PM.has(next)) && hour < 12) hour += 12;
+  }
+  return hour == null ? { idx, clock: null } : { idx, clock: { hour, min } };
+}
+
+/** Task, person, day and clock taken from a reminder. The time number is not treated as money. */
+export function parseReminder(text, lang) {
+  const tokens = tokenize(text);
+  const L = isLang(lang) && COPY[lang] ? lang : 'en';
+  const { idx, clock } = clockIn(tokens);
+  let day = null;
+  tokens.forEach((t, i) => {
+    const k = looseKey(t);
+    if (TOMORROW.has(k)) { day = 'tomorrow'; idx.add(i); }
+    else if (!day && TODAYW.has(k)) { day = 'today'; idx.add(i); }
+  });
+  const words = tokens.filter((t, i) => !idx.has(i) && !FRAME.has(looseKey(t)) && !MONEY.has(looseKey(t)));
+  const callAt = words.findIndex((w) => CALL.has(looseKey(w)));
+  const rest = (callAt >= 0 ? words.filter((_, i) => i !== callAt) : words).filter((w) => !ART.has(looseKey(w)) && lookupNumberWord(w) == null && softNumber(w) == null);
+  const who = rest.join(' ');
+  let task = '';
+  if (callAt >= 0) {
+    const spoken = (callAt >= 0 ? words.filter((_, i) => i !== callAt) : words).filter((w) => lookupNumberWord(w) == null && softNumber(w) == null);
+    const call = L === 'hi' ? 'कॉल' : L === 'mr' ? 'फोन' : 'Call';
+    task = `${call} ${spoken.join(' ')}`.trim();
+  } else task = words.filter((w) => lookupNumberWord(w) == null && softNumber(w) == null).map((w) => (L === 'en' ? titleWord(w) : w)).join(' ');
+  const numbers = readNumbers(tokens).filter((n) => !n.unit && !idx.has(n.from) && !FRAME.has(looseKey(tokens[n.from] || '')) && n.value >= 1 && n.value !== clock?.hour);
+  const amount = numbers.length ? numbers[numbers.length - 1].value : null;
+  const dayWord = day ? WHEN_DAY[day][L] : '';
+  const clockWord = clock ? `${clock.hour}:${String(clock.min).padStart(2, '0')}` : '';
+  return { task: task.replace(/\s+/g, ' ').trim(), who: who.replace(/\s+/g, ' ').trim(), amount, when: [dayWord, clockWord].filter(Boolean).join(' ') };
 }
 
 function sumAmounts(rows) {
@@ -293,8 +356,10 @@ export function compose({ text, lang, decision = null, prior = null }) {
   const facts = extractFacts(text, lang);
   const L = facts.lang;
   const c = copyOf(L);
-  let screen = decision?.screen && SCREENS.includes(decision.screen) ? decision.screen : guessScreen(text, facts);
-  if (decision && decision.screenProb != null && decision.screenProb < 0.45) screen = guessScreen(text, facts);
+  const hinted = guessScreen(text, facts);
+  let screen = decision?.screen && SCREENS.includes(decision.screen) ? decision.screen : hinted;
+  if (decision && decision.screenProb != null && decision.screenProb < 0.45) screen = hinted;
+  if (hinted === 'remind') screen = 'remind';
   const tone = decision?.tone && TONES.includes(decision.tone) ? decision.tone : (screen === 'udhaar' || screen === 'remind' ? 'due' : screen === 'stock' ? 'paper' : 'paper');
   const period = decision?.period || facts.period || null;
   const refine = (decision?.refine >= 0.6 || (!decision && facts.adding)) && prior && prior.screen === screen;
@@ -339,12 +404,15 @@ export function compose({ text, lang, decision = null, prior = null }) {
     const shape = decision?.chart === 'line' ? 'line' : 'bar';
     spec.chart = shape;
   } else if (screen === 'remind') {
-    const who = facts.people[0]?.name || prior?.remind?.who || '';
-    const amount = facts.people[0]?.amount ?? facts.amounts[0] ?? prior?.remind?.amount ?? null;
-    spec.remind = { who: clip(who), amount, when: period ? c[period] : c.today };
+    const r = parseReminder(text, L);
+    const who = r.who || prior?.remind?.who || '';
+    const amount = r.amount ?? prior?.remind?.amount ?? null;
+    const when = r.when || prior?.remind?.when || '';
+    spec.remind = { who: clip(who), amount, when: clip(when, 32) };
+    spec.note = r.task ? clip(r.task, 80) : null;
     spec.title = c.remind;
-    spec.subtitle = who;
-    spec.actions = [{ id: 'send', label: c.send }];
+    spec.subtitle = when;
+    spec.actions = [{ id: amount != null ? 'send' : 'save', label: amount != null ? c.send : c.save }];
     spec.tone = 'due';
   } else if (screen === 'form') {
     spec.fields = [
@@ -490,6 +558,72 @@ export function clipPrior(v) {
   }).filter(Boolean).slice(0, UI_CAPS.points) : [];
   const remind = v.remind && typeof v.remind === 'object' ? { who: clip(v.remind.who), amount: Number.isFinite(Number(v.remind.amount)) ? Number(v.remind.amount) : null, when: clip(v.remind.when, 24) } : null;
   return { screen: v.screen, title: clip(v.title, 48), rows, points, remind };
+}
+
+function roundMoney(n) { return Math.round(n * 100) / 100; }
+
+function matchCustomer(said, customers) {
+  const want = looseKey(said);
+  if (!want || want.length < 2) return null;
+  let loose = null;
+  for (const c of customers) {
+    for (const raw of [c.name, c.nameDev].filter(Boolean)) {
+      const parts = String(raw).split(/\s+/).filter(Boolean);
+      const keys = [looseKey(raw), ...parts.map(looseKey)];
+      if (keys.some((k) => k === want)) return c;
+      if (!loose && keys.some((k) => k.startsWith(want) || want.startsWith(k))) loose = c;
+    }
+  }
+  return loose;
+}
+
+/**
+ * Fills udhaar rows and sales totals from the shop's own book. The model never sees the ledger.
+ * Spoken rows that name a customer take that customer's balance. A sales screen with no spoken
+ * numbers takes credit for today, the week and the month, or the last seven days.
+ */
+export function applyBook(spec, book) {
+  if (!spec || !book) return spec;
+  const customers = Array.isArray(book.customers) ? book.customers : [];
+  const entries = Array.isArray(book.entries) ? book.entries : [];
+  if (!customers.length && !entries.length) return spec;
+  const now = book.now ? new Date(book.now) : new Date();
+  if (spec.screen === 'udhaar' || spec.screen === 'list') {
+    if (!spec.rows.length) {
+      spec.rows = dues(customers, entries).slice(0, UI_CAPS.rows).map(({ c, bal }) => ({
+        name: displayName(c, spec.lang), qty: null, unit: null, rate: null, amount: roundMoney(bal), meta: null, low: false, mark: null,
+      }));
+    } else {
+      for (const row of spec.rows) {
+        const c = matchCustomer(row.name, customers);
+        if (c) row.amount = roundMoney(balanceOf(entries, c.id));
+      }
+    }
+    spec.total = sumAmounts(spec.rows.filter((r) => r.mark !== 'paid'));
+    if (spec.rows.length) spec.empty = null;
+  } else if (spec.screen === 'totals' && entries.length) {
+    const order = ['today', 'week', 'month'];
+    order.forEach((kind, i) => {
+      if (!spec.rows[i]) return;
+      const { from, to } = periodRange(kind, now);
+      spec.rows[i].amount = roundMoney(totals(entries, from, to).credit);
+    });
+    const asked = order.find((kind) => copyOf(spec.lang)[kind] === spec.subtitle) || 'today';
+    const idx = order.indexOf(asked);
+    spec.total = spec.rows[idx]?.amount ?? spec.rows[0]?.amount ?? null;
+  } else if (spec.screen === 'chart' && !spec.points.length && entries.length) {
+    const names = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+    const points = [];
+    for (let d = 6; d >= 0; d--) {
+      const day = new Date(now); day.setHours(0, 0, 0, 0); day.setDate(day.getDate() - d);
+      const to = new Date(day.getTime() + 864e5);
+      points.push({ label: names[day.getDay()], value: roundMoney(totals(entries, day, to).credit) });
+    }
+    spec.points = points;
+    spec.total = roundMoney(points.reduce((a, p) => a + p.value, 0));
+    spec.empty = null;
+  }
+  return spec;
 }
 
 /** Checks a POST /api/ui body. */

@@ -193,9 +193,9 @@ function remind(spec) {
   const sheet = el('article', 'sheet remind');
   sheet.append(head(spec));
   const card = el('div', 'note-card');
-  card.append(el('p', 'note-who', spec.remind?.who || '—'));
-  card.append(el('p', 'note-amt', rupee(spec.remind?.amount)));
-  card.append(el('p', 'note-when', spec.remind?.when || ''));
+  card.append(el('p', 'note-who', spec.note || spec.remind?.who || '—'));
+  if (spec.remind?.amount != null) card.append(el('p', 'note-amt', rupee(spec.remind.amount)));
+  if (spec.remind?.when) card.append(el('p', 'note-when', spec.remind.when));
   sheet.append(card);
   sheet.append(actions(spec));
   return sheet;

@@ -1,4 +1,5 @@
 import Observation
+import SwiftData
 import SwiftUI
 
 /// The screen the server returns. Decisions picks which one; this view only draws it.
@@ -38,6 +39,15 @@ struct StudioSpec: Decodable, Equatable {
             low = (try? c.decode(Bool.self, forKey: .low)) ?? false
             mark = try? c.decode(String.self, forKey: .mark)
         }
+        init(name: String, amount: Double?) {
+            self.name = name
+            self.qty = nil
+            self.unit = nil
+            self.rate = nil
+            self.amount = amount
+            self.low = false
+            self.mark = nil
+        }
     }
     struct Point: Decodable, Equatable {
         var label: String
@@ -47,6 +57,10 @@ struct StudioSpec: Decodable, Equatable {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             label = (try? c.decode(String.self, forKey: .label)) ?? ""
             value = (try? c.decode(Double.self, forKey: .value)) ?? 0
+        }
+        init(label: String, value: Double) {
+            self.label = label
+            self.value = value
         }
     }
     struct Field: Decodable, Equatable, Identifiable {
@@ -123,6 +137,8 @@ final class StudioModel {
     private let speech = SpeechService()
     private let server = Server()
     private var turn = 0
+    private var container: ModelContainer?
+    private var ledger: Ledger?
 
     var idle: String { lang == .mr ? "बोला" : lang == .en ? "Speak" : "बोलो" }
 
@@ -200,13 +216,104 @@ final class StudioModel {
             guard let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let specObj = obj["spec"],
                   let specData = try? JSONSerialization.data(withJSONObject: specObj),
-                  let decoded = try? JSONDecoder().decode(StudioSpec.self, from: specData)
+                  var decoded = try? JSONDecoder().decode(StudioSpec.self, from: specData)
             else { return }
+            fill(&decoded)
             spec = decoded
             if let next = Lang(rawValue: decoded.lang) { lang = next }
         } catch {
             heard = text
         }
+    }
+
+    func openBook() {
+        if ledger != nil { return }
+        do {
+            let schema = bolKhataSchema()
+            let box = try ModelContainer(for: schema, configurations: ModelConfiguration(schema: schema))
+            container = box
+            let book = Ledger(context: box.mainContext)
+            if book.customers().isEmpty, let engine = try? Engine() { book.seedDemo(engine: engine) }
+            ensureSita(book)
+            ledger = book
+        } catch {
+            ledger = nil
+        }
+    }
+
+    private func ensureSita(_ book: Ledger) {
+        let people = book.customers()
+        let seeded = !people.isEmpty && people.allSatisfy { person in
+            let s = person.id
+            return s.hasPrefix("c") && s.count <= 3 && s.dropFirst().allSatisfy(\.isNumber)
+        }
+        let hasSita = people.contains { $0.name.lowercased().hasPrefix("sita") || ($0.nameDev ?? "").contains("सीता") }
+        guard seeded, !hasSita, let c = try? book.addCustomer(name: "Sita More", nameDev: "सीता मोरे", phone: "9800000008", lang: .mr) else { return }
+        book.addEntry(customer: c, kind: .credit, amount: 450, items: [], note: "", raw: "", cat: "other")
+    }
+
+    private func fill(_ spec: inout StudioSpec) {
+        guard let ledger else { return }
+        let people = ledger.customers()
+        let now = Date()
+        if spec.screen == "udhaar" || spec.screen == "list" {
+            if spec.rows.isEmpty {
+                spec.rows = ledger.dues().prefix(12).map { pair in
+                    StudioSpec.Row(name: pair.0.displayName(Lang(rawValue: spec.lang) ?? lang), amount: (pair.1 * 100).rounded() / 100)
+                }
+            } else {
+                for i in spec.rows.indices {
+                    if let c = match(spec.rows[i].name, people) { spec.rows[i].amount = (c.balance * 100).rounded() / 100 }
+                }
+            }
+            let nums = spec.rows.filter { $0.mark != "paid" }.compactMap(\.amount)
+            spec.total = nums.isEmpty ? nil : (nums.reduce(0, +) * 100).rounded() / 100
+        } else if spec.screen == "totals", !ledger.entries().isEmpty {
+            let asked = spec.rows.firstIndex { $0.amount != nil } ?? 0
+            for (i, kind) in ["today", "week", "month"].enumerated() where spec.rows.indices.contains(i) {
+                let span = span(kind, now)
+                spec.rows[i].amount = (ledger.totals(from: span.0, to: span.1).credit * 100).rounded() / 100
+            }
+            spec.total = spec.rows.indices.contains(asked) ? spec.rows[asked].amount : spec.rows.first?.amount
+        } else if spec.screen == "chart", spec.points.isEmpty, !ledger.entries().isEmpty {
+            let names = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+            let cal = Calendar.current
+            var points: [StudioSpec.Point] = []
+            for d in stride(from: 6, through: 0, by: -1) {
+                let day = cal.startOfDay(for: cal.date(byAdding: .day, value: -d, to: now) ?? now)
+                let to = cal.date(byAdding: .day, value: 1, to: day) ?? day
+                let credit = ledger.totals(from: day, to: to).credit
+                let idx = cal.component(.weekday, from: day) - 1
+                points.append(StudioSpec.Point(label: names[idx], value: (credit * 100).rounded() / 100))
+            }
+            spec.points = points
+            spec.total = (points.map(\.value).reduce(0, +) * 100).rounded() / 100
+        }
+    }
+
+    private func match(_ said: String, _ people: [Customer]) -> Customer? {
+        let want = said.split(whereSeparator: \.isWhitespace).first.map { $0.lowercased() } ?? said.lowercased()
+        guard want.count >= 2 else { return nil }
+        return people.first { c in
+            let names = [c.name, c.nameDev ?? ""].flatMap { $0.split(whereSeparator: \.isWhitespace).map { String($0).lowercased() } }
+            return names.contains(want) || names.contains { $0.hasPrefix(want) || want.hasPrefix($0) }
+        }
+    }
+
+    private func span(_ kind: String, _ now: Date) -> (Date, Date) {
+        let cal = Calendar.current
+        let start = cal.startOfDay(for: now)
+        if kind == "week" {
+            let weekday = cal.component(.weekday, from: start)
+            let from = cal.date(byAdding: .day, value: -((weekday + 5) % 7), to: start) ?? start
+            return (from, cal.date(byAdding: .day, value: 7, to: from) ?? from)
+        }
+        if kind == "month" {
+            let parts = cal.dateComponents([.year, .month], from: start)
+            let from = cal.date(from: parts) ?? start
+            return (from, cal.date(byAdding: .month, value: 1, to: from) ?? from)
+        }
+        return (start, cal.date(byAdding: .day, value: 1, to: start) ?? start)
     }
 
     private func priorJSON() -> Data? {
@@ -255,7 +362,10 @@ struct StudioView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Theme.background.ignoresSafeArea())
-        .onAppear { RemoteLog.launch(business: "studio", lang: model.lang.rawValue, demo: nil) }
+        .onAppear {
+            model.openBook()
+            RemoteLog.launch(business: "studio", lang: model.lang.rawValue, demo: nil)
+        }
     }
 
     private var talk: some View {
@@ -497,8 +607,10 @@ private struct StudioScreen: View {
 
     private var reminder: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(verbatim: spec.remind?.who ?? "—").font(.title.weight(.semibold))
-            Text(verbatim: rupee(spec.remind?.amount)).font(.system(size: 42, weight: .semibold)).monospacedDigit()
+            Text(verbatim: spec.note ?? spec.remind?.who ?? "—").font(.title.weight(.semibold))
+            if let amount = spec.remind?.amount {
+                Text(verbatim: rupee(amount)).font(.system(size: 42, weight: .semibold)).monospacedDigit()
+            }
             Text(verbatim: spec.remind?.when ?? "").foregroundStyle(Theme.inkSoft)
             actionRow
         }
