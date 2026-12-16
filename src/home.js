@@ -5,7 +5,7 @@
 import { st, save } from './store.js';
 import { isLang } from './langs.js';
 import { initVoice, startContinuous, pauseContinuous, resumeContinuous, listeningState, restartIn } from './voice.js';
-import { isYes, isNo } from './blocks.js';
+import { isNo } from './blocks.js';
 import { makeCustomer } from './ledger.js';
 import { ICONS } from './icons.js';
 
@@ -340,14 +340,21 @@ const noteCard = (text) => ({
   title: text.length > 60 ? text.slice(0, 57) + '…' : text, subtitle: 'Saved as a note', icon: 'note',
   fields: [], options: [], pick: 0, total: null, action: { label: 'Keep', confirm: 'tap' }, session: null,
 });
-const CONFIRM_WORDS = /(^|\s)(book\s*kar(o|\s*do)|confirm|kar\s*do|बुक\s*करो|कर\s*दो)(\s|$)/i;
+// A line confirms the waiting card only when every word in it is a yes or a filler ("haan", "ok book karo", "हाँ कर दो"). A
+// line with anything else in it ("sedan kar do", "Bhopal tak") is a follow-up that changes the card, not a yes.
+const CONFIRM_ONLY = new Set(('haan han ha haa yes yeah yep ok okay okk theek thik sahi hai haina ji please pls book karo kar do '
+  + 'confirm done chalo chal bas lo le kardo karna kijiye करो कर दो बुक हाँ हां हा ठीक सही है जी चलो बस हो होय').split(' '));
+const onlyConfirm = (line) => {
+  const words = line.toLowerCase().replace(/[.,!?।]/g, ' ').split(/\s+/).filter(Boolean);
+  return words.length > 0 && words.every((w) => CONFIRM_ONLY.has(w)) && words.some((w) => !['hai', 'है', 'ji', 'जी', 'please', 'pls'].includes(w));
+};
 
 async function ask(text, lang) {
   const line = String(text || '').replace(/\s+/g, ' ').trim();
   if (!line || busy) return;
   heard.textContent = line;
   const short = line.split(' ').length <= 4;
-  if (pending && short && (isYes(line) || CONFIRM_WORDS.test(line))) { confirmCard(); return; }
+  if (pending && short && onlyConfirm(line)) { confirmCard(); return; }
   if (pending && short && isNo(line)) { dismiss(); return; }
   busy = true;
   const prior = card ? { kind: card.kind, ...(card.slots ? { slots: card.slots } : {}) } : undefined;

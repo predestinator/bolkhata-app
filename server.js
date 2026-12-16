@@ -2054,7 +2054,7 @@ export function createServer({ key = process.env.WISPR_API_KEY || '', wisprUrl =
    */
   async function cardFromModel(q) {
     const tokens = { in: 0, out: 0 };
-    const local = localUnderstand(q.text, q.lang);
+    const local = localUnderstand(q.text, null);
     let kind = null, slots = null, source = 'local';
     if (geminiKey) {
       const [d, l] = await Promise.allSettled([
@@ -2077,7 +2077,7 @@ export function createServer({ key = process.env.WISPR_API_KEY || '', wisprUrl =
     if (!kind) kind = local.kind === 'note' && q.prior ? q.prior.kind : local.kind;
     if (!slots) slots = local.slots;
     const merged = q.prior?.kind === kind ? mergePrior(q.prior, kind, slots) : cleanSlots(slots);
-    const card = buildCard(kind, merged, { text: q.text, lang: q.lang || merged.lang, now: now() });
+    const card = buildCard(kind, merged, { text: q.text, lang: merged.lang || q.lang, now: now() });
     return { card, source, tokens };
   }
 

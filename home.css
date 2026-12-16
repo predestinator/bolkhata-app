@@ -200,6 +200,11 @@ button { cursor: pointer; }
 .pill.done .pt { color: var(--ok); }
 .pill.done .bar-p i { background: var(--ok); }
 .pill.dragging { animation: none; z-index: 20; box-shadow: var(--rim), 0 24px 50px rgba(60, 30, 10, .28); transition: none; }
+.dock .pill { background: color-mix(in srgb, var(--accent) 88%, transparent); color: #fff; border-color: color-mix(in srgb, var(--accent) 60%, white);
+  box-shadow: var(--rim), 0 10px 28px rgba(60, 30, 10, .30); }
+.dock .pill .pi { color: #fff; }
+.dock .pill .bar-p { background: rgba(255, 255, 255, .35); }
+.dock .pill .bar-p i { background: #fff; }
 .dock .pill { width: 52px; padding: 12px 0; border-radius: 999px; grid-template-columns: 1fr; justify-items: center; gap: 10px; }
 .dock .pill .pi { grid-row: auto; }
 .dock .pill .pt { display: none; }
