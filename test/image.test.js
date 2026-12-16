@@ -44,7 +44,8 @@ test('every page the server routes to is copied into the image', () => {
   const at = server.lastIndexOf('const page =');
   const route = server.slice(at, at + 600);
   const pages = [...route.matchAll(/'([^']+\.html)'/g)].map((m) => m[1]);
-  assert.ok(pages.includes('studio.html'), 'the voice surface route should name studio.html');
+  assert.ok(pages.includes('home.html'), 'the home route should name home.html');
+  assert.ok(pages.includes('studio.html'), 'the /studio route should name studio.html');
   const need = new Set(pages);
   for (const page of pages) {
     const html = readFileSync(path.join(ROOT, page), 'utf8');
