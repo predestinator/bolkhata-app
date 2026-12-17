@@ -597,7 +597,7 @@ try {
   assert.match(await page.textContent('#remText'), /नमस्कार रमेश पाटील/);
   assert.match(await page.textContent('#upiLink'), new RegExp(`^upi://pay\\?pa=shreeganesh%40upi&pn=Shree%20Ganesh%20Kirana&am=${rb}\\.00`));
   // the text carries the https pay page in Ramesh's language: WhatsApp does not make upi:// tappable
-  assert.ok((await page.textContent('#remText')).includes(` https://bolkhata-in.fly.dev/pay?pa=shreeganesh%40upi&pn=Shree%20Ganesh%20Kirana&am=${rb}.00&tn=BolKhata%20udhaar&l=mr `), 'the reminder links the pay page');
+  assert.ok((await page.textContent('#remText')).includes(` https://vui.fly.dev/pay?pa=shreeganesh%40upi&pn=Shree%20Ganesh%20Kirana&am=${rb}.00&tn=VUI%20udhaar&l=mr `), 'the reminder links the pay page');
   assert.match(await page.getAttribute('#remWa', 'href'), /^https:\/\/wa\.me\/919800000001\?text=/);
   assert.ok(await page.locator('#remShare').isVisible());
   await shot('09-reminder');
@@ -878,7 +878,7 @@ try {
   {
     await page.click('#setBtn'); await page.waitForSelector('#sConnect');
     assert.equal(await page.locator('#sConnect li').count(), 3);
-    assert.match(await page.textContent('#sConnect'), /BolKhata API/);
+    assert.match(await page.textContent('#sConnect'), /VUI API/);
     assert.match(await page.textContent('#sConnect'), /Petpooja, Posist, Square, Shopify POS, Vyapar, Tally/);
     const soon = await page.$$eval('#sConnect .soon', (els) => els.map((e) => { const c = getComputedStyle(e); return [e.textContent, c.textTransform, c.letterSpacing, c.backgroundColor]; }));
     assert.equal(soon.length, 3);

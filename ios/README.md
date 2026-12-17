@@ -1,4 +1,4 @@
-# BolKhata for iPhone
+# VUI for iPhone
 
 SwiftUI, Swift 6, iOS 26 or newer. The phone opens on one full-screen surface. Hold the talk button and speak; the same server call the web app uses (`POST /api/ui`) returns a small spec, and SwiftUI draws it. A short tap opens a type field. The microphone, the on-device recognizer and `/api/listen` are the ones the app already had.
 
@@ -16,7 +16,7 @@ If the script cannot see a team on its own:
 DEVELOPMENT_TEAM=ABCDE12345 bash ios/install.sh
 ```
 
-`ABCDE12345` is the 10-character Team ID from Xcode › Settings › Accounts. The iPhone needs a cable, Developer Mode (Settings › Privacy & Security › Developer Mode) and, the first time, trust under Settings › General › VPN & Device Management. The script installs XcodeGen if Homebrew is present, generates the project, builds, installs and launches. The server behind the app is https://bolkhata-in.fly.dev, so the new `/api/ui` has to be deployed before a sentence can build a screen.
+`ABCDE12345` is the 10-character Team ID from Xcode › Settings › Accounts. The iPhone needs a cable, Developer Mode (Settings › Privacy & Security › Developer Mode) and, the first time, trust under Settings › General › VPN & Device Management. The script installs XcodeGen if Homebrew is present, generates the project, builds, installs and launches. The server behind the app is https://vui.fly.dev, so the new `/api/ui` has to be deployed before a sentence can build a screen.
 
 ## Install on your iPhone (about 2 minutes)
 
@@ -45,7 +45,7 @@ To work in Xcode instead: `cd ios && xcodegen generate && open BolKhata.xcodepro
 | `project.yml` | XcodeGen spec (app + unit tests). The `.xcodeproj` is generated, not committed. |
 | `BolKhata/Engine/` | `Engine`: JavaScriptCore wrapper around `Resources/engine.js` with typed `Codable` results. A small book glue keeps customers, entries and the menu on the JavaScript side, so `suggest` and `parseOrder` run on every interim transcript without re-sending the book. |
 | `BolKhata/Speech/` | `SpeechAnalyzer` + `SpeechTranscriber` / `DictationTranscriber` with live volatile text; `SFSpeechRecognizer` fallback. When online, each sentence is also recorded (16 kHz WAV, 28 s cap) for AI listening, which can switch the app language. Replies: AI voice (cached in Caches/tts), else a premium/enhanced iPhone voice, else text only. |
-| `BolKhata/Net/` | `Server`: `/api/config`, `/api/tts`, `/api/listen`, `/api/understand` (early picks while speaking) and `/api/lang` (the language probe) on `https://bolkhata-in.fly.dev` (Info.plist `BKServerURL` overrides, https only); `NetworkMonitor`. |
+| `BolKhata/Net/` | `Server`: `/api/config`, `/api/tts`, `/api/listen`, `/api/understand` (early picks while speaking) and `/api/lang` (the language probe) on `https://vui.fly.dev` (Info.plist `BKServerURL` overrides, https only); `NetworkMonitor`. |
 | `BolKhata/Intelligence/` | Foundation Models fallback for sentences the engine can't read; it rewrites them into command form for the engine. |
 | `BolKhata/Feel/` | Core Haptics "katta-katta" punch and tick; punch, tick, chime and thud synthesized with `AVAudioEngine`. |
 | `BolKhata/Data/` | SwiftData models (customers 1–999, entries, shop profile, menu, orders), demo kirana and demo restaurant on request, backups v3 in the web app's JSON shape (reads v1 to v3). |

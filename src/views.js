@@ -232,7 +232,7 @@ export function settingsHTML({ keyState = '', aiListen = false, voiceMode = 'aut
       <button class="btn quiet danger" id="sFresh">${icon('refresh-ccw')}<span>${tt('startFresh')}</span></button></fieldset>
     <fieldset id="sConnect"><legend>${tt('connect')}</legend>
       <ul class="connect">
-        <li>${icon('code')}<span class="ct"><span class="cn"><b>BolKhata API</b> ${soon}</span><span>${tt('apiDesc')}</span></span></li>
+        <li>${icon('code')}<span class="ct"><span class="cn"><b>VUI API</b> ${soon}</span><span>${tt('apiDesc')}</span></span></li>
         <li>${icon('workflow')}<span class="ct"><span class="cn"><b>${tt('autoTitle')}</b> ${soon}</span><span>${tt('autoDesc')}</span></span></li>
         <li>${icon('plug')}<span class="ct"><span class="cn"><b>${tt('posTitle')}</b> ${soon}</span><span lang="en">Petpooja, Posist, Square, Shopify POS, Vyapar, Tally</span></span></li>
       </ul></fieldset>

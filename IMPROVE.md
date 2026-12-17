@@ -1,6 +1,6 @@
 # Improvement backlog
 
-The owner asked for BolKhata to keep improving live through 12 and 13 December 2026. Each improvement pass takes the top open item
+The owner asked for VUI to keep improving live through 12 and 13 December 2026. Each improvement pass takes the top open item
 that fits in about 45 minutes, ships it with tests, and moves it to Done with the date. Highest value first.
 
 ## Open

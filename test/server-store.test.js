@@ -71,7 +71,7 @@ test('backup: a real export restores; anything else is refused with a reason', (
   assert.deepEqual(Object.keys(photos), ['c1'], 'photos only for known customers, only image data URLs');
   assert.equal(state.settings.touchSpeak, true, 'missing settings get defaults');
   const bad = (o, re) => assert.throws(() => parseBackup(o), re);
-  bad({ hello: 1 }, /not a BolKhata backup/);
+  bad({ hello: 1 }, /not a VUI backup/);
   bad({ customers: [{ id: 'a', no: 1, name: 'A' }, { id: 'b', no: 1, name: 'B' }], entries: [] }, /bad number/);
   bad({ customers: [{ id: 'a', no: 1000, name: 'A' }], entries: [] }, /bad number/);
   bad({ customers: [{ id: 'a', no: 1, name: ' ' }], entries: [] }, /no name/);

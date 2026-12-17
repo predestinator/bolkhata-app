@@ -43,8 +43,8 @@ async function say(text, voice = V.hi) {
   await replyNow();
 }
 
-await page.evaluate(() => window.stage.title('बोलखाता · BolKhata', 'The udhaar book you just talk to. For kirana and small shops, in Hindi, Marathi and English.'));
-await narr('BolKhata. The shop khata you just talk to.');
+await page.evaluate(() => window.stage.title('VUI', 'The udhaar book you just talk to. For kirana and small shops, in Hindi, Marathi and English.'));
+await narr('VUI. The shop khata you just talk to.');
 await wait(0.4);
 await page.evaluate(() => window.stage.hideTitle());
 await S('Open the app', 'Straight to the dashboard. One big mic.');

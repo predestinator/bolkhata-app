@@ -61,7 +61,7 @@ import { cleanScreen, compose, screenRequest, readScreen, readUsage, fallbackReq
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.txt': 'text/plain; charset=utf-8', '.pptx': 'application/vnd.openxmlformats-officedocument.presentationml.presentation' };
-const PUBLIC = /^\/(app|khata|index\.html|studio\.html|pay\.html|pay|styles\.css|studio\.css|manifest\.webmanifest|sw\.js|icon\.svg|icons\/[\w.-]+\.png|src\/[\w.-]+\.js|docs\/screenshots\/[\w.-]+\.png|deck|deck\/|deck\/index\.html|deck\/deck\.js|deck\/img\/[\w.-]+\.png|deck\/BolKhata\.pptx)?$/;
+const PUBLIC = /^\/(app|khata|index\.html|studio\.html|pay\.html|pay|styles\.css|studio\.css|manifest\.webmanifest|sw\.js|icon\.svg|icons\/[\w.-]+\.png|src\/[\w.-]+\.js|docs\/screenshots\/[\w.-]+\.png|deck|deck\/|deck\/index\.html|deck\/deck\.js|deck\/img\/[\w.-]+\.png|deck\/VUI\.pptx|site|site\/|site\/index\.html)?$/;
 const WISPR_HOST = 'https://platform-api.wisprflow.ai';
 const SARVAM_HOST = 'https://api.sarvam.ai';
 const GEMINI_HOST = 'https://generativelanguage.googleapis.com';
@@ -1941,7 +1941,7 @@ export function createServer({ key = process.env.WISPR_API_KEY || '', wisprUrl =
     const h = crypto.createHash('sha256').update(sw.buf);
     for (const f of list) { try { h.update((await fileInfo(path.join(ROOT, f))).buf); } catch { h.update(`missing:${f}`); } }
     const ver = h.digest('base64url').slice(0, 12);
-    if (swBuilt?.ver !== ver) swBuilt = { ver, info: { buf: Buffer.from(src.replace(/const C = '[^']*';/, `const C = 'bolkhata-${ver}';`)), etag: `"sw-${ver}"` } };
+    if (swBuilt?.ver !== ver) swBuilt = { ver, info: { buf: Buffer.from(src.replace(/const C = '[^']*';/, `const C = 'vui-${ver}';`)), etag: `"sw-${ver}"` } };
     return swBuilt.info;
   }
   // Live listening: Sarvam realtime upstream, a Gemini reading of each final and of changed partials.
@@ -2236,6 +2236,8 @@ export function createServer({ key = process.env.WISPR_API_KEY || '', wisprUrl =
         return send(200, JSON.stringify(out), JSON_T, NO_STORE);
       }
       if (req.method !== 'GET' && req.method !== 'HEAD') return send(405, 'method not allowed', 'text/plain; charset=utf-8', { Allow: 'GET, HEAD' });
+      // Old deck filename, from before the VUI rename. Checked before the public allow-list, which only names VUI.pptx.
+      if (url.pathname === '/deck/BolKhata.pptx') return send(301, undefined, 'text/plain; charset=utf-8', { Location: '/deck/VUI.pptx' });
       if (!PUBLIC.test(url.pathname)) return send(404, 'not found', 'text/plain; charset=utf-8');
       // /deck is the competition deck (deck/index.html); the trailing slash keeps its relative img/ and deck.js paths working.
       if (url.pathname === '/deck') return send(301, undefined, 'text/plain; charset=utf-8', { Location: `/deck/${url.search}` });
@@ -2245,6 +2247,7 @@ export function createServer({ key = process.env.WISPR_API_KEY || '', wisprUrl =
         : url.pathname === '/khata' ? 'index.html'
         : url.pathname === '/pay' ? 'pay.html'
         : url.pathname === '/deck/' ? 'deck/index.html'
+        : url.pathname === '/site' || url.pathname === '/site/' ? 'site/index.html'
         : url.pathname;
       const file = path.join(ROOT, page);
       let info;
@@ -2252,7 +2255,7 @@ export function createServer({ key = process.env.WISPR_API_KEY || '', wisprUrl =
       // HTML, the service worker and the deck revalidate every time so updates land; everything else is versioned by the SW cache.
       const cache = /\.(html|js|webmanifest)$/.test(file) || url.pathname === '/' || url.pathname.startsWith('/deck/') ? 'no-cache' : 'public, max-age=86400';
       const headers = { ETag: info.etag, 'Cache-Control': cache };
-      if (file.endsWith('.pptx')) headers['Content-Disposition'] = 'attachment; filename="BolKhata.pptx"';
+      if (file.endsWith('.pptx')) headers['Content-Disposition'] = 'attachment; filename="VUI.pptx"';
       if (req.headers['if-none-match'] === info.etag) return send(304, undefined, TYPES[path.extname(file)] || 'application/octet-stream', headers);
       return send(200, info.buf, TYPES[path.extname(file)] || 'application/octet-stream', headers);
     } catch (e) {
@@ -2276,7 +2279,7 @@ export function createServer({ key = process.env.WISPR_API_KEY || '', wisprUrl =
 if (import.meta.url === pathToFileURL(process.argv[1] || '').href) {
   const port = Number(process.env.PORT || 8080);
   const server = createServer();
-  server.listen(port, () => log({ msg: `BolKhata on http://localhost:${port}`, wispr: process.env.WISPR_API_KEY ? 'set' : 'not set',
+  server.listen(port, () => log({ msg: `VUI on http://localhost:${port}`, wispr: process.env.WISPR_API_KEY ? 'set' : 'not set',
     ai: process.env.SARVAM_API_KEY ? 'set' : 'not set', gemini: String(process.env.GEMINI_API_KEY || '').trim() ? 'set' : 'not set', speaker: pickSpeaker(process.env.SARVAM_SPEAKER),
     whatsapp: String(process.env.WHATSAPP_TOKEN || '').trim() && String(process.env.WHATSAPP_PHONE_NUMBER_ID || '').trim() ? 'set' : 'not set' }));
   const stop = (sig) => { log({ msg: 'shutting down', sig }); server.close(() => process.exit(0)); setTimeout(() => process.exit(0), 5000).unref(); };

@@ -1,4 +1,4 @@
-// The languages BolKhata speaks: one registry for the UI, speech recognition, the AI voice and script detection.
+// The languages VUI speaks: one registry for the UI, speech recognition, the AI voice and script detection.
 // Codes are ISO 639-1. Order is by number of speakers in India, English last.
 //   name   the language's own name, shown in the picker
 //   short  a 2-4 letter mark for tight places (the header button)
@@ -23,7 +23,7 @@ export const LANG = Object.fromEntries(LANG_LIST.map((l) => [l.code, l]));
 export const CODES = LANG_LIST.map((l) => l.code);
 export const isLang = (code) => Object.prototype.hasOwnProperty.call(LANG, code);
 
-/** The language for an AI (Sarvam) tag such as "od-IN" or "ta-IN", or null when BolKhata does not speak it. */
+/** The language for an AI (Sarvam) tag such as "od-IN" or "ta-IN", or null when VUI does not speak it. */
 export function fromAiTag(tag) {
   const t = String(tag || '').toLowerCase();
   const hit = LANG_LIST.find((l) => l.ai && l.ai.toLowerCase() === t) || LANG_LIST.find((l) => l.bcp47.toLowerCase() === t);
