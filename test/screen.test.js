@@ -89,7 +89,9 @@ test('a reminder keeps the task, the person and tomorrow at 9', () => {
 });
 
 test('udhaar and sales read the book on the client', () => {
-  const book = freshState(new Date('2026-12-16T15:00:00').getTime());
+  const at = new Date('2026-12-16T15:00:00').getTime();
+  const book = freshState(at);
+  book.now = at; // applyBook reads the book clock; the seed day is 16 Dec, not the runner's wall clock
   book.customers.push({ id: 'c8', no: 8, name: 'Sita More', nameDev: 'सीता मोरे', lang: 'mr', phone: '' });
   book.entries.push({ id: 'seed-sita', customerId: 'c8', type: 'credit', amount: 450, items: [], note: '', raw: '', at: '2026-12-14T11:00:00.000Z', cat: 'other' });
   const spec = applyBook(compose({ text: 'Ramesh aur Sita ka udhaar dikhao', lang: 'hi' }), book);

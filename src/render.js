@@ -27,7 +27,7 @@ const sumOf = (rows) => {
 
 function head(spec) {
   const h = el('header', 'mast');
-  h.append(el('p', 'shop', spec.labels?.shop || 'BolKhata'));
+  h.append(el('p', 'shop', spec.labels?.shop || 'VUI'));
   h.append(el('h1', 'title', spec.title || ''));
   if (spec.subtitle) h.append(el('p', 'sub', spec.subtitle));
   return h;

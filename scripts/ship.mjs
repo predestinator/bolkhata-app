@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Release BolKhata's web app and server from this machine: test, then deploy to fly.io on Fly's remote builder,
+// Release VUI's web app and server from this machine: test, then deploy to fly.io on Fly's remote builder,
 // then check the live site. No hosted CI involved.
 //
 //   npm run ship                 unit tests, e2e, engine bundle check, deploy, live check
@@ -8,7 +8,7 @@
 //
 // Fly login: a config folder of its own, so this machine's other fly logins are untouched. Set it up once with
 //   $env:FLY_CONFIG_DIR = 'C:\Agentic\BK\.git\fly'; & 'C:\Users\ADMIN\.fly\bin\flyctl.exe' auth login
-// (sign in as the BolKhata fly account). Override with FLY_CONFIG_DIR / FLY_APP / FLYCTL if needed.
+// (sign in as the owner's fly account). Override with FLY_CONFIG_DIR / FLY_APP / FLYCTL if needed.
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';

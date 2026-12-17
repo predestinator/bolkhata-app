@@ -9,12 +9,12 @@ import { CODES, LANG } from '../src/langs.js';
 
 const shop = 'Shree Ganesh Kirana';
 const qs = (o) => '?' + new URLSearchParams(o).toString();
-const good = { pa: 'shreeganesh@upi', pn: shop, am: '1240.50', tn: 'BolKhata udhaar', l: 'hi' };
+const good = { pa: 'shreeganesh@upi', pn: shop, am: '1240.50', tn: 'VUI udhaar', l: 'hi' };
 
 test('payLink: the https page on fly with the deep link\'s params, encoded the same way, then the language', () => {
-  assert.equal(PAY_BASE, 'https://bolkhata-in.fly.dev');
+  assert.equal(PAY_BASE, 'https://vui.fly.dev');
   assert.equal(payLink({ vpa: 'shreeganesh@upi', payee: shop, amount: 215, lang: 'mr' }),
-    'https://bolkhata-in.fly.dev/pay?pa=shreeganesh%40upi&pn=Shree%20Ganesh%20Kirana&am=215.00&tn=BolKhata%20udhaar&l=mr');
+    'https://vui.fly.dev/pay?pa=shreeganesh%40upi&pn=Shree%20Ganesh%20Kirana&am=215.00&tn=VUI%20udhaar&l=mr');
   assert.equal(payLink({ vpa: 'a.b-c_d@ok', payee: "Ram & Sons (Pune)! ~'*", amount: 1240.5, note: 'उधार बाकी', base: 'http://localhost:8080/' }),
     'http://localhost:8080/pay?pa=a.b-c_d%40ok&pn=Ram%20%26%20Sons%20%28Pune%29%21%20%7E%27*&am=1240.50&tn=%E0%A4%89%E0%A4%A7%E0%A4%BE%E0%A4%B0%20%E0%A4%AC%E0%A4%BE%E0%A4%95%E0%A5%80');
   // every param means what it means in the deep link
@@ -29,7 +29,7 @@ test('ledger re-exports the one upiLink and payLink, so the app, iOS and the pag
   assert.equal(K.upiLink, upiLink);
   assert.equal(K.payLink, payLink);
   assert.equal(upiLink({ vpa: 'shreeganesh@upi', payee: shop, amount: 120 }),
-    'upi://pay?pa=shreeganesh%40upi&pn=Shree%20Ganesh%20Kirana&am=120.00&cu=INR&tn=BolKhata%20udhaar');
+    'upi://pay?pa=shreeganesh%40upi&pn=Shree%20Ganesh%20Kirana&am=120.00&cu=INR&tn=VUI%20udhaar');
 });
 
 test('the checks: UPI IDs, names and amounts', () => {
@@ -44,10 +44,10 @@ test('the checks: UPI IDs, names and amounts', () => {
 test('reminderPayLink: a deep link becomes the pay page in the customer\'s language; nothing payable gives ""', () => {
   const link = upiLink({ vpa: 'shreeganesh@upi', payee: shop, amount: 215 });
   assert.equal(reminderPayLink(link, 'ta'), payLink({ vpa: 'shreeganesh@upi', payee: shop, amount: 215, lang: 'ta' }));
-  assert.equal(reminderPayLink(link, 'ta', 'https://pay.example.in'), 'https://pay.example.in/pay?pa=shreeganesh%40upi&pn=Shree%20Ganesh%20Kirana&am=215.00&tn=BolKhata%20udhaar&l=ta');
+  assert.equal(reminderPayLink(link, 'ta', 'https://pay.example.in'), 'https://pay.example.in/pay?pa=shreeganesh%40upi&pn=Shree%20Ganesh%20Kirana&am=215.00&tn=VUI%20udhaar&l=ta');
   const https = payLink({ vpa: 'shreeganesh@upi', payee: shop, amount: 215, lang: 'hi' });
   assert.equal(reminderPayLink(https, 'en'), https, 'an https pay link is kept as it is');
-  assert.equal(reminderPayLink('https://bolkhata-in.fly.dev/pay?pa=&pn=x'), '');
+  assert.equal(reminderPayLink('https://vui.fly.dev/pay?pa=&pn=x'), '');
   const long = 'Shree Ganesh Kirana and General Stores, Main Road, Near the Bus Stand';
   assert.equal(new URL(reminderPayLink(upiLink({ vpa: 'a.b@ok', payee: long, amount: 50 }))).searchParams.get('pn'), [...long].slice(0, 60).join(''), 'long names cut to 60');
   for (const bad of ['', null, 'upi://pay?pn=x&am=5', upiLink({ vpa: '', payee: shop, amount: 215 }), upiLink({ vpa: 'bad id@upi', payee: shop, amount: 215 }),
@@ -79,10 +79,10 @@ test('the reminder text carries the pay link in the customer\'s own language, or
 });
 
 test('readPay: a good query', () => {
-  assert.deepEqual(readPay(qs(good)), { ok: true, lang: 'hi', vpa: 'shreeganesh@upi', payee: shop, amount: 1240.5, note: 'BolKhata udhaar' });
+  assert.deepEqual(readPay(qs(good)), { ok: true, lang: 'hi', vpa: 'shreeganesh@upi', payee: shop, amount: 1240.5, note: 'VUI udhaar' });
   assert.equal(readPay(qs({ ...good, am: '120' })).amount, 120);
   assert.equal(readPay(qs({ ...good, am: '1000000.00' })).ok, true);
-  assert.equal(readPay(qs({ ...good, tn: '' })).note, 'BolKhata udhaar', 'no note: the app\'s note');
+  assert.equal(readPay(qs({ ...good, tn: '' })).note, 'VUI udhaar', 'no note: the app\'s note');
   assert.equal(readPay(qs({ ...good, pn: '  Ganesh  ' })).payee, 'Ganesh');
   assert.equal(readPay(qs({ ...good, cu: 'INR', utm_source: 'x' })).ok, true, 'cu=INR and unknown params are fine');
   const { tn, ...noNote } = good; void tn;
@@ -118,7 +118,7 @@ test('readPay: refuses what it cannot pay, naming the params', () => {
 test('the page: the deep link on the button, the amount drawn big, the QR code, names escaped', () => {
   const r = readPay(qs({ ...good, pn: 'Ram <b>&</b> "Sons"' }));
   const html = payHTML(r);
-  const href = upiLink({ vpa: 'shreeganesh@upi', payee: 'Ram <b>&</b> "Sons"', amount: 1240.5, note: 'BolKhata udhaar' });
+  const href = upiLink({ vpa: 'shreeganesh@upi', payee: 'Ram <b>&</b> "Sons"', amount: 1240.5, note: 'VUI udhaar' });
   assert.ok(html.includes(`id="payBtn" href="${href.replace(/&/g, '&amp;').replace(/"/g, '&quot;')}"`), 'the button opens the deep link');
   assert.match(html, /<b id="payAmt">₹1,240.50<\/b>/);
   assert.match(html, /<h1 id="payee">Ram &lt;b&gt;&amp;&lt;\/b&gt; &quot;Sons&quot;<\/h1>/);
@@ -133,7 +133,7 @@ test('the page: the deep link on the button, the amount drawn big, the QR code, 
 });
 
 test('the page\'s QR code holds the deep link; a link too long for version 10 drops the note, then shortens the name', () => {
-  const p = { vpa: 'shreeganesh@upi', payee: shop, amount: 215, note: 'BolKhata udhaar' };
+  const p = { vpa: 'shreeganesh@upi', payee: shop, amount: 215, note: 'VUI udhaar' };
   assert.equal(payQR(p).href, upiLink(p));
   const bytes = (s) => new TextEncoder().encode(s).length;
   const mid = { ...p, payee: 'श्री गणेश किराना' }; // a %-encoded Devanagari letter is 9 bytes

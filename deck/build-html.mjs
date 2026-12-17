@@ -92,8 +92,8 @@ const html = `<!DOCTYPE html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>BolKhata: the shop’s khata, spoken</title>
-<meta name="description" content="BolKhata, a voice-first ledger and order app for Indian shops. How the voice loop works, where it goes next, the stack and the live link.">
+<title>VUI: the shop’s khata, spoken</title>
+<meta name="description" content="VUI, a voice-first ledger and order app for Indian shops. How the voice loop works, where it goes next, the stack and the live link.">
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
 <style>${css}
 </style>

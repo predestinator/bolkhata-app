@@ -84,7 +84,7 @@ export function toBase64(bytes) {
 }
 /** Request body per Wispr docs: base64 16 kHz WAV, ISO-639-1 language list, context with names for spelling. */
 export function wisprBody(b64, lang, hints = []) {
-  return { audio: b64, language: [lang.slice(0, 2)], context: { app: { name: 'BolKhata', type: 'other' }, dictionary_context: hints.slice(0, 200) } };
+  return { audio: b64, language: [lang.slice(0, 2)], context: { app: { name: 'VUI', type: 'other' }, dictionary_context: hints.slice(0, 200) } };
 }
 
 // ---------- key / config ----------

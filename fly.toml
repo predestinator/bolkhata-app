@@ -1,6 +1,6 @@
-# BolKhata on Fly.io: the static app plus the optional Wispr Flow proxy (server.js), one small machine in Singapore (Mumbai no longer takes new machines).
+# VUI on Fly.io: the static app plus the optional Wispr Flow proxy (server.js), one small machine in Singapore (Mumbai no longer takes new machines).
 # Deploy: CI on push to main. Secrets: GitHub secrets GEMINI_API_KEY / SARVAM_API_KEY / WISPR_API_KEY are copied into fly on deploy (never in this file)
-app = "bolkhata-in"
+app = "vui"
 primary_region = "sin"
 kill_signal = "SIGTERM"
 kill_timeout = "10s"
