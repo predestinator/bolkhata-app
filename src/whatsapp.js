@@ -55,8 +55,8 @@ export function hasPhone(c) {
   return d.length >= 10 && d.length <= 15;
 }
 
-/** The shop as messages name it: shop, else owner, else BolKhata; the shop phone and UPI ID when set. */
-export const shopOf = (s = {}) => ({ shop: String(s.shop || s.owner || 'BolKhata').trim(), phone: String(s.phone || ''), vpa: String(s.vpa || '').trim() });
+/** The shop as messages name it: shop, else owner, else VUI; the shop phone and UPI ID when set. */
+export const shopOf = (s = {}) => ({ shop: String(s.shop || s.owner || 'VUI').trim(), phone: String(s.phone || ''), vpa: String(s.vpa || '').trim() });
 
 /** A body parameter Meta accepts: one line, no control characters, single spaces, 1-max characters. */
 export function cleanParam(s, max = 300) {

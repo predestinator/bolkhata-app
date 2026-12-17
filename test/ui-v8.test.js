@@ -68,7 +68,7 @@ test('voice-first setup: at most three questions, short lines, the language ques
     const unsure = O.voiceQuestion({ lang: code, answered: ['shop'], needLang: true, asked: 1 }, code);
     assert.equal(unsure.step, 'lang');
   }
-  assert.match(O.voiceQuestion({ lang: 'hi', answered: ['lang'] }, 'hi').say, /^नमस्ते, मैं बोलखाता हूँ। आपकी दुकान का नाम क्या है\?$/);
+  assert.match(O.voiceQuestion({ lang: 'hi', answered: ['lang'] }, 'hi').say, /^नमस्ते, मैं VUI हूँ। आपकी दुकान का नाम क्या है\?$/);
 });
 
 test('the first answer picks the language: sure from a script, a named language, words or the AI; unsure otherwise', () => {

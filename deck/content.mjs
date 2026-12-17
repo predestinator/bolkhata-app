@@ -1,12 +1,12 @@
 // The words of the competition deck (v2: the story is voice). layout.mjs places them on a 1600 x 900 slide;
-// build-html.mjs and build-pptx.mjs render that one layout to deck/index.html and deck/BolKhata.pptx.
+// build-html.mjs and build-pptx.mjs render that one layout to deck/index.html and deck/VUI.pptx.
 // Numbers come from the repo or the brief (13 Dec 2026); estimates say so on the slide.
 
 export const LINKS = {
-  live: 'https://bolkhata-in.fly.dev',
-  deck: 'https://bolkhata-in.fly.dev/deck',
+  live: 'https://vui.fly.dev',
+  deck: 'https://vui.fly.dev/deck',
   github: 'https://github.com/predestinator/bolkhata-app',
-  pptx: 'https://bolkhata-in.fly.dev/deck/BolKhata.pptx',
+  pptx: 'https://vui.fly.dev/deck/VUI.pptx',
 };
 
 // Ground, ink and one accent (the app's terracotta), from styles.css and ios/BolKhata/UI/Theme.swift.
@@ -30,11 +30,11 @@ export const SHOTS = {
 const ALL = [
   {
     type: 'title',
-    title: 'BolKhata',
+    title: 'VUI',
     sub: 'The shop’s khata, spoken.',
     line: 'Say it. It’s written.',
     link: LINKS.live,
-    linkText: 'bolkhata-in.fly.dev',
+    linkText: 'vui.fly.dev',
     ios: 'Try the iOS build for the experience. The web build is there only for parity.',
     foot: 'Wispr x Scalar, 13 December 2026 · Sahil Bhalerao',
     notes: 'Open the live link on a phone and speak a deal: "Ramesh ko do sau udhaar". The card builds while you talk; "haan" saves it.',
@@ -139,7 +139,7 @@ const ALL = [
     paras: [
       'A counter gives you three seconds and wet hands.',
       'Every extra tap or misread entry costs trust.',
-      'So BolKhata is voice first, pictures to confirm, text last.',
+      'So VUI is voice first, pictures to confirm, text last.',
     ],
   },
   {
@@ -177,13 +177,13 @@ const ALL = [
     type: 'close',
     title: 'Try it',
     links: [
-      { label: 'Live app', href: LINKS.live, text: 'bolkhata-in.fly.dev' },
-      { label: 'This deck', href: LINKS.deck, text: 'bolkhata-in.fly.dev/deck' },
+      { label: 'Live app', href: LINKS.live, text: 'vui.fly.dev' },
+      { label: 'This deck', href: LINKS.deck, text: 'vui.fly.dev/deck' },
       { label: 'GitHub', href: LINKS.github, text: 'github.com/predestinator/bolkhata-app' },
     ],
     builder: 'Built by Sahil Bhalerao',
     ios: 'Try the iOS build for the experience. The web build is there only for parity.',
-    download: { href: 'BolKhata.pptx', abs: LINKS.pptx, text: 'Download PowerPoint' },
+    download: { href: 'VUI.pptx', abs: LINKS.pptx, text: 'Download PowerPoint' },
   },
   {
     type: 'market',
@@ -208,7 +208,7 @@ const ALL = [
       [{"text":"The paper khata: ","weight":700},{"text":"written while serving, then forgotten or disputed."}],
       [{"text":"Typing apps ","weight":700},{"text":"(Khatabook, OkCredit, Vyapar): forms and typing, often in English."}],
     ],
-    rightHead: 'BolKhata',
+    rightHead: 'VUI',
     right: [
       [{ text: 'Speak in your own language and the entry is written, faster than writing on paper.' }],
       [{ text: 'Nothing to learn. “Haan” saves it.' }],

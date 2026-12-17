@@ -34,7 +34,8 @@ function linked(page, html) {
     .map((r) => {
       const rel = r.startsWith('/') ? r.slice(1) : path.posix.normalize(path.posix.join(dir === '.' ? '' : dir, r.split('?')[0]));
       return rel.replace(/^\.\//, '');
-    });
+    })
+    .filter((rel) => path.posix.extname(rel)); // /app and /deck/ are routes, not files in the image
 }
 
 test('every page the server routes to is copied into the image', () => {

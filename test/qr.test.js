@@ -134,7 +134,7 @@ const enc = (s) => [...new TextEncoder().encode(s)];
 test('qr: every version 1-10 and every mask reads back to the same bytes', () => {
   for (let v = 1; v <= 10; v++) {
     for (const len of [capacity(v), capacity(v) - 1]) {
-      const text = 'upi://pay?pa=shreeganesh%40upi&pn=Shree%20Ganesh%20Kirana&am=1240.50&cu=INR&tn=BolKhata%20udhaar'.repeat(3).slice(0, len);
+      const text = 'upi://pay?pa=shreeganesh%40upi&pn=Shree%20Ganesh%20Kirana&am=1240.50&cu=INR&tn=VUI%20udhaar'.repeat(3).slice(0, len);
       const fit = len > (v > 1 ? capacity(v - 1) : 0);
       for (let mask = 0; mask < 8; mask++) {
         const q = qrCode(text, { mask, minVersion: v });

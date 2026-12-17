@@ -1,4 +1,4 @@
-# BolKhata (बोलखाता)
+# VUI
 
 A voice surface for a shop. The screen is empty until someone speaks. What they say becomes a screen: a bill, an udhaar
 list, stock, a chart, a reminder, a form. The words are heard by the same voice pipeline as before. A small Decisions
@@ -8,10 +8,12 @@ Built for Scaler × Wispr, India Runs on Voice, by Sahil Bhalerao.
 
 | Link | |
 |---|---|
-| The voice surface | https://bolkhata-in.fly.dev |
-| Deck (web) | https://bolkhata-in.fly.dev/deck |
-| Deck (PowerPoint) | https://bolkhata-in.fly.dev/deck/BolKhata.pptx |
+| The voice surface | https://vui.fly.dev |
+| Deck (web) | https://vui.fly.dev/deck |
+| Deck (PowerPoint) | https://vui.fly.dev/deck/VUI.pptx |
 | iPhone app | [`ios/`](ios/README.md), install steps below |
+
+The PowerPoint file is `deck/VUI.pptx` (renamed from BolKhata.pptx). Text inside that file still says BolKhata; the web deck says VUI.
 
 | The board and the card | Asks who | Saved, with receipt | A question, answered |
 |---|---|---|---|
@@ -63,7 +65,7 @@ Flash-Lite (`gemini-3.5-flash-lite`) runs only when Decisions answers 429, 404 o
 5. On the iPhone, trust the developer under Settings › General › VPN & Device Management.
 
 Or in one command: `DEVELOPMENT_TEAM=<Team ID> bash ios/install.sh`. Free-team installs last 7 days. Without a Mac, open
-https://bolkhata-in.fly.dev in Safari or Chrome.
+https://vui.fly.dev in Safari or Chrome.
 
 ## Run the server
 
@@ -73,7 +75,7 @@ SARVAM_API_KEY=… GEMINI_API_KEY=… node server.js   # http://localhost:8080
 npm test
 ```
 
-Keys live in fly.io secrets, never in the repository. Deploys: `fly deploy --remote-only --app bolkhata-in`.
+Keys live in fly.io secrets, never in the repository. Deploys: `fly deploy --remote-only --app vui`.
 
 ## Layout
 

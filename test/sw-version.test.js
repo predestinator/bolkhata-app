@@ -12,7 +12,7 @@ test('sw.js is served with a content-hash cache name, stable between requests', 
     const a = await fetch(`${base}/sw.js`), b = await fetch(`${base}/sw.js`);
     const ta = await a.text(), tb = await b.text();
     const ca = ta.match(/const C = '([^']+)';/)?.[1], cb = tb.match(/const C = '([^']+)';/)?.[1];
-    assert.match(ca, /^bolkhata-[A-Za-z0-9_-]{12}$/);
+    assert.match(ca, /^vui-[A-Za-z0-9_-]{12}$/);
     assert.equal(ca, cb, 'same files, same name');
     const onDisk = readFileSync(new URL('../sw.js', import.meta.url), 'utf8').match(/const C = '([^']+)';/)[1];
     assert.notEqual(ca, onDisk, 'the hand-written name is replaced');

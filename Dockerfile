@@ -1,4 +1,4 @@
-# BolKhata: static app + a small Node server (speech/AI proxies; ws for the /api/stream WebSocket). No build step.
+# VUI: static app + a small Node server (speech/AI proxies; ws for the /api/stream WebSocket). No build step.
 FROM node:22-alpine
 WORKDIR /app
 ENV NODE_ENV=production
@@ -10,7 +10,7 @@ COPY src ./src
 COPY icons ./icons
 COPY docs/screenshots ./docs/screenshots
 # The competition deck at /deck (its build scripts and content.mjs stay out of the image).
-COPY deck/index.html deck/deck.js deck/BolKhata.pptx ./deck/
+COPY deck/index.html deck/deck.js deck/VUI.pptx ./deck/
 COPY deck/img ./deck/img
 COPY site ./site
 ENV PORT=8080

@@ -9,10 +9,10 @@ Sahil's rule (12 Dec 2026): Grok Bot runs operations (access, logins, accounts, 
 | Accounts and signups (Sarvam, Wispr, Google AI Studio, Apple Developer, POS vendors) | Creates and holds them with Sahil's logins | Says which service and why, in an `ops` issue |
 | API keys and tokens | Puts them into GitHub Actions secrets (below); rotates them | Reads only the secret names; wires the code |
 | Billing and plans | Decides with Sahil; never adds a payment method without his OK | Estimates cost in the issue |
-| fly.io app `bolkhata-in` (account the owner's personal account; the repository variable `FLY_APP` names it) | Watches health, billing, region, scaling in the dashboard | Code, Dockerfile, fly.toml, CI deploy |
+| fly.io app `vui` (account the owner's personal account; the repository variable `FLY_APP` names it) | Watches health, billing, region, scaling in the dashboard | Code, Dockerfile, fly.toml, CI deploy |
 | iPhone installs | Runs or asks the Mac session to run `ios/install.sh`; renews the free profile every 7 days (next: before 19 Dec 2026) or sets up a paid Apple Developer team and TestFlight | install.sh, the app, signing settings in project.yml |
 | GitHub repo `predestinator/bolkhata-app` | Issues, labels, access for collaborators | Code on `main`; reviews and merges `grok/*` pull requests |
-| Monitoring and incidents | Uptime check on `https://bolkhata-in.fly.dev/healthz`, alerts to Sahil, first response | Fixes code faults the incident points to |
+| Monitoring and incidents | Uptime check on `https://vui.fly.dev/healthz`, alerts to Sahil, first response | Fixes code faults the incident points to |
 | Language review, live testing | Files findings as issues or `grok/*` pull requests (docs/GROK.md lanes) | Fixes, merges |
 | Design, UX, architecture, tests | Feedback only | Owns |
 
@@ -23,7 +23,7 @@ Sahil, 12 Dec 2026: "use something else but not github actions". Since then:
 | What | How | Who |
 |---|---|---|
 | Web app and server | `npm run ship` on Claude's PC: unit tests, engine bundle check, e2e in Chrome, `fly deploy --remote-only` (Fly builds the image), then a live check of /healthz, /api/config and the offline cache name | Claude |
-| Web deploy from the Mac | `fly deploy --remote-only --app bolkhata-in` from a separate worktree of main (flyctl on the Mac is signed in to the BolKhata fly account since 13 Dec) | Mac session, when Claude's PC has no fly login |
+| Web deploy from the Mac | `fly deploy --remote-only --app vui` from a separate worktree of main (flyctl on the Mac is signed in to the VUI fly account since 13 Dec) | Mac session, when Claude's PC has no fly login |
 | Every push | A git pre-push hook (`.githooks/pre-push`) runs the unit tests and the bundle check | automatic |
 | iOS app | `bash ios/scripts/ci.sh` (build, unit tests, `--screenshots` for every screen in every language) then `ios/install.sh` on the Mac | Mac session, on request |
 | TestFlight | `APPLE_TEAM_ID=... bash ios/testflight.sh` on the Mac once the paid Apple team is active | Mac session |
@@ -32,8 +32,8 @@ The GitHub workflows stay in the repo as manual fallbacks only (Actions > Run wo
 
 ## Handing over a secret
 
-1. `fly secrets set NAME=value -a bolkhata-in` with the BolKhata fly login (the owner's personal account). Never in chat, an issue, a commit or a file in the repo. Setting a secret restarts the app.
-2. Check `curl -s https://bolkhata-in.fly.dev/api/config`.
+1. `fly secrets set NAME=value -a vui` with the VUI fly login (the owner's personal account). Never in chat, an issue, a commit or a file in the repo. Setting a secret restarts the app.
+2. Check `curl -s https://vui.fly.dev/api/config`.
 3. Tell Claude the secret name if it turns something new on.
 
 | Secret | Turns on | Status (12 Dec 2026) |
@@ -74,10 +74,10 @@ Hindi and Marathi sample values: the same, with the name in Devanagari (रम�
 
 | Setting in the Meta app | Value |
 |---|---|
-| Webhook callback URL | `https://bolkhata-in.fly.dev/api/whatsapp/webhook` |
+| Webhook callback URL | `https://vui.fly.dev/api/whatsapp/webhook` |
 | Verify token | the value of `WHATSAPP_VERIFY_TOKEN` |
 | Webhook fields | `messages` (delivery statuses and replies; a reply of STOP, रोको, थांबवा or unsubscribe opts that number out) |
-| Check | `curl -s https://bolkhata-in.fly.dev/api/config` shows `"whatsapp":true`; `/api/whatsapp/status` shows counts and today's sends against the cap |
+| Check | `curl -s https://vui.fly.dev/api/config` shows `"whatsapp":true`; `/api/whatsapp/status` shows counts and today's sends against the cap |
 
 Optional fly env (not secrets): `WHATSAPP_DAILY_CAP` (default 200 sends a day, reset at midnight IST; 0 stops sending), `WHATSAPP_OPTOUT_FILE` (keeps opt-outs across deploys; needs a fly volume, otherwise a redeploy forgets who said STOP).
 
