@@ -397,7 +397,7 @@ struct TicketView: View {
             Rectangle().fill(.ultraThinMaterial).overlay(Color.black.opacity(0.28)).ignoresSafeArea()
             Rectangle().fill(Theme.brown).frame(height: 14).frame(maxWidth: 340).clipShape(Capsule()).padding(.top, 54)
             VStack(spacing: 14) {
-                Text(verbatim: ticket.shop.isEmpty ? "BolKhata" : ticket.shop).font(.title3.weight(.bold))
+                Text(verbatim: ticket.shop.isEmpty ? "VUI" : ticket.shop).font(.title3.weight(.bold))
                 Text(verbatim: ticket.at.formatted(.dateTime.day().month(.abbreviated).hour().minute().locale(lang.locale)))
                     .font(.subheadline).foregroundStyle(Theme.inkSoft)
                 Dashes()

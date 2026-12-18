@@ -21,7 +21,7 @@ struct V9lLinkTests {
     @Test func upiLinkMatchesTheWebApp() {
         // src/upi.js upiLink({ vpa: 'shreeganesh@upi', payee: 'Shree Ganesh Kirana', amount: 120 })
         let link = UPIPay.upiLink(vpa: "shreeganesh@upi", payee: "Shree Ganesh Kirana", amount: 120)
-        #expect(link == "upi://pay?pa=shreeganesh%40upi&pn=Shree%20Ganesh%20Kirana&am=120.00&cu=INR&tn=BolKhata%20udhaar")
+        #expect(link == "upi://pay?pa=shreeganesh%40upi&pn=Shree%20Ganesh%20Kirana&am=120.00&cu=INR&tn=VUI%20udhaar")
     }
 
     @Test func queryEncodesAsURLSearchParams() {
@@ -31,7 +31,7 @@ struct V9lLinkTests {
 
     @Test func payPageCarriesTheBalanceAndLanguage() {
         let page = UPIPay.payPage(vpa: "shreeganesh@upi", payee: "Shree Ganesh Kirana", amount: 1240.5, lang: "hi")
-        #expect(page == "https://bolkhata-in.fly.dev/pay?pa=shreeganesh%40upi&pn=Shree%20Ganesh%20Kirana&am=1240.50&tn=BolKhata%20udhaar&l=hi")
+        #expect(page == "https://vui.fly.dev/pay?pa=shreeganesh%40upi&pn=Shree%20Ganesh%20Kirana&am=1240.50&tn=VUI%20udhaar&l=hi")
     }
 
     @Test func payPageRefusesWhatThePageWouldRefuse() {
@@ -56,7 +56,7 @@ struct V9lMessageTests {
 
     @Test func reminderInMarathiWithThePayPage() {
         let m = WhatsAppMessage.reminder(to: ramesh, balance: 1250, shop: shop)
-        let link = "https://bolkhata-in.fly.dev/pay?pa=shreeganesh%40upi&pn=Shree%20Ganesh%20Kirana&am=1250.00&tn=BolKhata%20udhaar&l=mr"
+        let link = "https://vui.fly.dev/pay?pa=shreeganesh%40upi&pn=Shree%20Ganesh%20Kirana&am=1250.00&tn=VUI%20udhaar&l=mr"
         #expect(m.to == "919800000001")
         #expect(m.template == .paymentReminder)
         #expect(m.lang == "mr")

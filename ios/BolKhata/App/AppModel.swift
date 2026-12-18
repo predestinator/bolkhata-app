@@ -397,7 +397,7 @@ final class AppModel {
     var shopLabel: String {
         if !profile.shop.isEmpty { return profile.shop }
         if !profile.owner.isEmpty { return profile.owner }
-        return "BolKhata"
+        return "VUI"
     }
 
     private func syncCustomers() {

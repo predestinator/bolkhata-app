@@ -631,7 +631,7 @@ private struct StudioScreen: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack {
-                Text(verbatim: spec.label("shop", "BolKhata"))
+                Text(verbatim: spec.label("shop", "VUI"))
                     .font(.caption.weight(.bold))
                     .tracking(2)
                     .textCase(.uppercase)

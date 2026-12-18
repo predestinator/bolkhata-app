@@ -166,7 +166,7 @@ const ALL = [
     steps: [
       [{ text: 'On a Mac with Xcode 26, clone ' }, { text: 'github.com/predestinator/bolkhata-app', mono: true }],
       [{ text: 'brew install xcodegen && cd ios && xcodegen generate && open BolKhata.xcodeproj', mono: true }],
-      [{ text: 'Xcode › Settings › Accounts: sign in with any Apple ID (a free one works). Pick your team under Signing & Capabilities for the BolKhata target.' }],
+      [{ text: 'Xcode › Settings › Accounts: sign in with any Apple ID (a free one works). Pick your team under Signing & Capabilities for the VUI app.' }],
       [{ text: 'Plug in the iPhone with Developer Mode on (Settings › Privacy & Security › Developer Mode) and press Run.' }],
       [{ text: 'On the iPhone: Settings › General › VPN & Device Management › trust the developer.' }],
     ],
@@ -179,7 +179,7 @@ const ALL = [
     links: [
       { label: 'Live app', href: LINKS.live, text: 'vui.fly.dev' },
       { label: 'This deck', href: LINKS.deck, text: 'vui.fly.dev/deck' },
-      { label: 'GitHub', href: LINKS.github, text: 'github.com/predestinator/bolkhata-app' },
+      { label: 'VUI on GitHub', href: LINKS.github, text: 'github.com/predestinator/bolkhata-app' },
     ],
     builder: 'Built by Sahil Bhalerao',
     ios: 'Try the iOS build for the experience. The web build is there only for parity.',
