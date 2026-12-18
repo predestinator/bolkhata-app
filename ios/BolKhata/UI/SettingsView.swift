@@ -136,7 +136,7 @@ struct SettingsView: View {
                     Button(L10n.t(.setupAgain, lang)) { model.openSetupScreen() }
                     LabeledContent {
                         Text(verbatim: "\(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "") · engine \(model.engine.version)")
-                    } label: { Text(verbatim: "BolKhata") }
+                    } label: { Text(verbatim: "VUI") }
                 } header: { Text(verbatim: L10n.t(.about, lang)) }
             }
             .scrollContentBackground(.hidden)
@@ -155,7 +155,7 @@ struct SettingsView: View {
         .onChange(of: profile.lang) { model.live.forget() }
         .task { model.refreshServer() }
         .onDisappear { model.ledger.save() }
-        .fileExporter(isPresented: $exporting, document: exportDoc, contentType: .json, defaultFilename: "bolkhata-backup-\(Date.now.formatted(.iso8601.year().month().day()))") { result in
+        .fileExporter(isPresented: $exporting, document: exportDoc, contentType: .json, defaultFilename: "vui-backup-\(Date.now.formatted(.iso8601.year().month().day()))") { result in
             if case .failure(let error) = result { message = error.localizedDescription }
         }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.json]) { result in
@@ -196,7 +196,7 @@ struct SettingsView: View {
         }
     }
 
-    /// A way to connect BolKhata to other systems that is not built yet: its name, and "Coming soon" in plain words.
+    /// A way to connect VUI to other systems that is not built yet: its name, and "Coming soon" in plain words.
     private func connect(_ title: S, _ lang: Lang) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(verbatim: L10n.t(title, lang)).foregroundStyle(Theme.ink)

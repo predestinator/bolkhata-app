@@ -12,12 +12,19 @@ test('sw.js is served with a content-hash cache name, stable between requests', 
     const a = await fetch(`${base}/sw.js`), b = await fetch(`${base}/sw.js`);
     const ta = await a.text(), tb = await b.text();
     const ca = ta.match(/const C = '([^']+)';/)?.[1], cb = tb.match(/const C = '([^']+)';/)?.[1];
-    assert.match(ca, /^bolkhata-[A-Za-z0-9_-]{12}$/);
+    assert.match(ca, /^vui-[A-Za-z0-9_-]{12}$/);
     assert.equal(ca, cb, 'same files, same name');
     const onDisk = readFileSync(new URL('../sw.js', import.meta.url), 'utf8').match(/const C = '([^']+)';/)[1];
     assert.notEqual(ca, onDisk, 'the hand-written name is replaced');
     assert.equal(a.headers.get('cache-control'), 'no-cache');
     const etag = a.headers.get('etag');
     assert.equal((await fetch(`${base}/sw.js`, { headers: { 'if-none-match': etag } })).status, 304);
+    const shell = [...readFileSync(new URL('../sw.js', import.meta.url), 'utf8').match(/const SHELL = \[([\s\S]*?)\];/)[1].matchAll(/'([^']+)'/g)].map((m) => m[1]);
+    for (const f of shell) {
+      const path = f === './' ? '/' : '/' + f.replace(/^\.\//, '');
+      const res = await fetch(base + path);
+      assert.equal(res.status, 200, `${path} is in the app shell, so the server has to serve it or install never finishes`);
+      await res.arrayBuffer();
+    }
   } finally { srv.close(); }
 });

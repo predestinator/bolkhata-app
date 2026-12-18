@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="hi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#f3ecdf">
+<meta name="color-scheme" content="light dark">
+<title>VUI</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="studio.css">
+</head>
+<body>
+<main id="stage" class="stage tone-paper"><p class="idle" id="idle">बोलो</p></main>
+<div class="talk">
+  <p class="heard" id="heard" aria-live="polite"></p>
+  <form class="type" id="type" hidden>
+    <input id="typed" autocomplete="off" enterkeyhint="go" aria-label="Type">
+    <button type="submit">OK</button>
+  </form>
+  <div class="cluster">
+    <button class="keys" id="keys" type="button" aria-expanded="false" aria-controls="type" aria-label="Type">⌨</button>
+    <button class="mic" id="mic" type="button" aria-pressed="false" aria-label="Talk">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 14a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v5a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V21h2v-3.08A7 7 0 0 0 19 11h-2z"/></svg>
+    </button>
+  </div>
+</div>
+<script type="module" src="src/studio.js"></script>
+</body>
+</html>

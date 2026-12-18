@@ -5,8 +5,8 @@
 //   payLink          the https page that opens it; WhatsApp does not make upi:// tappable. Same params, plus the language
 //   reminderPayLink  what a reminder prints: the pay link, or '' when the pay page would refuse the payment
 
-export const PAY_BASE = 'https://bolkhata-in.fly.dev';
-export const DEFAULT_NOTE = 'BolKhata udhaar';
+export const PAY_BASE = 'https://vui.fly.dev';
+export const DEFAULT_NOTE = 'VUI udhaar';
 export const MAX_NAME = 60;
 export const MIN_AMOUNT = 1;
 export const MAX_AMOUNT = 1e6;

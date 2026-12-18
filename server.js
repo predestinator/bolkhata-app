@@ -57,10 +57,11 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { WebSocket, WebSocketServer } from 'ws';
 import { createDevLog } from './devlog.js';
 import { LANG, LANG_LIST, isLang, fromAiTag } from './src/langs.js';
+import { cleanScreen, compose, screenRequest, readScreen, readUsage, fallbackRequest, readFallback, UI_FALLBACK_MODEL, UI_CAPS } from './src/screen.js';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.txt': 'text/plain; charset=utf-8', '.pptx': 'application/vnd.openxmlformats-officedocument.presentationml.presentation' };
-const PUBLIC = /^\/(app|index\.html|pay\.html|pay|styles\.css|manifest\.webmanifest|sw\.js|icon\.svg|icons\/[\w.-]+\.png|src\/[\w.-]+\.js|docs\/screenshots\/[\w.-]+\.png|deck|deck\/|deck\/index\.html|deck\/deck\.js|deck\/img\/[\w.-]+\.png|deck\/BolKhata\.pptx)?$/;
+const PUBLIC = /^\/(app|khata|index\.html|studio\.html|pay\.html|pay|styles\.css|studio\.css|manifest\.webmanifest|sw\.js|icon\.svg|icons\/[\w.-]+\.png|src\/[\w.-]+\.js|docs\/screenshots\/[\w.-]+\.png|deck|deck\/|deck\/index\.html|deck\/deck\.js|deck\/img\/[\w.-]+\.png|deck\/VUI\.pptx|site|site\/|site\/index\.html)?$/;
 const WISPR_HOST = 'https://platform-api.wisprflow.ai';
 const SARVAM_HOST = 'https://api.sarvam.ai';
 const GEMINI_HOST = 'https://generativelanguage.googleapis.com';
@@ -1730,6 +1731,8 @@ export function createServer({ key = process.env.WISPR_API_KEY || '', wisprUrl =
   const langTake = rateLimiter(langLimit, aiWindowMs), understandTake = rateLimiter(understandLimit, aiWindowMs);
   // A question answered costs one generateContent call: askLimit per client IP per window (60 per 10 minutes).
   const askTake = rateLimiter(askLimit, aiWindowMs);
+  // A screen is one Decisions call (Flash-Lite only if that call is refused). 30 per IP per window.
+  const uiTake = rateLimiter(30, aiWindowMs);
   // A reading costs one generateContent call, asked only when the client's own rules are unsure: parseLimit per IP per window.
   const parseTake = rateLimiter(parseLimit, aiWindowMs);
   // A typed or queued sentence read in its deal context (POST /api/read): readLimit per IP per window.
@@ -1938,7 +1941,7 @@ export function createServer({ key = process.env.WISPR_API_KEY || '', wisprUrl =
     const h = crypto.createHash('sha256').update(sw.buf);
     for (const f of list) { try { h.update((await fileInfo(path.join(ROOT, f))).buf); } catch { h.update(`missing:${f}`); } }
     const ver = h.digest('base64url').slice(0, 12);
-    if (swBuilt?.ver !== ver) swBuilt = { ver, info: { buf: Buffer.from(src.replace(/const C = '[^']*';/, `const C = 'bolkhata-${ver}';`)), etag: `"sw-${ver}"` } };
+    if (swBuilt?.ver !== ver) swBuilt = { ver, info: { buf: Buffer.from(src.replace(/const C = '[^']*';/, `const C = 'vui-${ver}';`)), etag: `"sw-${ver}"` } };
     return swBuilt.info;
   }
   // Live listening: Sarvam realtime upstream, a Gemini reading of each final and of changed partials.
@@ -1947,6 +1950,41 @@ export function createServer({ key = process.env.WISPR_API_KEY || '', wisprUrl =
     pingMs: streamPingMs, debounceMs: readDebounceMs, maxWaitMs: readMaxWaitMs, readTimeoutMs: timeouts.read, clientIp,
     readUtterance, transcribeHeld, holdMaxBytes: Math.round(holdMaxMs * PCM_BYTES_PER_MS), holdFlushMs,
     holdTimeoutMs: timeouts.stt + holdFlushMs, logger: quiet ? () => {} : logger });
+  /** One utterance -> a screen choice. Decisions first. Flash-Lite only on 429, 404 or 503. */
+  async function screenFromModel(q) {
+    const priorScreen = q.prior?.screen || null;
+    const empty = { decision: null, tokens: { in: 0, out: 0 }, source: 'local', model: null };
+    if (!geminiKey) return empty;
+    let spent = { in: 0, out: 0 };
+    try {
+      const { j } = await gemini('/v1beta/decisions', screenRequest(q.text, priorScreen), 4000);
+      spent = readUsage(j);
+      if (j?.prompt_feedback?.block_reason || j?.promptFeedback?.blockReason) return { ...empty, tokens: spent };
+      const decision = readScreen(j?.answers);
+      return decision ? { decision, tokens: spent, source: 'decisions', model: DECISION_MODEL } : { ...empty, tokens: spent };
+    } catch (e) {
+      if (![429, 404, 503].includes(e?.upstream)) return empty;
+      let body = fallbackRequest({ text: q.text, lang: q.lang, priorScreen });
+      const path = `/v1beta/models/${UI_FALLBACK_MODEL}:generateContent`;
+      const once = async (payload) => gemini(path, payload, 8000);
+      try {
+        let j;
+        try { j = (await once(body)).j; }
+        catch (e2) {
+          if (e2?.upstream !== 400) throw e2;
+          const generationConfig = { ...body.generationConfig };
+          delete generationConfig.thinkingConfig;
+          j = (await once({ ...body, generationConfig })).j;
+        }
+        const used = readUsage(j);
+        spent = { in: spent.in + used.in, out: spent.out + used.out };
+        const text = (j?.candidates?.[0]?.content?.parts || []).filter((p) => !p?.thought).map((p) => (typeof p?.text === 'string' ? p.text : '')).join('');
+        const decision = readFallback(text);
+        return decision ? { decision, tokens: spent, source: 'flash-lite', model: UI_FALLBACK_MODEL } : { ...empty, tokens: spent };
+      } catch { return { ...empty, tokens: spent }; }
+    }
+  }
+
   const server = http.createServer(async (req, res) => {
     const id = String(req.headers['x-request-id'] || crypto.randomUUID()).slice(0, 64);
     const t0 = performance.now();
@@ -2071,6 +2109,22 @@ export function createServer({ key = process.env.WISPR_API_KEY || '', wisprUrl =
           ...(got.dropped ? { dropped: got.dropped } : {}), ...(got.tries > 1 ? { tries: got.tries } : {}) });
         return send(200, JSON.stringify(got.reading), JSON_T, NO_STORE);
       }
+      if (url.pathname === '/api/ui') {
+        if (req.method !== 'POST') return send(405, JSON.stringify({ error: 'POST only' }), JSON_T, { Allow: 'POST' });
+        if (!String(req.headers['content-type'] || '').startsWith(JSON_T)) return send(415, JSON.stringify({ error: 'JSON only' }));
+        const buf = await readBody(req, UI_CAPS.bodyBytes);
+        if (!buf) return send(413, JSON.stringify({ error: 'too large' }));
+        let body; try { body = JSON.parse(buf.toString('utf8')); } catch { return send(400, JSON.stringify({ error: 'bad JSON' })); }
+        const q = cleanScreen(body);
+        if (q.error) return send(400, JSON.stringify({ error: q.error }));
+        Object.assign(meta, { chars: q.text.length, lang: q.lang, prior: q.prior?.screen || null });
+        const wait = uiTake(clientIp(req));
+        if (wait) return send(429, JSON.stringify({ error: 'rate-limited' }), JSON_T, { ...NO_STORE, 'Retry-After': String(wait) });
+        const got = await screenFromModel(q);
+        const spec = compose({ text: q.text, lang: q.lang, decision: got.decision, prior: q.prior });
+        Object.assign(meta, { source: got.source, model: got.model, screen: spec.screen, tokensIn: got.tokens.in, tokensOut: got.tokens.out });
+        return send(200, JSON.stringify({ spec, source: got.source, model: got.model, tokens: got.tokens }), JSON_T, NO_STORE);
+      }
       if (url.pathname === '/api/wispr-token') {
         // Short-lived Wispr client token (JWT) so the browser talks to Wispr directly without ever holding the API key.
         if (req.method !== 'POST') return send(405, JSON.stringify({ detail: 'POST only' }), JSON_T, { Allow: 'POST' });
@@ -2182,19 +2236,26 @@ export function createServer({ key = process.env.WISPR_API_KEY || '', wisprUrl =
         return send(200, JSON.stringify(out), JSON_T, NO_STORE);
       }
       if (req.method !== 'GET' && req.method !== 'HEAD') return send(405, 'method not allowed', 'text/plain; charset=utf-8', { Allow: 'GET, HEAD' });
+      // Old deck filename, from before the VUI rename. Checked before the public allow-list, which only names VUI.pptx.
+      if (url.pathname === '/deck/BolKhata.pptx') return send(301, undefined, 'text/plain; charset=utf-8', { Location: '/deck/VUI.pptx' });
       if (!PUBLIC.test(url.pathname)) return send(404, 'not found', 'text/plain; charset=utf-8');
       // /deck is the competition deck (deck/index.html); the trailing slash keeps its relative img/ and deck.js paths working.
       if (url.pathname === '/deck') return send(301, undefined, 'text/plain; charset=utf-8', { Location: `/deck/${url.search}` });
       // /pay is the customer-facing UPI pay page that reminders link to (pay.html).
-      // '/' is the submission page (site/index.html: the iPhone app's screens, the deck, the repository); the web build of the
-      // app is at /app (same index.html; its relative asset paths resolve from /).
-      const file = path.join(ROOT, url.pathname === '/' ? 'site/index.html' : url.pathname === '/app' ? 'index.html' : url.pathname === '/pay' ? 'pay.html' : url.pathname === '/deck/' ? 'deck/index.html' : url.pathname);
+      // '/' and /app are the voice surface (studio.html). /khata is the earlier ledger, kept for its tests.
+      const page = url.pathname === '/' || url.pathname === '/app' ? 'studio.html'
+        : url.pathname === '/khata' ? 'index.html'
+        : url.pathname === '/pay' ? 'pay.html'
+        : url.pathname === '/deck/' ? 'deck/index.html'
+        : url.pathname === '/site' || url.pathname === '/site/' ? 'site/index.html'
+        : url.pathname;
+      const file = path.join(ROOT, page);
       let info;
       try { info = url.pathname === '/sw.js' ? await swInfo() : await fileInfo(file); } catch { return send(404, 'not found', 'text/plain; charset=utf-8'); }
       // HTML, the service worker and the deck revalidate every time so updates land; everything else is versioned by the SW cache.
       const cache = /\.(html|js|webmanifest)$/.test(file) || url.pathname === '/' || url.pathname.startsWith('/deck/') ? 'no-cache' : 'public, max-age=86400';
       const headers = { ETag: info.etag, 'Cache-Control': cache };
-      if (file.endsWith('.pptx')) headers['Content-Disposition'] = 'attachment; filename="BolKhata.pptx"';
+      if (file.endsWith('.pptx')) headers['Content-Disposition'] = 'attachment; filename="VUI.pptx"';
       if (req.headers['if-none-match'] === info.etag) return send(304, undefined, TYPES[path.extname(file)] || 'application/octet-stream', headers);
       return send(200, info.buf, TYPES[path.extname(file)] || 'application/octet-stream', headers);
     } catch (e) {
@@ -2218,7 +2279,7 @@ export function createServer({ key = process.env.WISPR_API_KEY || '', wisprUrl =
 if (import.meta.url === pathToFileURL(process.argv[1] || '').href) {
   const port = Number(process.env.PORT || 8080);
   const server = createServer();
-  server.listen(port, () => log({ msg: `BolKhata on http://localhost:${port}`, wispr: process.env.WISPR_API_KEY ? 'set' : 'not set',
+  server.listen(port, () => log({ msg: `VUI on http://localhost:${port}`, wispr: process.env.WISPR_API_KEY ? 'set' : 'not set',
     ai: process.env.SARVAM_API_KEY ? 'set' : 'not set', gemini: String(process.env.GEMINI_API_KEY || '').trim() ? 'set' : 'not set', speaker: pickSpeaker(process.env.SARVAM_SPEAKER),
     whatsapp: String(process.env.WHATSAPP_TOKEN || '').trim() && String(process.env.WHATSAPP_PHONE_NUMBER_ID || '').trim() ? 'set' : 'not set' }));
   const stop = (sig) => { log({ msg: 'shutting down', sig }); server.close(() => process.exit(0)); setTimeout(() => process.exit(0), 5000).unref(); };

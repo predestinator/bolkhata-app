@@ -34,8 +34,8 @@ export function freeze(on) { frozen = on; }
 
 /** Checks and normalises a backup file (v2 or v3). Throws with a short reason when it isn't one. Returns a v3 state. */
 export function parseBackup(obj) {
-  if (!obj || typeof obj !== 'object' || !Array.isArray(obj.customers) || !Array.isArray(obj.entries)) throw new Error('not a BolKhata backup');
-  if (obj.v != null && !(Number(obj.v) >= 1 && Number(obj.v) <= 3)) throw new Error('backup from a newer BolKhata');
+  if (!obj || typeof obj !== 'object' || !Array.isArray(obj.customers) || !Array.isArray(obj.entries)) throw new Error('not a VUI backup');
+  if (obj.v != null && !(Number(obj.v) >= 1 && Number(obj.v) <= 3)) throw new Error('backup from a newer VUI');
   const nos = new Set(), ids = new Set();
   const customers = obj.customers.map((c, i) => {
     const no = Number(c?.no);

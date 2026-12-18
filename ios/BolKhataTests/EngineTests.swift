@@ -158,7 +158,7 @@ struct EngineTests {
     @Test func upiLinkWithoutWebAPIs() {
         // JavaScriptCore has no URLSearchParams; the bundle brings a stand-in that encodes like the browser.
         #expect(engine.upiLink(vpa: "shreeganesh@upi", payee: "Shree Ganesh Kirana", amount: 120)
-                == "upi://pay?pa=shreeganesh%40upi&pn=Shree%20Ganesh%20Kirana&am=120.00&cu=INR&tn=BolKhata%20udhaar")
+                == "upi://pay?pa=shreeganesh%40upi&pn=Shree%20Ganesh%20Kirana&am=120.00&cu=INR&tn=VUI%20udhaar")
     }
 
     @Test func categories() {

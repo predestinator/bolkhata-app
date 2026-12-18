@@ -2,7 +2,7 @@
 // node scripts/devlog-tail.mjs [--follow] [--level warn] [--since N] [--install ID] [--base URL]
 import { execFileSync } from 'node:child_process';
 const arg = (k, d) => { const i = process.argv.indexOf(k); return i > 0 ? process.argv[i + 1] : d; };
-const base = arg('--base', 'https://bolkhata-in.fly.dev');
+const base = arg('--base', 'https://vui.fly.dev');
 const follow = process.argv.includes('--follow');
 const token = execFileSync('gh', ['auth', 'token'], { env: { ...process.env, GH_CONFIG_DIR: process.env.GH_CONFIG_DIR || new URL('../.git/gh', import.meta.url).pathname.replace(/^\/(\w:)/, '$1') } }).toString().trim();
 let since = Number(arg('--since', 0));

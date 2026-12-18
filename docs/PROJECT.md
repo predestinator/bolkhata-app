@@ -1,4 +1,4 @@
-# BolKhata: everything about the project in one place
+# VUI: everything about the project in one place
 
 Written 13 Dec 2026 for Sahil. No secret values here; only where each one lives.
 
@@ -8,9 +8,9 @@ A voice ledger and order book for small Indian shops and restaurants, for owners
 
 | Surface | Where | State |
 |---|---|---|
-| Web app (PWA) | https://bolkhata-in.fly.dev | Live; installable on any phone; works offline after the first visit |
+| Web app (PWA) | https://vui.fly.dev | Live; installable on any phone; works offline after the first visit |
 | iOS app | Sahil's iPhone 15, bundle `com.sahilbhalerao.bolkhata` | Installed directly from the Mac (free team); expires about 19 Dec 2026 |
-| Pay page | https://bolkhata-in.fly.dev/pay | Customer-facing UPI page that reminders link to |
+| Pay page | https://vui.fly.dev/pay | Customer-facing UPI page that reminders link to |
 
 ## Tech stack
 
@@ -30,7 +30,7 @@ A voice ledger and order book for small Indian shops and restaurants, for owners
 | Google Gemini API | Decisions API (gemini-decision-1: language from audio, early picks of customer and items); gemini-flash-latest for transcription fallback and answers to questions | Shared Gemini key (Google AI Studio) | Pay per token; Decisions $0.10 per million input tokens |
 | Meta WhatsApp Cloud API | Order confirmation, bill receipt, payment reminder templates (hi, mr, en) | Personal Meta app (Grok Bot set up) | About ₹0.115 per utility message; templates need Meta approval |
 | Wispr Flow | Not used (API is invite-only); code path exists if a key arrives | none | none |
-| fly.io | Hosting, app `bolkhata-in`, Singapore, one shared-cpu-1x 256 MB machine | the owner's personal account | Pay as you go; one small machine is a few dollars a month (check the fly dashboard) |
+| fly.io | Hosting, app `vui`, Singapore, one shared-cpu-1x 256 MB machine | the owner's personal account | Pay as you go; one small machine is a few dollars a month (check the fly dashboard) |
 | Apple Developer Program | TestFlight and year-long installs | the owner's Apple ID | $99 a year; enrolled, not active yet |
 | GitHub | Private repo `predestinator/bolkhata-app` | predestinator | Free plan; Actions not used (stopped on billing 12 Dec; releases run locally) |
 
@@ -40,7 +40,7 @@ A voice ledger and order book for small Indian shops and restaurants, for owners
 |---|---|---|
 | GitHub predestinator | Windows Credential Manager on Claude's PC; repo-local gh config `C:\Agentic\BK\.git\gh` | Claude (git push, issues) |
 | fly.io (personal) | Repo-local flyctl config `C:\Agentic\BK\.git\fly` (sign-in pending as of 13 Dec) | Claude (`npm run ship`) |
-| App secrets: `GEMINI_API_KEY`, `SARVAM_API_KEY`, `WHATSAPP_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_WABA_ID`, `WHATSAPP_VERIFY_TOKEN`, `WHATSAPP_APP_SECRET` | fly secrets on `bolkhata-in` | The server only; set by Grok Bot with `fly secrets set` |
+| App secrets: `GEMINI_API_KEY`, `SARVAM_API_KEY`, `WHATSAPP_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_WABA_ID`, `WHATSAPP_VERIFY_TOKEN`, `WHATSAPP_APP_SECRET` | fly secrets on `vui` | The server only; set by Grok Bot with `fly secrets set` |
 | Apple ID | Xcode on Sahil's Mac | Mac Claude session (builds, installs, TestFlight) |
 | Sarvam, Google AI Studio, Meta developer | Sahil's browser sign-ins | Grok Bot (ops) |
 

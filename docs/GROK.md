@@ -1,9 +1,9 @@
 <!-- scan-ok(title-case-heading): Grok Bot is a product name -->
-# Brief for Grok Bot: BolKhata
+# Brief for Grok Bot: VUI
 
 From the bk Claude session, on Sahil's request (12 Dec 2026). You have Sahil's logins and may create accounts where this brief says so.
 
-BolKhata is a voice ledger for Indian shopkeepers: they speak a deal ("Ramesh ko 200 udhaar") and the app writes it, talks back and sends WhatsApp reminders. Live at https://bolkhata-in.fly.dev (fly.io app `bolkhata-in` on the owner's personal account, region `sin`). Private repo `predestinator/bolkhata-app`. Never push to `predestinator/bolkhata`.
+VUI is a voice ledger for Indian shopkeepers: they speak a deal ("Ramesh ko 200 udhaar") and the app writes it, talks back and sends WhatsApp reminders. Live at https://vui.fly.dev (fly.io app `vui` on the owner's personal account, region `sin`). Private repo `predestinator/bolkhata-app`. Never push to `predestinator/bolkhata`.
 
 **Start here: issue #9 (pinned), a checklist to run top to bottom.**
 
@@ -26,7 +26,7 @@ Claude is changing the code on `main` today (11 languages, AI voice, iOS parity)
 | Lane | What | Output |
 |---|---|---|
 | Language review | For Bengali, Telugu, Tamil, Gujarati, Kannada, Odia, Malayalam, Punjabi: read every string in `src/i18n.js`, the replies in `src/ledger.js`, the onboarding prompts in `src/onboard.js` and `ios/BolKhata/UI/Strings.swift`. Fix wording that a shopkeeper would not say (too formal, wrong word, wrong script, broken grammar). Change string values only, never keys or code | PR `grok/lang-review`, one commit per language, with a table of what changed and why |
-| Live test | On https://bolkhata-in.fly.dev at phone size, in each language: give credit, take a payment, ask a balance by name and by number, add a new customer, send a reminder, close the day ("aaj ka hisaab band karo" in that language). Use the keyboard button to type when you can't speak | One GitHub issue per bug on `predestinator/bolkhata-app`: language, exact words, expected, actual, screenshot |
+| Live test | On https://vui.fly.dev at phone size, in each language: give credit, take a payment, ask a balance by name and by number, add a new customer, send a reminder, close the day ("aaj ka hisaab band karo" in that language). Use the keyboard button to type when you can't speak | One GitHub issue per bug on `predestinator/bolkhata-app`: language, exact words, expected, actual, screenshot |
 | Parser phrases | Collect 10 real ways a shopkeeper says each of: credit given, payment received, balance, new customer, in each of the 8 languages above (native script, as speech recognition writes it, digits allowed) | `test/fixtures/phrases-<lang>.json` in a PR `grok/phrases`: `[{ "say": "...", "intent": "entry", "type": "credit", "amount": 200, "name": "Ramesh" }]` |
 
 Rules: no secrets in the repo, plain everyday language in the UI, and say when you are unsure of a wording rather than guessing.

@@ -9,7 +9,7 @@ import { isLang } from './langs.js';
 import { qrCode, qrSVG, capacity, MAX_VERSION } from './qr.js';
 import { upiLink, validVpa, validName, DEFAULT_NOTE, MIN_AMOUNT, MAX_AMOUNT } from './upi.js';
 
-// The page's words in every language BolKhata speaks (src/langs.js). Kept here, not in i18n.js: the page loads alone.
+// The page's words in every language VUI speaks (src/langs.js). Kept here, not in i18n.js: the page loads alone.
 export const STRINGS = {
   pay: { hi: 'UPI से भुगतान करें', mr: 'UPI ने पैसे भरा', en: 'Pay with UPI', bn: 'UPI দিয়ে টাকা দিন', te: 'UPIతో కట్టండి',
     ta: 'UPI-ல் கட்டுங்கள்', gu: 'UPI થી ચૂકવો', kn: 'UPI ಮೂಲಕ ಕಟ್ಟಿ', or: 'UPI ରେ ଦିଅନ୍ତୁ', ml: 'UPI വഴി അടയ്ക്കൂ', pa: 'UPI ਨਾਲ ਭੁਗਤਾਨ ਕਰੋ' },
