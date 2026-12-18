@@ -45,8 +45,8 @@ enum PhoneNumber {
 /// message carries the pay page.
 enum UPIPay {
     /// src/upi.js PAY_BASE: the server that serves /pay (pay.html).
-    static let payBase = "https://bolkhata-in.fly.dev"
-    static let defaultNote = "BolKhata udhaar"
+    static let payBase = "https://vui.fly.dev"
+    static let defaultNote = "VUI udhaar"
     static let maxName = 60
     static let minAmount = 1.0
     static let maxAmount = 1_000_000.0
@@ -125,7 +125,7 @@ enum UPIPay {
 
 // MARK: - Template messages
 
-/// The shop as messages name it: shop, else owner, else BolKhata (AppModel.shopLabel); its phone and UPI ID.
+/// The shop as messages name it: shop, else owner, else VUI (AppModel.shopLabel); its phone and UPI ID.
 struct ShopDetails: Equatable, Sendable {
     var shop: String
     var phone: String = ""

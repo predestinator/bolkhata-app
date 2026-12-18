@@ -48,13 +48,13 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.sahilbhalerao.bolkhata
         TARGETED_DEVICE_FAMILY: "1"
         GENERATE_INFOPLIST_FILE: YES
-        INFOPLIST_KEY_CFBundleDisplayName: BolKhata
+        INFOPLIST_KEY_CFBundleDisplayName: VUI
         INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.finance
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
         INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone: UIInterfaceOrientationPortrait
         INFOPLIST_KEY_ITSAppUsesNonExemptEncryption: NO
-        INFOPLIST_KEY_NSMicrophoneUsageDescription: "BolKhata listens when you tap and speak, to write udhaar and payments in your book. When online, the sentence is also sent to the BolKhata server to understand it better. बोलकर हिसाब लिखने के लिए माइक चाहिए।"
+        INFOPLIST_KEY_NSMicrophoneUsageDescription: "VUI listens when you tap and speak, to write udhaar and payments in your book. When online, the sentence is also sent to the VUI server to understand it better. बोलकर हिसाब लिखने के लिए माइक चाहिए।"
         INFOPLIST_KEY_NSSpeechRecognitionUsageDescription: "Your words are turned into text, on this iPhone where it can, to understand the entry. आवाज़ को लिखे हुए शब्दों में बदलने के लिए।"
         INFOPLIST_KEY_NSCameraUsageDescription: "Take a photo of a customer so you can find them by face. ग्राहक को चेहरे से पहचानने के लिए फ़ोटो।"
         INFOPLIST_KEY_NSPhotoLibraryUsageDescription: "Pick a customer's photo from your pictures. ग्राहक की फ़ोटो चुनने के लिए।"
@@ -76,7 +76,7 @@ targets:
     info:
       path: Support/BolKhataLive-Info.plist
       properties:
-        CFBundleDisplayName: BolKhata
+        CFBundleDisplayName: VUI
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         NSExtension:
