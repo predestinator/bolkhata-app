@@ -1,4 +1,4 @@
-// BolKhata app: routing, screens, the one text pipeline, commits, sheets, onboarding, demo.
+// VUI app: routing, screens, the one text pipeline, commits, sheets, onboarding, demo.
 // Home is two halves (docs/CONTRACTS-v7.md, paced by docs/CONTRACTS-v8.md, split.js): on top, from the first words, what
 // is being understood and the options to pick from, or the answer to a question; below, calm while the owner speaks, then
 // the one action card once the sentence is final and read (rules first, then the server's reading when the rules are
@@ -247,7 +247,7 @@ function render() {
   else if (r.name === 'register') { draft ||= blankReg(); SPLIT.stopCountdown(); v.innerHTML = viewRegister(draft, pending?.kind === 'register'); }
   else { view = 'home'; }
   // Home is the board (src/board.js, as on iOS): two halves and the talk button, wired to the session and the live stream.
-  if (view === 'home' && !ob) BOARD.mount(v, boardDeps); else { BOARD.unmount(); if (view === 'home') v.innerHTML = viewHome(); }
+  if (view === 'home' && !ob && !globalThis.__splitHome) BOARD.mount(v, boardDeps); else { BOARD.unmount(); if (view === 'home') v.innerHTML = viewHome(); }
   document.body.dataset.view = view;
   document.body.dataset.biz = isRestaurant() ? 'restaurant' : 'kirana';
   if (view === 'home') { stageShow(false); if (!BOARD.active()) { repaintCard(); SPLIT.mount(); LIVE.renderRail(true); } }
@@ -1113,7 +1113,7 @@ function confirmSheet(q, yesLabel, yes, ic) {
   sheet(confirmHTML(q, yesLabel, ic));
   $('#cfYes').onclick = () => { $('#sheet').close(); yes(); };
 }
-const shopLabel = () => st.settings.shop || st.settings.owner || 'BolKhata';
+const shopLabel = () => st.settings.shop || st.settings.owner || 'VUI';
 function openReminder(c) {
   if (!c) return;
   const b = bal(c.id), shop = shopLabel(), vpa = st.settings.vpa;
@@ -1208,7 +1208,7 @@ function openSettings() {
   $('#sFresh').onclick = () => { keep(); confirmSheet(tt('startFreshQ'), tt('eraseAll'), startFresh); };
   $('#sExport').onclick = async () => {
     const a = document.createElement('a'); a.href = URL.createObjectURL(backupBlob(await exportPhotos()));
-    a.download = `bolkhata-backup-${K.dayKey(new Date())}.json`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+    a.download = `vui-backup-${K.dayKey(new Date())}.json`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
   };
   $('#sImport').onchange = async (ev) => {
     const f = ev.target.files?.[0]; if (!f) return;

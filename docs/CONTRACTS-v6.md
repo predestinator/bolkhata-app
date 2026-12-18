@@ -11,7 +11,7 @@ The fixed interfaces between the parallel workers of 12 Dec 2026. Change one onl
 | Restaurants and menus | A business type `restaurant`: a menu, spoken orders ("do masala dosa aur ek filter coffee"), menu suggestions for vague asks ("kuch meetha", "something spicy", "like paneer"), demo data. Hands-free order capture |
 | Language confirmation | While the owner speaks, give it a moment, confirm the language, then switch the whole app. If not confident, use the default language (the owner's chosen one, else English) |
 | Demo reset | A visible way to start from scratch and to load a demo (kirana or restaurant) |
-| API / automation / POS | Settings section "Connect": BolKhata API, automations, connect to any POS, each marked "Coming soon" in plain text (no pill chips) |
+| API / automation / POS | Settings section "Connect": VUI API, automations, connect to any POS, each marked "Coming soon" in plain text (no pill chips) |
 | iOS polish | No jitter, no overlapping letters, onboarding laid out properly |
 
 ## Engine (src/, plain ESM, runs in browsers and JavaScriptCore; bundled for iOS)

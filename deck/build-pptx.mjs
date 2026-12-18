@@ -1,4 +1,4 @@
-// Renders layout.mjs to deck/BolKhata.pptx with pptxgenjs (a devDependency; the Docker image does not need it).
+// Renders layout.mjs to deck/VUI.pptx with pptxgenjs (a devDependency; the Docker image does not need it).
 // Run: npm i (once), then node deck/build-pptx.mjs (or npm run deck for both formats).
 // 1600 design px = 13.333 in (LAYOUT_WIDE), so 120 px = 1 in and 1 px of type = 0.6 pt.
 import { fileURLToPath } from 'node:url';
@@ -14,7 +14,7 @@ const file = (rel) => fileURLToPath(new URL(rel, import.meta.url));
 
 const pres = new pptxgen();
 pres.layout = 'LAYOUT_WIDE';
-pres.title = 'BolKhata: the shop’s khata, spoken';
+pres.title = 'VUI: the shop’s khata, spoken';
 pres.author = 'Sahil Bhalerao';
 pres.theme = { headFontFace: FONT, bodyFontFace: FONT };
 pres.defineSlideMaster({ title: 'LIGHT', background: { color: K.ground } });
@@ -92,5 +92,5 @@ for (const s of slides()) {
   if (s.notes) slide.addNotes(s.notes);
 }
 
-await pres.writeFile({ fileName: file('./BolKhata.pptx') });
-console.log('deck/BolKhata.pptx written');
+await pres.writeFile({ fileName: file('./VUI.pptx') });
+console.log('deck/VUI.pptx written');

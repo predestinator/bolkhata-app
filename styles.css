@@ -1,4 +1,4 @@
-/* BolKhata: a ticket machine you talk to.
+/* VUI: a ticket machine you talk to.
    Cream paper and warm brown ink. Claude orange is the machine itself: the big key, the mic, the logo.
    Crimson only ever means goods went out on credit; green only ever means money came in.
    Saved entries are printed tickets: a coloured stub, two notches at the perforation, a torn right edge. */
@@ -394,9 +394,9 @@ button.sp-tk:active { transform: translateY(2px) }
   .sp-row:has(.sp-act) { gap: 6px }
   .sp-act { font-size: 12.5px; line-height: 1.25; padding: 0 2px } .sp-act .ic { width: 20px; height: 20px }
 }
-.sp-act { flex: 1 1 0; min-width: 0; height: 64px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; padding: 0 4px; border-radius: var(--r-m);
+.sp-act { flex: 1 1 0; min-width: 0; min-height: 64px; height: auto; overflow: hidden; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; padding: 4px; border-radius: var(--r-m);
   background: var(--paper); font-weight: 800; font-size: 15px; line-height: 1.2; text-align: center }
-.sp-act span { max-width: 100%; overflow-wrap: break-word; hyphens: auto }
+.sp-act span { max-width: 100%; overflow: hidden; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2 }
 .sp-act .ic { width: 24px; height: 24px; color: var(--in) }
 #spKhata .ic { color: var(--out) } #spTable .ic { color: var(--mute) }
 .sp-undo { display: inline-flex; align-items: center; gap: var(--s2); height: 64px; padding: 0 var(--s5) 0 var(--s4); border-radius: var(--r-m); background: var(--ink); color: var(--ground); font-weight: 800; font-size: var(--t-m) }

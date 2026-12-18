@@ -1,5 +1,5 @@
 {
-  "name": "bolkhata",
+  "name": "vui",
   "version": "0.3.0",
   "description": "Voice-first udhaar book for small shops. Speak and the screen shows the deal as pictures while you talk: faces, goods, real notes. Hindi, Marathi, English. On-device speech and on-device AI where the browser has them; works offline with no keys.",
   "type": "module",

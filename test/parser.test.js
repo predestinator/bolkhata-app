@@ -154,7 +154,7 @@ test('ledger seed, balances, replies, UPI link and reminder', () => {
   const link = upiLink({ vpa: 'shop@upi', payee: 'Shree Ganesh Kirana', amount: 215 });
   assert.match(link, /^upi:\/\/pay\?pa=shop%40upi&pn=Shree%20Ganesh%20Kirana&am=215\.00&cu=INR&tn=/);
   assert.match(reminderText(SEED_CUSTOMERS[0], 215, 'Shree Ganesh Kirana', link),
-    /रमेश पाटील.*₹215.*नं\. 1.*https:\/\/bolkhata-in\.fly\.dev\/pay\?pa=shop%40upi&pn=Shree%20Ganesh%20Kirana&am=215\.00&tn=BolKhata%20udhaar&l=mr /);
+    /रमेश पाटील.*₹215.*नं\. 1.*https:\/\/vui\.fly\.dev\/pay\?pa=shop%40upi&pn=Shree%20Ganesh%20Kirana&am=215\.00&tn=VUI%20udhaar&l=mr /);
   assert.equal(balanceReply(SEED_CUSTOMERS[0], 215, 'mr'), 'रमेश पाटील यांचे ₹215 बाकी आहे.');
   assert.equal(balanceReply(SEED_CUSTOMERS[0], 215, 'hi'), 'रमेश पाटील का ₹215 बाकी है।');
 });

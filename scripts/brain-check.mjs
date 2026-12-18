@@ -3,7 +3,7 @@
 // node scripts/brain-check.mjs [base-url]
 import { createSession } from '../src/session.js';
 import { SEED_CUSTOMERS } from '../src/ledger.js';
-const BASE = process.argv[2] || 'https://bolkhata-in.fly.dev';
+const BASE = process.argv[2] || 'https://vui.fly.dev';
 const lines = ['रमेश को दो किलो चावल एक सौ बीस उधार', 'हाँ', 'रमेश को', 'दो सौ उधार', 'नहीं, ढाई सौ', 'हाँ', 'इमरान ने पाँच सौ दिए', 'हाँ', 'एक सौ बीस उधार', 'मीना', 'नहीं'];
 const s = createSession({ customers: SEED_CUSTOMERS, entries: [], business: 'kirana', lang: 'hi' });
 const customerList = SEED_CUSTOMERS.map(({ id, no, name, nameDev }) => ({ id, no, name, nameDev }));

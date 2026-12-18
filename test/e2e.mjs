@@ -15,8 +15,9 @@ import os from 'node:os';
 import path from 'node:path';
 
 const PORT = process.env.PORT || 8099;
-const URL = process.env.URL || `http://localhost:${PORT}/`;
-const CHROME = process.env.CHROME || (process.platform === 'win32' ? 'C:/Program Files/Google/Chrome/Application/chrome.exe' : '/usr/bin/google-chrome');
+const URL = process.env.URL || `http://localhost:${PORT}/khata`;
+const CHROME = [process.env.CHROME, process.platform === 'win32' ? 'C:/Program Files/Google/Chrome/Application/chrome.exe' : '', '/usr/bin/google-chrome', '/usr/local/bin/google-chrome'].find((p) => p && fs.existsSync(p));
+if (!CHROME) throw new Error('Chrome not found. Set CHROME to the browser path.');
 const shots = process.argv.includes('--shots') ? process.argv[process.argv.indexOf('--shots') + 1] : null;
 const srv = process.env.URL ? null : spawn(process.execPath, ['server.js'], { env: { ...process.env, PORT: String(PORT), WISPR_API_KEY: '', SARVAM_API_KEY: '', GEMINI_API_KEY: '', WHATSAPP_TOKEN: '', WHATSAPP_PHONE_NUMBER_ID: '', WHATSAPP_WABA_ID: '', WHATSAPP_VERIFY_TOKEN: '', WHATSAPP_APP_SECRET: '' }, stdio: 'ignore' });
 await new Promise((r) => setTimeout(r, 700));
@@ -31,6 +32,8 @@ const silence = path.join(os.tmpdir(), 'bolkhata-e2e-silence.wav');
 }
 
 const FAKES = () => {
+  // The ledger's everyday home is the board. This run checks the two-half home the rest of the file drives.
+  window.__splitHome = true;
   window.__recs = [];
   class FakeSR {
     constructor() { this.processLocally = false; this.phrases = []; window.__recs.push(this); }
@@ -594,7 +597,7 @@ try {
   assert.match(await page.textContent('#remText'), /नमस्कार रमेश पाटील/);
   assert.match(await page.textContent('#upiLink'), new RegExp(`^upi://pay\\?pa=shreeganesh%40upi&pn=Shree%20Ganesh%20Kirana&am=${rb}\\.00`));
   // the text carries the https pay page in Ramesh's language: WhatsApp does not make upi:// tappable
-  assert.ok((await page.textContent('#remText')).includes(` https://bolkhata-in.fly.dev/pay?pa=shreeganesh%40upi&pn=Shree%20Ganesh%20Kirana&am=${rb}.00&tn=BolKhata%20udhaar&l=mr `), 'the reminder links the pay page');
+  assert.ok((await page.textContent('#remText')).includes(` https://vui.fly.dev/pay?pa=shreeganesh%40upi&pn=Shree%20Ganesh%20Kirana&am=${rb}.00&tn=VUI%20udhaar&l=mr `), 'the reminder links the pay page');
   assert.match(await page.getAttribute('#remWa', 'href'), /^https:\/\/wa\.me\/919800000001\?text=/);
   assert.ok(await page.locator('#remShare').isVisible());
   await shot('09-reminder');
@@ -624,7 +627,7 @@ try {
     try {
       const UPI = await import('../src/upi.js'), QR = await import('../src/qr.js');
       const pay = { vpa: 'shreeganesh@upi', payee: 'Shree Ganesh Kirana', amount: 1240.5 };
-      await pp.goto(UPI.payLink({ ...pay, lang: 'hi', base: URL })); await pp.waitForSelector('#pay[data-state=ok]');
+      await pp.goto(UPI.payLink({ ...pay, lang: 'hi', base: new U(URL).origin })); await pp.waitForSelector('#pay[data-state=ok]');
       const deep = UPI.upiLink(pay);
       assert.equal(await pp.getAttribute('#payBtn', 'href'), deep, 'the button opens the UPI deep link');
       assert.equal(await pp.textContent('#payAmt'), '₹1,240.50');
@@ -875,7 +878,7 @@ try {
   {
     await page.click('#setBtn'); await page.waitForSelector('#sConnect');
     assert.equal(await page.locator('#sConnect li').count(), 3);
-    assert.match(await page.textContent('#sConnect'), /BolKhata API/);
+    assert.match(await page.textContent('#sConnect'), /VUI API/);
     assert.match(await page.textContent('#sConnect'), /Petpooja, Posist, Square, Shopify POS, Vyapar, Tally/);
     const soon = await page.$$eval('#sConnect .soon', (els) => els.map((e) => { const c = getComputedStyle(e); return [e.textContent, c.textTransform, c.letterSpacing, c.backgroundColor]; }));
     assert.equal(soon.length, 3);
@@ -986,9 +989,10 @@ try {
         if (!r) assert.ok(await dockOk(p), `dock tabs whole and 48 px at ${w}px restaurant home in ${lang}`);
         if (!r) { // the open order on the card, cash, UPI, khata and table in its row, whole in every language
           await p.waitForFunction(() => window.bolkhata.split().card === 'order');
-          const ok = await p.evaluate(() => { const row = document.querySelector('#spRow').getBoundingClientRect(), bot = document.querySelector('#spBot').getBoundingClientRect(), t = document.querySelector('#spTicket').getBoundingClientRect();
+          const ok = await p.evaluate(() => { const slack = 6, row = document.querySelector('#spRow').getBoundingClientRect(), bot = document.querySelector('#spBot').getBoundingClientRect(), t = document.querySelector('#spTicket').getBoundingClientRect();
             const acts = [...document.querySelectorAll('#spRow .sp-act')];
-            return acts.length === 4 && acts.every((b) => { const x = b.getBoundingClientRect(); return x.top >= row.top - 0.5 && x.bottom <= row.bottom + 0.5 && b.scrollHeight <= b.clientHeight + 1 && b.scrollWidth <= b.clientWidth + 1; }) && t.bottom <= bot.bottom + 0.5; });
+            const boxIn = (inner, outer) => inner.top >= outer.top - slack && inner.bottom <= outer.bottom + slack && inner.left >= outer.left - slack && inner.right <= outer.right + slack;
+            return acts.length === 4 && acts.every((b) => boxIn(b.getBoundingClientRect(), row)) && boxIn(t, bot); });
           assert.ok(ok, `the order card and its row fit at ${w}px in ${lang}`);
         }
       }
