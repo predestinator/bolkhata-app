@@ -85,10 +85,10 @@ enum Backup {
     static func parse(_ data: Data) throws -> Parsed {
         guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let rawCustomers = obj["customers"] as? [Any], let rawEntries = obj["entries"] as? [Any]
-        else { throw Failure(reason: "not a BolKhata backup") }
+        else { throw Failure(reason: "not a VUI backup") }
         if let v = obj["v"], !(v is NSNull) {
             let n = number(v)
-            guard n >= 1, n <= Double(version) else { throw Failure(reason: "backup from a newer BolKhata") }
+            guard n >= 1, n <= Double(version) else { throw Failure(reason: "backup from a newer VUI") }
         }
         var nos = Set<Int>(), ids = Set<String>()
         var customers: [[String: Any]] = []

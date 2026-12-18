@@ -28,7 +28,7 @@ final class NetworkMonitor {
     }
 }
 
-/// The BolKhata server: the AI voice (/api/tts), AI listening (/api/listen), early picks while speaking
+/// The VUI server: the AI voice (/api/tts), AI listening (/api/listen), early picks while speaking
 /// (/api/understand), the language probe (/api/lang), answers to questions (/api/ask), the reading of a sentence
 /// (/api/parse) and what it offers (/api/config). Every request carries an
 /// X-Request-ID that the server logs, so one sentence can be followed end to end. No text or audio is logged here.
@@ -148,9 +148,9 @@ final class Server {
 
         var errorDescription: String? {
             switch self {
-            case .notConfigured: "The BolKhata server has no AI configured"
-            case .http(let code): "The BolKhata server answered \(code)"
-            case .badResponse: "The BolKhata server sent something unexpected"
+            case .notConfigured: "The VUI server has no AI configured"
+            case .http(let code): "The VUI server answered \(code)"
+            case .badResponse: "The VUI server sent something unexpected"
             case .tooLarge: "The recording is too long to send"
             }
         }
@@ -159,7 +159,7 @@ final class Server {
     /// The server's address: the one place it is set. An Info.plist value `BKServerURL` (https only) overrides it,
     /// for a staging build.
     nonisolated static let base: URL = {
-        let fallback = URL(string: "https://bolkhata-in.fly.dev")!
+        let fallback = URL(string: "https://vui.fly.dev")!
         guard let raw = Bundle.main.object(forInfoDictionaryKey: "BKServerURL") as? String,
               let url = URL(string: raw), url.scheme == "https", url.host() != nil
         else { return fallback }

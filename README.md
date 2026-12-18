@@ -13,7 +13,7 @@ Built for Scaler × Wispr, India Runs on Voice, by Sahil Bhalerao.
 | Deck (PowerPoint) | https://vui.fly.dev/deck/VUI.pptx |
 | iPhone app | [`ios/`](ios/README.md), install steps below |
 
-The PowerPoint file is `deck/VUI.pptx` (renamed from BolKhata.pptx). Text inside that file still says BolKhata; the web deck says VUI.
+The PowerPoint file is `deck/VUI.pptx`. Slide text says VUI. The install command still opens `BolKhata.xcodeproj`, and the GitHub link is still `predestinator/bolkhata-app`.
 
 | The board and the card | Asks who | Saved, with receipt | A question, answered |
 |---|---|---|---|
@@ -60,7 +60,7 @@ Flash-Lite (`gemini-3.5-flash-lite`) runs only when Decisions answers 429, 404 o
 
 1. Clone this repository on a Mac with Xcode 26.
 2. `brew install xcodegen && cd ios && xcodegen generate && open BolKhata.xcodeproj`
-3. Sign in under Xcode › Settings › Accounts (a free Apple ID works) and pick your team under Signing & Capabilities for the BolKhata target.
+3. Sign in under Xcode › Settings › Accounts (a free Apple ID works) and pick your team under Signing & Capabilities for the VUI app.
 4. Plug in the iPhone with Developer Mode on (Settings › Privacy & Security › Developer Mode) and press Run.
 5. On the iPhone, trust the developer under Settings › General › VPN & Device Management.
 
